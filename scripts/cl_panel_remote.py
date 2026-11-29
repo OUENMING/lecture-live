@@ -134,13 +134,15 @@ def digest(fetch=None, now=None, home: pathlib.Path | None = None) -> str:
                 w = week.setdefault(r.get("name"), {"asr_s": 0.0, "tokens": 0, "rt_s": 0.0, "days": 0})
                 w["asr_s"] += float(r.get("asr_s") or 0)
                 w["tokens"] += int(r.get("tokens_in") or 0) + int(r.get("tokens_out") or 0)
-                w["rt_s"] += float(r.get("rt_s") or 0) + float(r.get("rt_web_s") or 0)
+                # ⚠️ rt_s 已含网页那部分(passes-core #addRt: 桌面与网页都累加进 rt_s,网页另记 rt_web_s)
+                #    —— 老代码再 +rt_web_s 是双计(2026-11-26 审计发现),纯网页课周列会翻倍
+                w["rt_s"] += float(r.get("rt_s") or 0)
                 w["days"] += 1
         if stats["days"]:
             today = {r.get("name"): r for r in stats["days"][-1].get("rows") or []}
     out += ["", "## 通行码", ""]
     if "codes" in lst:
-        out += ["| 名字 | 状态 | 到期 | 设备(桌面/网页) | 最后在线 | 今日转写 min | 今日 token | 7 天转写 h |",
+        out += ["| 名字 | 状态 | 到期 | 设备(桌面/网页) | 最后在线 | 今日转写 min(定稿+实时) | 今日 token | 7 天转写 h |",
                 "|---|---|---|---|---|---|---|---|"]
         nowms = now.timestamp() * 1000
         for c in sorted(lst["codes"], key=lambda c: -max(int(c.get("last_seen") or 0), int(c.get("web_last_seen") or 0))):
@@ -150,8 +152,8 @@ def digest(fetch=None, now=None, home: pathlib.Path | None = None) -> str:
             w = week.get(nm) or {}
             out.append(f"| {nm} | {st} | {_ms(c.get('expires'))[:5]} | {c.get('devices', 0)}/{c.get('web_devices', 0)}"
                        f"（上限 {c.get('max_devices', '—')}） | {_ms(max(int(c.get('last_seen') or 0), int(c.get('web_last_seen') or 0)))} | "
-                       f"{round(float(t.get('asr_s') or 0) / 60, 1)} | {int(t.get('tokens_in') or 0) + int(t.get('tokens_out') or 0)} | "
-                       f"{round(float(w.get('asr_s') or 0) / 3600, 2)} |")
+                       f"{round((float(t.get('asr_s') or 0) + float(t.get('rt_s') or 0)) / 60, 1)} | {int(t.get('tokens_in') or 0) + int(t.get('tokens_out') or 0)} | "
+                       f"{round((float(w.get('asr_s') or 0) + float(w.get('rt_s') or 0)) / 3600, 2)} |")
     else:
         out.append(f"读不到：{lst.get('error')}")
 

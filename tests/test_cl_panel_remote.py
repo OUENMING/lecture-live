@@ -58,13 +58,31 @@ class Pure(unittest.TestCase):
                 return {"codes": [{"name": "owen", "code": CODE, "expires": 9e15, "devices": 1, "web_devices": 0,
                                    "max_devices": 2, "last_seen": 1}]}
             if name == "stats":
+                # passes-core #addRt: rt_s = 桌面+网页实时秒(rt_web_s ⊆ rt_s);asr_s = 本地定稿秒(另一条链路)。
+                # 今日列 = (asr_s + rt_s)/60 = (600+3600)/60 = 70.0 —— 修复前纯网页课恒显示 0.0
                 return {"days": [{"day": "d", "rows": [{"name": "owen", "code": CODE, "asr_s": 600,
+                                                        "rt_s": 3600, "rt_web_s": 3600,
                                                         "tokens_in": 5, "tokens_out": 5}]}]}
             raise RuntimeError("boom")
         md = R.digest(fetch, home=pathlib.Path(_TMP_HOME) / "none")
         self.assertIn("| owen | 正常 |", md)
-        self.assertIn("| 10.0 | 10 |", md)
+        self.assertIn("| 70.0 | 10 |", md)
         self.assertIn("RuntimeError", md)
+
+    def test_digest_周列含实时口秒(self):
+        def fetch(name):
+            if name == "list":
+                return {"codes": [{"name": "owen", "code": CODE, "expires": 9e15, "devices": 1,
+                                   "web_devices": 0, "max_devices": 2, "last_seen": 1}]}
+            if name == "stats":
+                # 周累计:week dict 里实时秒数在 rt_s 键(既有代码已把 rt_web_s 合进去)
+                return {"days": [{"day": "d", "rows": [{"name": "owen", "code": CODE, "asr_s": 600,
+                                                        "rt_s": 3600, "rt_web_s": 3600,
+                                                        "tokens_in": 5, "tokens_out": 5}]}]}
+            raise RuntimeError("boom")
+        md = R.digest(fetch, home=pathlib.Path(_TMP_HOME) / "none")
+        # 周列 = (asr_s + rt_s)/3600 = (600+3600)/3600 = 1.17 —— 修复前 rt_web_s 恒漏计
+        self.assertIn("| 70.0 | 10 | 1.17 |", md)
 
     def test_余额三家(self):
         cards = {"soniox": {"balance": {"available": 9.6, "used": 7.4}, "usage": {"eu": {"cost_7d": 1.3}}},

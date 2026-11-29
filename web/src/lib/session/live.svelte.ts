@@ -233,6 +233,24 @@ export class LiveSession {
 		if (this.level >= LOUD_LEVEL) this.#silentFrames = 0;
 		else this.#silentFrames += 1;
 		this.#settle();
+		// ⭐ 2026-11-26：帧节拍对外订阅（autoend 的 tick 就挂这 —— 仓库规矩：逻辑不靠 setInterval 推时钟）。
+		// 回调永不抛：订阅方坏了不能拖死帧链路。
+		for (const fn of this.#frameCbs) {
+			try {
+				fn();
+			} catch {
+				/* 丢一次订阅回调，不是帧的错 */
+			}
+		}
+	}
+
+	#frameCbs = new Set<() => void>();
+
+	/** 订阅「音频帧到了」节拍（每帧一次，麦克风活着就不停 —— 页签隐藏也不受 timer 节流影响）。
+	 *  返回取消订阅。不传参：帧数据是 session 内部的，订阅方只该拿节拍，不该拿内容。 */
+	onFrame(cb: () => void): () => void {
+		this.#frameCbs.add(cb);
+		return () => this.#frameCbs.delete(cb);
 	}
 
 	/** 由「帧节拍 / 识别消息 / 生命周期」推一次状态；error 与 ended 是终点，不再被覆盖。 */
@@ -408,6 +426,15 @@ export class LiveSession {
 	#fail(text: string, e?: unknown): void {
 		const detail = e instanceof Error ? e.message : e === undefined ? '' : String(e);
 		this.message = detail ? `${text}（${detail.slice(0, 200)}）` : text;
+		// ⭐ 2026-11-26：错误态先关 ASR。不关的话连接挂着，唯一保活是 setInterval 驱动的
+		// ping，页面切后台被节流后赶不上 Soniox 20 s idle → 21 s 循环断连烧 key
+		// （11-26 实测：mic 失败 + 后台 3 分钟领了 9 把 single-use key）。
+		// close() 幂等（closed guard）；end() 路径再调一次也无害。
+		try {
+			this.#asr?.close();
+		} catch {
+			/* 已经关了 */
+		}
 		this.status = 'error';
 		this.playing = false;
 		try {

@@ -23,7 +23,11 @@ const CONFIG_ORDER = [
 	'num_channels',
 	'language_hints',
 	'enable_endpoint_detection',
+	'endpoint_latency_adjustment_level',
+	'endpoint_sensitivity',
+	'max_endpoint_delay_ms',
 	'enable_speaker_diarization',
+	'enable_reconnect',
 ];
 
 /** 4 字节的假帧，内容就是标记字符，便于看顺序 */
@@ -100,7 +104,11 @@ export async function run(report = makeReport()) {
 				Array.isArray(cfg.language_hints) &&
 				cfg.language_hints[0] === 'en' &&
 				cfg.enable_endpoint_detection === true &&
-				cfg.enable_speaker_diarization === true,
+				cfg.endpoint_latency_adjustment_level === 2 &&
+				cfg.endpoint_sensitivity === 0.3 &&
+				cfg.max_endpoint_delay_ms === 1500 &&
+				cfg.enable_speaker_diarization === true &&
+				cfg.enable_reconnect === true,
 			cfg ? `${cfg.model} ${cfg.audio_format} ${cfg.sample_rate}` : '—'
 		);
 
@@ -119,15 +127,17 @@ export async function run(report = makeReport()) {
 		await until(() => client.state === 'open', 500);
 
 		const resent = s1.sent.slice(1).map(tagOf);
+		// ⭐ 2026-11-26 新语义：在线发出去的帧也要等 pong 确认才丢 —— 假 socket 不回 pong，
+		// 所以断线前的 a 也在 outbox 里，新流全量补发 abcdef（真实服务端下这是 last_request 的活）
 		report.check(
-			'重连先发 config，再按顺序补发 5 帧',
-			JSON.parse(s1.sent[0]).audio_format === 'pcm_s16le' && resent.join('') === 'bcdef',
+			'重连先发 config，再按顺序补发 6 帧（含断线前未被 pong 确认的 a）',
+			JSON.parse(s1.sent[0]).audio_format === 'pcm_s16le' && resent.join('') === 'abcdef',
 			`${s1.sent.length} 条 / ${resent.join('')}`
 		);
 		report.check('补发不重（无重复帧）', new Set(resent).size === resent.length);
 
 		client.send(frame('g'));
-		report.check('补发完才续新帧', s1.sent.slice(1).map(tagOf).join('') === 'bcdefg', s1.sent.slice(1).map(tagOf).join(''));
+		report.check('补发完才续新帧', s1.sent.slice(1).map(tagOf).join('') === 'abcdefg', s1.sent.slice(1).map(tagOf).join(''));
 
 		// 迟到消息：旧连接的 handler 仍在，但代号不认
 		s1.doMessage('fresh');
@@ -174,33 +184,72 @@ export async function run(report = makeReport()) {
 		client.close();
 	}
 
-	/* ── 5：keepalive ── */
+	/* ── 5：ping 保活 + pong 掉线判检测 ── */
 	{
 		const farm = makeSocketFarm();
 		const { client } = makeClient(farm, { keepaliveMs: 30, keepaliveTickMs: 5 });
 		const s0 = await until(() => farm.created[0], 500);
 		s0.doOpen();
+		// 假装服务端：收到 ping 就回 pong（健康连接）
+		const origSend = s0.send.bind(s0);
+		s0.send = (data) => {
+			origSend(data);
+			if (typeof data === 'string' && data.includes('"ping"')) {
+				s0.doMessage(JSON.stringify({ type: 'pong' }));
+			}
+		};
 		await sleep(140);
-		const ka = s0.sent.slice(1).filter((d) => typeof d === 'string' && d.includes('keepalive'));
+		const pings = s0.sent.filter((d) => typeof d === 'string' && d.includes('"ping"'));
 		let parsed = null;
 		try {
-			parsed = JSON.parse(ka[0]);
+			parsed = JSON.parse(pings[0]);
 		} catch {
 			parsed = null;
 		}
 		report.check(
-			'30 s→30 ms 无音频时按节拍发 keepalive（≥2 条）',
-			ka.length >= 2 && parsed && parsed.type === 'keepalive',
-			`${ka.length} 条 / ${ka[0]}`
+			'无音频时按节拍发 ping（≥2 条、type=ping、id 为整数）',
+			pings.length >= 2 && parsed && parsed.type === 'ping' && Number.isInteger(parsed.id),
+			`${pings.length} 条 / ${pings[0]}`
 		);
-		report.check('keepalive 不夹带音频', s0.sent.every((d) => typeof d === 'string'), `${s0.sent.length} 条全为文本`);
+		report.check('ping 之外全是 config/音频', s0.sent.every((d) => typeof d === 'string' ? !d.includes('keepalive') : true), `${s0.sent.length} 条`);
+		client.close();
+	}
 
-		// 有音频在流时不该发（两帧之间 < keepaliveMs）
-		const before = s0.sent.length;
-		client.send(frame('a'));
-		await sleep(10);
-		const extra = s0.sent.slice(before).filter((d) => typeof d === 'string');
-		report.check('刚发过音频就不发 keepalive', extra.length === 0, `${extra.length} 条`);
+	/* ── 5a：连续音频下 ping 照发(审计回归钉子：第一版把 ping 关在「静音才发」里 → 15 s 必自断) ── */
+	{
+		const farm = makeSocketFarm();
+		const { client } = makeClient(farm, { keepaliveMs: 30, keepaliveTickMs: 5 });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		// 假装服务端回 pong
+		const origSend = s0.send.bind(s0);
+		s0.send = (data) => {
+			origSend(data);
+			if (typeof data === 'string' && data.includes('"ping"')) s0.doMessage(JSON.stringify({ type: 'pong', id: JSON.parse(data).id }));
+		};
+		// 连续发音频 140 ms(帧间隔 5ms << keepaliveMs,一直「在发」)
+		let t = 0;
+		const fiv = setInterval(() => { if (t++ < 28) client.send(frame('x')); else clearInterval(fiv); }, 5);
+		await sleep(140);
+		const pings = s0.sent.filter((d) => typeof d === 'string' && d.includes('"ping"'));
+		const closes = farm.created.length;
+		report.check(
+			'连续音频时 ping 照发且不自断(≥2 条 ping、零重连)',
+			pings.length >= 2 && closes === 1,
+			`ping=${pings.length} 连接=${closes}`
+		);
+		client.close();
+	}
+
+	/* ── 5b：pong 不回 → 判静默掉线 → close(4000) → 重连 ── */
+	{
+		const farm = makeSocketFarm();
+		const { client } = makeClient(farm, { keepaliveMs: 30, keepaliveTickMs: 5, backoffMs: [10, 20] });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		// 不回 pong：3 个周期（90 ms）后应判死并主动关旧连接
+		await until(() => farm.created[1], 1500);
+		report.check('pong 3 周期不回 → 判死并重连', farm.created.length === 2, `${farm.created.length} 条连接`);
 		client.close();
 	}
 
@@ -248,6 +297,104 @@ export async function run(report = makeReport()) {
 		report.check('握手超时会主动关掉那条连接', s0.readyState === 3, `readyState=${s0.readyState}`);
 		await until(() => farm.created[1], 500);
 		report.check('握手超时后按退避重连', farm.created.length === 2, `${farm.created.length} 条连接`);
+		client.close();
+	}
+
+	/* ── 9：stream reconnect —— 服务端发凭证、掉线续接、按 last_request 补发 ── */
+	{
+		const farm = makeSocketFarm();
+		const { client, keys } = makeClient(farm, { backoffMs: [5] });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		// 服务端第一件事：发 reconnect 凭证
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true&r=Q1' }));
+		client.send(frame('a'));
+		client.send(frame('b'));
+		await until(() => s0.sent.length >= 3, 500); // config + a + b
+		s0.doClose(1006, 'net down');
+		const s1 = await until(() => farm.created[1], 1000);
+		report.check(
+			'掉线后先连 reconnect_url（不是开流地址）',
+			String(s1.url).startsWith('wss://example.test/rt?reconnect=true'),
+			String(s1.url).slice(0, 60)
+		);
+		report.check(
+			'续接用开流那把 key（不烧新 key）',
+			s1.protocols[1] === 'tk1' && keys.length === 1,
+			`s1=${s1.protocols[1]} / keys=${keys.length}`
+		);
+		s1.doOpen();
+		await until(() => s1.sent.length >= 1, 500);
+		let rcMsg = null;
+		try {
+			rcMsg = JSON.parse(s1.sent[0]);
+		} catch {
+			rcMsg = null;
+		}
+		report.check(
+			'续接首条是 {type:reconnect, token, last_seq}',
+			rcMsg && rcMsg.type === 'reconnect' && rcMsg.reconnect_token === 'tok1' && rcMsg.last_seq === 0,
+			s1.sent[0]
+		);
+		// 服务端：只收到第 1 帧 a → reconnected(last_request=1) 只该补 b
+		// （编号体系：音频从 1 数,start 请求不占号 —— 审计实测服务端 last_request 不含它）
+		s1.doMessage(JSON.stringify({ type: 'reconnected', reconnect_token: 'tok2', last_request: 1 }));
+		await sleep(60);
+		const resent = s1.sent.slice(1).map(tagOf);
+		report.check(
+			'reconnected 后只补发服务端没收到的（last_request=2 → 只补 b）',
+			resent.join('') === 'b',
+			`[${resent.join(',')}]`
+		);
+		client.send(frame('c'));
+		await sleep(30);
+		report.check('续接后新帧正常发', tagOf(s1.sent.at(-1)) === 'c', s1.sent.at(-1) instanceof ArrayBuffer ? '(bin)' : String(s1.sent.at(-1)));
+		client.close();
+	}
+
+	/* ── 10：reconnect_failed → 凭证作废 → 退回新 key 开新流 ── */
+	{
+		const farm = makeSocketFarm();
+		const { client, keys } = makeClient(farm, { backoffMs: [5, 5] });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true&r=Q2' }));
+		s0.doClose(1006, 'down');
+		const s1 = await until(() => farm.created[1], 1000);
+		s1.doOpen();
+		// 服务端拒：流已结束（超窗）
+		s1.doMessage(JSON.stringify({ type: 'reconnect_failed', error_code: 404, error_message: 'The stream has ended.' }));
+		s1.doClose(1006, 'refused');
+		// 应该退回开流地址 + 领新 key
+		const s2 = await until(() => farm.created[2], 1500);
+		report.check('被拒后退回开流地址', String(s2.url).startsWith(WS_URL), String(s2.url).slice(0, 40));
+		report.check('被拒后领了新 key', keys.length === 2 && s2.protocols[1] === 'tk2', keys.join(','));
+		client.close();
+	}
+
+	/* ── 11：pong 确认过的帧不再补发（outbox 截断的行为级断言） ── */
+	{
+		const farm = makeSocketFarm();
+		const { client } = makeClient(farm, { backoffMs: [5], keepaliveMs: 30, keepaliveTickMs: 5 });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		client.send(frame('a'));
+		client.send(frame('b'));
+		// 等真实 ping 发出并抓它的 id（pong 必须带同 id 才截断 —— 审计新问题 7：迟到旧 pong 不能越权）
+		const pingRaw = await until(() => s0.sent.find((d) => typeof d === 'string' && d.includes('"ping"')), 500);
+		const pid = JSON.parse(pingRaw).id;
+		s0.doMessage(JSON.stringify({ type: 'pong', id: pid })); // pong = 收齐了这枚 ping 之前的全部 → a、b 已确认
+		s0.doClose(1006, 'down');
+		const s1 = await until(() => farm.created[1], 1000);
+		s1.doOpen();
+		s1.doMessage(JSON.stringify({ type: 'reconnected', reconnect_token: 'tok', last_request: 0 }));
+		await sleep(60);
+		const resent = s1.sent.slice(1).filter((d) => d instanceof ArrayBuffer).map(tagOf);
+		report.check(
+			'pong 确认过的帧不再补发（只看音频；reconnected last_request=0 时也没有 a/b）',
+			resent.join('') === '',
+			`[${resent.join(',')}] of ${s1.sent.length}`
+		);
 		client.close();
 	}
 

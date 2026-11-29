@@ -15,6 +15,7 @@
 	import { ApiError } from '#lib/api/index.ts';
 	import { marksOf, saveMarks } from '#lib/env.ts';
 	import { holdWakeLock, watchHidden, type WakeLockHandle } from '#lib/live/wake.ts';
+	import { createAutoEnd, type AutoEnd } from '#lib/live/autoend.ts';
 	import { downloadMarkdown } from '#lib/after/export.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import { api, type LiveSummary } from '#lib/api/index.ts';
@@ -35,6 +36,11 @@
 	let liveError = $state('');
 	let ending = $state(false);
 	let micNote = $state('');
+	// ⭐ 2026-11-26：合盖 / 长时间切走回来后的确认弹窗 + 忘关网页的自动下课
+	let backAsk = $state<{ awayS: number; leftS: number } | null>(null);
+	let autoNote = $state('');
+	let autoEnd: AutoEnd | null = null;
+	let backAskTimer: ReturnType<typeof setTimeout> | null = null;
 	async function pickMic(id: string): Promise<boolean> {
 		const a = live?.audio;
 		if (!a?.switchDevice) return false;
@@ -232,6 +238,7 @@
 		if (phase === 'demo') startDemo(9);
 		else demo.pause();
 		let gone = false;
+		const frameUnsubs: Array<() => void> = [];
 		// 上课期间别让屏幕睡（桌面版 power.py 的网页对应物；挡不住合盖）
 		let screenLock: WakeLockHandle | null = null;
 		let unHidden = () => {};
@@ -240,6 +247,17 @@
 			// 后台标签页：只记下来（A11 要量后台 5 分钟是否断流），不打扰
 			unHidden = watchHidden((span) => {
 				if (import.meta.env.DEV) console.info('[class] hidden', Math.round((span.shownAt - span.hiddenAt) / 1000), 's');
+				// ⭐ 2026-11-26：离开 ≥90 s 回来 —— 合盖 / 切别的窗口大概率已经是下课了，问一声再继续；
+				// 60 s 不答按「下课」自动收尾（弹窗只在回前台时出现，setTimeout 不受后台节流影响）
+				const awayS = Math.round((span.shownAt - span.hiddenAt) / 1000);
+				const st = live?.session?.status;
+				if (phase === 'live' && awayS >= 90 && live && !ending && st !== 'error' && st !== 'ended') {
+					backAsk = { awayS, leftS: 60 };
+					if (backAskTimer) clearTimeout(backAskTimer);
+					backAskTimer = setTimeout(() => {
+						if (backAsk) void endClass(true);
+					}, 60_000);
+				}
 			});
 		}
 		if (phase === 'live') {
@@ -252,6 +270,28 @@
 					live = h;
 					if (h.resumed) micNote = '已接回刚才这节课。刷新前的字幕存在本机，课后页里能看到。';
 					h.audio.onDeviceLost?.(() => (micNote = '刚才的麦克风断开了，已换回系统默认麦克风'));
+					// ⭐ 2026-11-26：接线孤儿 autoend —— tick 挂音频帧节拍（仓库规矩：逻辑不靠 setInterval 推时钟；
+					// 页签隐藏时 AudioWorklet 不受 timer 节流，判据又是墙钟差，tick 稀一点不影响正确性）
+					autoEnd = createAutoEnd();
+					const unFrame = h.session.onFrame(() => {
+						if (!autoEnd) return;
+					const st = autoEnd.tick({
+							text: h.session.rows.length + h.session.draftEn.length,
+							hidden: document.visibilityState === 'hidden'
+						});
+					if (st.kind === 'countdown') {
+							const why = st.reason === 'hidden' ? '后台太久了' : st.reason === 'no-speech' ? '一直没听到声音' : '太久没有新内容';
+							autoNote = `${why}，${st.leftS} 秒后自动下课（动一下鼠标 / 有声音就不下了）`;
+						} else if (st.kind === 'end') {
+							autoNote = '';
+							void endClass(true);
+						} else if (st.kind === 'quota-low') {
+							autoNote = `网页额度还剩约 ${Math.round(st.leftS / 60)} 分钟`;
+						} else if (autoNote && st.kind === 'ok') {
+							autoNote = '';
+						}
+					});
+					frameUnsubs.push(unFrame);
 					// 只在 dev：给 scripts/e2e-live.mjs 读延迟（`__clLive.session.latency()`）
 					if (import.meta.env.DEV) (globalThis as unknown as { __clLive?: LiveHandle }).__clLive = h;
 					return h.session.start();
@@ -269,6 +309,8 @@
 		return () => {
 			clearInterval(id);
 			clearTimeout(idleTimer);
+			if (backAskTimer) clearTimeout(backAskTimer);
+			for (const un of frameUnsubs) un();
 			document.removeEventListener('fullscreenchange', onFs);
 			demo.pause();
 			pipWin?.close();
@@ -278,6 +320,21 @@
 			void live?.end();
 		};
 	});
+
+	function backAnswer(stay: boolean) {
+		if (backAskTimer) clearTimeout(backAskTimer);
+		backAskTimer = null;
+		const ask = backAsk;
+		backAsk = null;
+		if (!ask) return;
+		if (stay) autoEnd?.cancel(); // 人回来了：后台那条倒计时一并作废
+		else void endClass(true);
+	}
+
+	function userActive() {
+		autoEnd?.cancel();
+		autoNote = '';
+	}
 
 	function persist(key: string, v: string) {
 		try {
@@ -310,6 +367,7 @@
 	function onKey(e: KeyboardEvent) {
 		if (e.metaKey || e.ctrlKey || e.altKey) return;
 		if ((e.target as HTMLElement | null)?.closest?.('input, textarea')) return;
+		userActive(); // 键盘也算「人在」：autoend 的倒计时一并解除（审计补漏：原来只挂了 pointerdown）
 		if (e.key === 'f' || e.key === 'F') toggleFull();
 		else if (e.key === '=' || e.key === '+') setScale(scaleIdx + 1);
 		else if (e.key === '-') setScale(scaleIdx - 1);
@@ -381,8 +439,8 @@
 		});
 	}
 
-	async function endClass() {
-		if (!confirmEnd) {
+	async function endClass(force = false) {
+		if (!force && !confirmEnd) {
 			confirmEnd = true;
 			setTimeout(() => (confirmEnd = false), 3000);
 			return;
@@ -419,6 +477,7 @@
 <svelte:head><title>{course} · ClassLive</title></svelte:head>
 <svelte:window
 	onkeydown={onKey}
+	onpointerdown={userActive}
 	onbeforeunload={(e) => {
 		// 上课中关标签页 / 刷新：浏览器弹一句确认。字幕已逐句存好，拦的是「不小心关掉、这节课就断了」
 		if (live && !ending && sess?.status !== 'ended') e.preventDefault();
@@ -519,7 +578,7 @@
 			<button class="tool more-btn" type="button" onclick={() => (more = !more)} aria-expanded={more} aria-label="更多设置" title="更多设置">
 				<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="0.6" /><circle cx="8" cy="8" r="0.6" /><circle cx="12.5" cy="8" r="0.6" /></svg>
 			</button>
-			<button class="end" class:confirm={confirmEnd} type="button" onclick={endClass}>
+			<button class="end" class:confirm={confirmEnd} type="button" onclick={() => void endClass()}>
 				{ending ? '正在收尾…' : confirmEnd ? '再点一次下课' : '下课'}
 			</button>
 		</div>
@@ -556,7 +615,18 @@
 				{/if}
 			</div>
 		{:else if phase === 'demo' || phase === 'live'}
-			{#if micNote}
+			{#if backAsk}
+				<!-- ⭐ 2026-11-26：离开 ≥90 s 回来先问一声(合盖大概率是下课了);60 s 不答自动下课 -->
+				<div class="banner backask" role="alertdialog" aria-label="还在上课吗">
+					<span>刚才离开了 {backAsk.awayS >= 60 ? `${Math.round(backAsk.awayS / 60)} 分钟` : `${backAsk.awayS} 秒`} —— 还在上课吗?</span>
+					<span class="backask-buttons">
+						<button class="soft" type="button" onclick={() => backAnswer(true)}>还在上,继续</button>
+						<button class="end" type="button" onclick={() => backAnswer(false)}>下课了</button>
+					</span>
+				</div>
+			{:else if autoNote}
+				<p class="banner" role="status">{autoNote}</p>
+			{:else if micNote}
 				<p class="banner" role="status">{micNote}</p>
 			{:else if phase === 'live' && sess && sess.status !== 'listening' && sess.status !== 'starting' && sess.status !== 'ended'}
 				<p class="banner" role="status">{sess.status === 'silent' ? '6 秒没听到声音，检查一下麦克风' : sess.status === 'reconnecting' ? '网断了，正在重连…' : sess.message}</p>
@@ -1155,6 +1225,17 @@
 	}
 
 	/* 字幕已经在出、状态出了岔子：不清屏，只在字幕上方挂一条 */
+	.banner.backask {
+		display: flex;
+		gap: 1rem;
+		align-items: center;
+		justify-content: space-between;
+		max-width: 46rem;
+	}
+	.banner.backask .backask-buttons {
+		display: flex;
+		gap: 0.5rem;
+	}
 	.banner {
 		position: absolute;
 		left: 50%;

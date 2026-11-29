@@ -1,17 +1,25 @@
-// lib/asr/soniox.ts —— AsrClient 的正式实现：原生 WebSocket + 临时 key + 断线重连 + keepalive
+// lib/asr/soniox.ts —— AsrClient 的正式实现：原生 WebSocket + 临时 key + ping 保活 + stream reconnect
 //
-// 逻辑来自 S2 穿刺（~/classlive-web-spike/s2/web/main.js `connect` / `scheduleReconnect` /
-// `flushRing` / `startKeepalive`，S2b 自测 26/26）。本文件只搬到 AsrClient 这个形状上：
+// 逻辑来自 S2 穿刺（~/classlive-web-spike/s2/web/main.js，S2b 自测 26/26），2026-11-26 大修：
 //   · 浏览器不能设请求头 → 临时 key 走 WebSocket 子协议 `['soniox-api-key', key]`，
 //     连上后第一条消息是 config（=`stream_asr._config()` 的字段与顺序，pcm 路线）；
-//   · 临时 key 是 single_use，**每次连接前重新取** —— 取 key 的动作由调用方注入（`getKey`），
-//     本模块不认任何发 key 的地址；
-//   · 断线：指数退避 0.5→1→2→4→4→4 s，最多 6 次；断线期间环形缓冲 300 帧（30 s），
-//     重连后**先补发再续**，溢出丢最旧的；一条连接活过 3 s 才算「稳」，才把退避计数清零；
-//   · 每 15 s 无音频就发 `{"type":"keepalive"}`（服务端 20 s 没东西会掐流）；
+//   · 临时 key 是 single_use，**每次新开流前重新取** —— 取 key 的动作由调用方注入（`getKey`）；
+//     ⚠️ reconnect 例外：续接必须用**开流那把 key**（官方：temporary key 过期后仍能续它开的流），
+//     所以 start 时把它存进 `rcKey`；
+//   · 保活：每 `keepaliveMs`（默认 5 s = 官方 idle/4）发 `{type:"ping"}`，pong 兼做静默掉线判检测
+//     （掉线常常无声无息，官方同页）。pong 3 个周期没回 → close(4000) 触发重连。
+//     ping 不占消息编号（官方明说），只记水位截断 outbox；
+//   · stream reconnect（docs.soniox.com/stt/rt/stream-reconnect，2026-11-26 全链路实测）：
+//     start 时服务端先发 reconnect(token+url)；掉线后**先试续接**（连 url 发
+//     {type:"reconnect",token,last_seq}，回 reconnected 后从 last_request+1 补发），
+//     失败/超窗才退回领新 key 开新流。转写、说话人、计费流全部连续；
+//   · 断线缓冲升级为**带编号的 outbox**（旧 ring 的语义 + 编号）：在线帧发出去也留着，
+//     pong 到达截断；掉线期间的帧照常编号入队；重连（无论哪条路）补发不重不漏，
+//     溢出丢最旧音频（默认 300 帧 = 30 s）；
 //   · 旧连接迟到的消息一律丢：每次连接一个代号（gen），消息/关闭回调先比代号。
 //
-// 不解析 token：服务端消息原样交给 core（lib/core）。这里只管连接。
+// 不解析 token：识别消息原样交给 core（lib/core）；这里只识别控制帧
+// （reconnect / reconnected / reconnect_failed / pong / seq 水位）。
 
 import type { AsrClient, AsrConn } from './index';
 
@@ -28,7 +36,9 @@ export interface SocketLike {
 	onclose: ((ev: { code?: number; reason?: string }) => void) | null;
 	onerror: ((ev: unknown) => void) | null;
 	send(data: string | ArrayBuffer): void;
-	close(): void;
+	/** `code` 省略 = 1000（正常结束流）；主动废弃一条还活着的连接传 4000 ——
+	 *  Soniox 把 1000 视为「这节课真的下线了」，reconnect 流会被它杀掉（官方文档明说） */
+	close(code?: number): void;
 }
 
 export interface SonioxOptions {
@@ -40,7 +50,7 @@ export interface SonioxOptions {
 	model?: string;
 	/** 可选上下文，原样进 config.context */
 	context?: unknown;
-	/** 多久没发音频发一次 keepalive；默认 15 s */
+	/** 多久没发音频发一次 ping（pong 兼做掉线判检测）；默认 5 s = 官方 idle/4 */
 	keepaliveMs?: number;
 	/** keepalive 检查节拍；默认 500 ms（S2） */
 	keepaliveTickMs?: number;
@@ -67,8 +77,19 @@ function buildConfig(opts: SonioxOptions): Record<string, unknown> {
 		num_channels: 1,
 		language_hints: ['en'],
 		enable_endpoint_detection: true,
+		// ⭐ 2026-11-26：端点三参数（docs.soniox.com/stt/rt/endpoint-detection，官方「低延迟推荐档」）。
+		// 默认档（0/0.0/2000）在真实讲课下「说完未封口」积压 p50 47–51 s、一句连说 24.8 s（11-25/11-26
+		// 两节课 + 本地重放实测）；三参数后 5.2 s、句长 37 字。代价：切句更碎（fragment_merge 合）、
+		// 准确率略降（官方明说）——笔记质量盯一周。桌面端不改（有 semantic_seal 兜底，seal p50 1.1 s）。
+		endpoint_latency_adjustment_level: 2,
+		endpoint_sensitivity: 0.3,
+		max_endpoint_delay_ms: 1500,
 		// 说话人分离（桌面 `stream_asr.DIARIZE`，3.13.0）：实测不加延迟；换人断句、字母在 rt.py 发
 		enable_speaker_diarization: true,
+		// ⭐ stream reconnect（docs/stt/rt/stream-reconnect）：不开就收不到 reconnect 凭证，
+		// 掉线只能新开流 —— 新 key + 整段 outbox 重发（重复计费）。审计抓过漏配（第一版只写了
+		// 重连逻辑、忘了开总开关，全部重连路径变死代码）。
+		enable_reconnect: true,
 	};
 	if (opts.context) cfg.context = opts.context;
 	return cfg;
@@ -87,7 +108,8 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  */
 export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	const backoff = opts.backoffMs ?? DEFAULT_BACKOFF_MS;
-	const keepaliveMs = opts.keepaliveMs ?? 15000;
+	// ⭐ 2026-11-26：15 s → 5 s，官方建议 idle/4（idle 20 s）；语义从 keepalive 变成 ping 间隔
+	const keepaliveMs = opts.keepaliveMs ?? 5000;
 	const keepaliveTickMs = opts.keepaliveTickMs ?? 500;
 	const stableMs = opts.stableMs ?? 3000;
 	const ringCap = opts.ringCap ?? 300;
@@ -95,8 +117,6 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	const createSocket = opts.createSocket ?? browserSocket;
 	const configJson = JSON.stringify(buildConfig(opts));
 
-	/** 断线期间的待补发帧（ArrayBuffer，先进先出） */
-	const ring: ArrayBuffer[] = [];
 	let state: AsrConn = 'idle';
 	let socket: SocketLike | null = null;
 	/** 连接代号：每条连接 +1；旧代号的消息、关闭事件一律忽略 */
@@ -108,6 +128,29 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
 	let cb: ((raw: string) => void) | null = null;
 
+	// ---- stream reconnect（docs.soniox.com/stt/rt/stream-reconnect，2026-11-26 实测）----
+	// 服务端在流开始时发 reconnect(token+url)；掉线后连 url、发 {type:reconnect,token,last_seq}，
+	// 回 reconnected(new token, last_request) 后补发缺的音频 —— 转写/说话人/计费流全部连续。
+	// 掉线判检测靠 ping/pong（官方同页推荐）；pong 未回 = 静默掉线，主动 close(4000) 再接。
+	// 旧 token 在新一次成功 reconnect 前一直有效；超窗（≈idle 20 s）后 reconnect_failed → 退回领新 key 开新流。
+	/** 服务端给的续接凭证；null = 这条流还没拿到（或已作废） */
+	let rcToken: string | null = null;
+	let rcUrl: string | null = null;
+	/** 开流用的那把 key：续接必须用它（官方：temporary key 过期后仍能续它开的流） */
+	let rcKey: string | null = null;
+	/** 已收到的最大响应序号（reconnect 要带 last_seq） */
+	let lastSeq = 0;
+	/** 已发出但还没被 pong 确认的消息（不含 ping）。掉线后按编号补发。 */
+	const outbox: Array<{ n: number; data: string | ArrayBuffer }> = [];
+	let msgN = 0;
+	/** 在途 ping：id → 发它时的最大消息号。pong 按 id 回，各删各的水位（迟到旧 pong 不越权） */
+	const pendingPings = new Map<number, number>();
+	let pingId = 0;
+	let lastPingAt = 0;
+	let lastPongAt = Date.now();
+	/** 现在能不能走 reconnect：token 在、且不是用户主动下课 */
+	const canResume = (): boolean => rcToken !== null && rcUrl !== null;
+
 	const setState = (s: AsrConn): void => {
 		state = s;
 	};
@@ -115,36 +158,62 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	const isOpen = (): boolean => state === 'open';
 	const isTerminal = (): boolean => state === 'closed' || state === 'failed';
 
-	function ringPush(pcm: ArrayBuffer): void {
-		ring.push(pcm);
-		// 溢出丢**最旧的**：新帧更接近当前
-		while (ring.length > ringCap) ring.shift();
+	/** 一帧进缓冲并返回它的编号。溢出丢**最旧的**音频（新帧更接近当前）。
+	 *  在线时也走这里：编号 + 发送由调用方做，本函数只管队列。 */
+	function outboxPush(pcm: ArrayBuffer): number {
+		outbox.push({ n: ++msgN, data: pcm });
+		while (outbox.length > ringCap) outbox.shift();
+		return msgN;
 	}
 
-	/** 重连成功后先把断线期间的帧补发出去（同步发完，不给新帧插队的机会） */
-	function flushRing(ws: SocketLike): void {
-		let sent = 0;
-		while (ring.length && ws.readyState === WS_OPEN) {
-			const buf = ring.shift() as ArrayBuffer;
+	/** 把 outbox 里 `n > fromN` 的消息**按原序**发到一条新连接上（同步发完，不给新帧插队）。
+	 *  ⭐ 只发送、不删除：发出的条目要等 pong 确认才丢（掉线时未确认的仍要补发）。
+	 *  `renumber` = 新开流：编号从头数（start 消息占 1 号，调用方已在 flush 前置好 msgN）；
+	 *  续接（fromN = last_request）不重编号 —— 官方：同一条流的编号不重置。
+	 *  发送失败就地停下，剩下的留给下一次重连。 */
+	function outboxFlush(ws: SocketLike, fromN: number, renumber: boolean): void {
+		if (renumber) for (const m of outbox) m.n = ++msgN;
+		for (const m of outbox) {
+			if (m.n <= fromN) continue;
+			if (ws.readyState !== WS_OPEN) break;
 			try {
-				ws.send(buf);
+				ws.send(m.data);
+				lastSendAt = Date.now();
 			} catch {
-				ring.unshift(buf); // 发不出去就退回缓冲，别丢
 				break;
 			}
-			sent += 1;
 		}
-		if (sent) lastSendAt = Date.now();
 	}
 
 	function startKeepalive(): void {
 		if (keepaliveTimer) return;
 		keepaliveTimer = setInterval(() => {
 			if (state !== 'open' || !socket) return;
-			if (Date.now() - lastSendAt < keepaliveMs) return;
+			// ⭐ 2026-11-26（审计修正版）：ping 走**自己的节拍**，与是否在发音频无关 ——
+			// 官方原文 "Ping every quarter of the idle timeout (even when you send audio)"。
+			// 第一版把 ping 关在「静音才发」的旧 keepalive 语义里：连续说话时 ping 永不发出、
+			// pong 超时判据却在跑 → 15 s 必自断（审计真链路复现 16.3 s，计费 2.24×）。
+			const now = Date.now();
+			// 判死：发过 ping 且 pong 落后 3 个周期 —— 只在「有在途 ping」时才判，刚连上/静音不长不算
+			if (lastPingAt > 0 && now - lastPingAt >= keepaliveMs && lastPongAt <= now - 3 * keepaliveMs) {
+				// pong 超了 3 个周期没回：连接八成已静默死。旧连接 close(4000)（1000 会真把流结掉），
+				// 交给 onclose → 重连（有 token 先试 reconnect，没有再新开流）。
+				try {
+					socket.close(4000);
+				} catch {
+					/* 假实现不认参数也无所谓：它迟早会 close */
+				}
+				return;
+			}
+			if (now - lastPingAt < keepaliveMs) return;
+			// ping 不占消息编号（官方明说 pings 不进 outbox/seq）：按 id 记「发这枚 ping 时的
+			// 最大消息号」，pong 带 id 回来按各自水位丢 outbox —— 迟到的旧 pong 只删它自己
+			// 覆盖的那段，不会越权删掉新帧（审计 repro_pong2 抓过这个丢帧 bug）。
+			pingId += 1;
+			pendingPings.set(pingId, msgN);
+			lastPingAt = now;
 			try {
-				socket.send(JSON.stringify({ type: 'keepalive' }));
-				lastSendAt = Date.now();
+				socket.send(JSON.stringify({ type: 'ping', id: pingId }));
 			} catch {
 				/* 下一拍再试；socket 迟早会 close 触发重连 */
 			}
@@ -157,34 +226,50 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	}
 
 	function giveUp(): void {
-		ring.length = 0;
+		outbox.length = 0;
 		stopKeepalive();
 		socket = null;
 		setState('failed');
 	}
 
-	/** 连一条；失败抛异常。config 与补发都在 onopen 里同步做完。 */
-	async function connectOnce(): Promise<void> {
-		const my = ++gen;
-		setState('connecting');
-		const key = await opts.getKey();
-		if (my !== gen) throw new Error('连接已被取代');
-
-		const ws = createSocket(opts.url, ['soniox-api-key', key]);
-		socket = ws;
+	/** 控制帧解析（失败当没有）：识别消息原样交给 core，这里只认 reconnect 族 / pong / seq。
+	 *  ⚠️ 每条消息都要 parse 一次 —— 成本与 core.feed 同量级（那边也 parse），可接受。 */
+	function onControl(raw: string): void {
+		let m: Record<string, unknown>;
 		try {
-			ws.binaryType = 'arraybuffer';
+			m = JSON.parse(raw) as Record<string, unknown>;
 		} catch {
-			/* 某些假实现只读，无所谓 */
+			return;
 		}
+		const t = m.type;
+		if (t === 'reconnect' && typeof m.reconnect_token === 'string' && typeof m.reconnect_url === 'string') {
+			rcToken = m.reconnect_token;
+			rcUrl = m.reconnect_url;
+			return;
+		}
+		if (typeof m.seq === 'number') lastSeq = Math.max(lastSeq, m.seq);
+		if (t === 'pong') {
+			lastPongAt = Date.now();
+			// pong 带 id（官方）：按发那枚 ping 时记的水位截断，迟到的旧 pong 只删它自己覆盖的
+			const cut = typeof m.id === 'number' ? pendingPings.get(m.id) : undefined;
+			if (typeof cut === 'number') {
+				pendingPings.delete(m.id as number);
+				for (let i = outbox.length - 1; i >= 0; i--) {
+					if ((outbox[i] as { n: number }).n <= cut) outbox.splice(i, 1);
+				}
+			}
+		}
+	}
 
-		await new Promise<void>((resolve, reject) => {
+	/** 连接共享件：装回调、握手超时、失败关连接。`awaitHandshake` = 等 open 后由调用方发首条消息。 */
+	function wireSocket(my: number, ws: SocketLike, onOpen: () => void): Promise<void> {
+		return new Promise<void>((resolve, reject) => {
 			let settled = false;
 			const timer = setTimeout(() => {
 				if (settled) return;
 				settled = true;
 				try {
-					ws.close();
+					ws.close(4000); // 握手期废弃：不能 1000（可能已到达服务端、会误杀流）
 				} catch {
 					/* ignore */
 				}
@@ -202,19 +287,10 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 				if (my !== gen) return;
 				openedAt = Date.now();
 				lastSendAt = openedAt;
-				setState('open');
-				try {
-					ws.send(configJson);
-				} catch (e) {
-					try {
-						ws.close();
-					} catch {
-						/* ignore */
-					}
-					finish(err(e));
-					return;
-				}
-				flushRing(ws);
+				lastPongAt = openedAt;
+				lastPingAt = 0; // 新连接从零数 ping；在途 ping 的水位作废
+				pendingPings.clear();
+				onOpen();
 				startKeepalive();
 				finish();
 			};
@@ -222,13 +298,14 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 			ws.onmessage = (ev) => {
 				if (my !== gen) return; // 迟到的消息：丢
 				if (typeof ev.data !== 'string') return;
+				onControl(ev.data);
 				cb?.(ev.data);
 			};
 
 			ws.onerror = () => {
 				if (my !== gen) return;
 				try {
-					ws.close();
+					ws.close(4000);
 				} catch {
 					/* ignore */
 				}
@@ -254,6 +331,167 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 		});
 	}
 
+	/** 新开一条流；失败抛异常。config 与补发都在 onopen 里同步做完。 */
+	async function startOnce(): Promise<void> {
+		const my = ++gen;
+		setState('connecting');
+		const key = await opts.getKey();
+		if (my !== gen) throw new Error('连接已被取代');
+		rcKey = key; // 续接必须用开流这把（官方：temporary key 过期/用掉后仍能续它开的流）
+		rcToken = null; // 新流 = 旧凭证作废
+		rcUrl = null;
+		lastSeq = 0;
+		msgN = 0;
+		// ⚠️ start 请求不占 outbox 编号：服务端 last_request 只数它要补的（审计实测发 config+10 帧
+		// → last_request=10；config 不在内）。编号体系 = 音频帧从 1 数，与 outbox 一一对应。
+
+		const ws = createSocket(opts.url, ['soniox-api-key', key]);
+		socket = ws;
+		try {
+			ws.binaryType = 'arraybuffer';
+		} catch {
+			/* 某些假实现只读，无所谓 */
+		}
+
+		await wireSocket(my, ws, () => {
+			setState('open');
+			try {
+				ws.send(configJson);
+			} catch (e) {
+				try {
+					ws.close(4000);
+				} catch {
+					/* ignore */
+				}
+				throw err(e);
+			}
+			// 新流：断线期间的旧编号作废，按新流编号从头重发（音频帧从 1 数）
+			for (const m of outbox) m.n = ++msgN;
+			outboxFlush(ws, 0, false);
+		});
+	}
+
+	/** 续接一条还活着的流（掉线后）。失败抛异常；凭证是否作废由调用方按错误决定。 */
+	async function reconnectOnce(): Promise<void> {
+		const my = ++gen;
+		setState('connecting');
+		const token = rcToken as string;
+		const url = rcUrl as string;
+		const key = rcKey ?? (await opts.getKey()); // 正常有 rcKey；极端情况（页面刷新重建）退回领新 key
+
+		const ws = createSocket(url, ['soniox-api-key', key]);
+		socket = ws;
+		try {
+			ws.binaryType = 'arraybuffer';
+		} catch {
+			/* 某些假实现只读，无所谓 */
+		}
+
+		await new Promise<void>((resolve, reject) => {
+			let settled = false;
+			const timer = setTimeout(() => {
+				if (settled) return;
+				settled = true;
+				try {
+					ws.close(4000); // 只是这次尝试失败：不能 1000（服务端可能已接受这次续接）
+				} catch {
+					/* ignore */
+				}
+				reject(new Error('续接超时'));
+			}, handshakeTimeoutMs);
+			const finish = (e?: Error): void => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				if (e) reject(e);
+				else resolve();
+			};
+
+			ws.onopen = () => {
+				if (my !== gen) return;
+				// 官方：reconnect 消息必须**第一条**，之后什么都不能发（连 ping 也不行）
+				try {
+					ws.send(JSON.stringify({ type: 'reconnect', reconnect_token: token, last_seq: lastSeq }));
+				} catch (e) {
+					try {
+						ws.close(4000);
+					} catch {
+						/* ignore */
+					}
+					finish(err(e));
+					return;
+				}
+			};
+
+			ws.onmessage = (ev) => {
+				if (my !== gen) return;
+				if (typeof ev.data !== 'string') return;
+				let m: Record<string, unknown>;
+				try {
+					m = JSON.parse(ev.data) as Record<string, unknown>;
+				} catch {
+					return;
+				}
+				if (m.type === 'reconnected') {
+					// 官方：每次续接都给新 token；url 不变
+					if (typeof m.reconnect_token === 'string') rcToken = m.reconnect_token;
+					const lastRequest = typeof m.last_request === 'number' ? m.last_request : 0;
+					openedAt = Date.now();
+					lastSendAt = openedAt;
+					lastPongAt = openedAt;
+					lastPingAt = 0;
+					pendingPings.clear();
+					setState('open');
+					// 只补发服务端没收到的；编号延续（同一条流不重置）
+					outboxFlush(ws, lastRequest, false);
+					startKeepalive();
+					finish();
+					return;
+				}
+				if (m.type === 'reconnect_failed') {
+					// 流已结束（超窗等）→ 凭证作废，调用方走新开流
+					rcToken = null;
+					rcUrl = null;
+					try {
+						ws.close(4000);
+					} catch {
+						/* ignore */
+					}
+					finish(new Error(`续接被拒：${String(m.error_message ?? '').slice(0, 120)}`));
+					return;
+				}
+				onControl(ev.data);
+				cb?.(ev.data);
+			};
+
+			ws.onerror = () => {
+				if (my !== gen) return;
+				try {
+					ws.close(4000);
+				} catch {
+					/* ignore */
+				}
+				finish(new Error('WebSocket error'));
+			};
+
+			ws.onclose = () => {
+				if (my !== gen) return;
+				socket = null;
+				if (state === 'closed') return;
+				const wasOpen = openedAt > 0;
+				const aliveMs = wasOpen ? Date.now() - openedAt : 0;
+				openedAt = 0;
+				if (!wasOpen) {
+					finish(new Error('续接在确认前关闭'));
+					return;
+				}
+				setState('reconnecting');
+				if (aliveMs >= stableMs) attempts = 0;
+				scheduleReconnect();
+			};
+		});
+	}
+
 	function scheduleReconnect(): void {
 		if (reconnecting || state === 'closed' || state === 'failed') return;
 		reconnecting = true;
@@ -269,9 +507,11 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 					await sleep(delay);
 					if (isTerminal()) return;
 					try {
-						await connectOnce();
+						// ⭐ 先试续接（同一条流：转写/说话人/计费连续、不烧新 key），没凭证或被拒才新开流
+						if (canResume()) await reconnectOnce();
+						else await startOnce();
 					} catch {
-						/* 下一轮 */
+						/* 下一轮：reconnect_failed 已把凭证作废 → 自动落到新开流 */
 					}
 				}
 			} finally {
@@ -281,16 +521,16 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	}
 
 	function send(pcm: ArrayBuffer): void {
+		const n = outboxPush(pcm);
 		if (state === 'open' && socket && socket.readyState === WS_OPEN) {
 			try {
 				socket.send(pcm);
 				lastSendAt = Date.now();
-				return;
 			} catch {
-				/* 掉进缓冲 */
+				/* 掉线也没关系：条目已在 outbox 里（n 记着），重连补发 */
 			}
 		}
-		ringPush(pcm);
+		void n;
 	}
 
 	function onMessage(fn: (raw: string) => void): void {
@@ -303,10 +543,12 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 		gen += 1; // 之后旧 socket 的一切回调都丢
 		const ws = socket;
 		socket = null;
-		ring.length = 0;
+		outbox.length = 0;
+		rcToken = null; // 用户下课 = 流真的结束，别让迟到的重连续接一条死流
+		rcUrl = null;
 		setState('closed');
 		try {
-			ws?.close();
+			ws?.close(); // 默认 1000 = Soniox 语义「正常结束流」，这里要保持
 		} catch {
 			/* ignore */
 		}
@@ -322,7 +564,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	};
 
 	// 构造即连；首次失败也算一次退避（与 S2 的 `connect(false)` 不同：S2 由页面按钮触发重连）
-	void connectOnce().catch(() => {
+	void startOnce().catch(() => {
 		if (state === 'closed') return;
 		setState('reconnecting');
 		scheduleReconnect();

@@ -102,9 +102,52 @@ BRAND_ICON = 18.0     # 标题前菠萝图标的边长
 #: 菠萝图标框的左边 / 竖直微调（量墨迹定的，见 `_brand_icon` 调用处）：图标框自带 ~4.5pt 留白。
 BRAND_X = PAD - 4.5
 BRAND_DY = 6.5
-#: 标题行最右两颗图标按钮（导入课件 / 关闭）：各 `HEAD_BTN` 见方、间隔 4，离搜索框 8。
+#: 标题行最右三颗图标按钮（设置 / 导入课件 / 关闭）：各 `HEAD_BTN` 见方、间隔 4，离搜索框 8。
+#: （圣诞季再多一颗 🎄，在设置左边，见 `_build` 里局部的 `HEAD_TOOLS_W`。）
 HEAD_BTN = 24.0
-HEAD_TOOLS_W = 2 * HEAD_BTN + 4.0 + 8.0
+HEAD_TOOLS_W = 3 * HEAD_BTN + 2 * 4.0 + 8.0
+SETTINGS_TITLE = "设置"      # 齿轮按钮的标题 = 无障碍名（判据按它找）
+
+
+XMAS_TITLE = "再看一遍圣诞动画"
+
+
+def _xmas_tree_image(size: float = 17.0):
+    """标题行那颗圣诞树：三层锯齿轮廓 + 树干，画成 template 图（跟着按钮 tint 变白）。
+
+    ⚠️ SF Symbols 没有圣诞树（`tree` 是落叶树，Owen 11-30：「看起来很诡异」）→ 自己画。
+       线宽 1.3 / 圆角拐点，跟 `doc.badge.plus`、`xmark` 那两颗的笔画粗细对齐。
+    """
+    from AppKit import NSBezierPath, NSColor, NSImage
+    from Foundation import NSMakeRect, NSMakeSize
+
+    def draw(_rect):
+        k = size / 16.0
+        pts = [(8, 15.2), (4.6, 11), (6.2, 11), (3.2, 7), (5, 7), (1.8, 3.2),
+               (14.2, 3.2), (11, 7), (12.8, 7), (9.8, 11), (11.4, 11)]
+        p = NSBezierPath.bezierPath()
+        p.moveToPoint_((pts[0][0] * k, pts[0][1] * k))
+        for x, y in pts[1:]:
+            p.lineToPoint_((x * k, y * k))
+        p.closePath()
+        p.setLineWidth_(1.3)
+        p.setLineJoinStyle_(1)                             # NSLineJoinStyleRound
+        NSColor.blackColor().set()
+        p.stroke()
+        NSBezierPath.fillRect_(NSMakeRect(7.1 * k, 0.6 * k, 1.8 * k, 2.4 * k))   # 树干
+        return True
+    img = NSImage.imageWithSize_flipped_drawingHandler_(NSMakeSize(size, size), False, draw)
+    img.setTemplate_(True)
+    return img
+
+
+def _xmas_on() -> bool:
+    """标题行出不出那颗 🎄（重播圣诞动画）。季节外 / 模块坏了 = 不出，标题行和改前一模一样。"""
+    try:
+        import xmas
+        return xmas.replay_ok()
+    except Exception:                                      # noqa: BLE001
+        return False
 HEAD_TOOL_A = 0.5     # 图标按钮的白（不抢课号；悬停不另做 —— 系统按下态够用）
 #: 后台任务行（3.11 F）：有后台笔记在生成时，落点条上方多这一行。
 #: ⚠️ 高度是**预留的**（没有任务时整行隐藏、但空间还在）—— 面板高度在 build 时
@@ -2595,6 +2638,9 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
     root = pathlib.Path(__file__).resolve().parent
     glossary = pathlib.Path(glossary) if glossary else root / "glossary.txt"
     sessions_dir = pathlib.Path(sessions_dir) if sessions_dir else root / "sessions"
+    # 🎄 季节内标题行多一颗图标 → 搜索框 / 标题往左让一格（`HEAD_TOOLS_W` 在本函数里是局部名）
+    xmas_on = _xmas_on()
+    HEAD_TOOLS_W = globals()["HEAD_TOOLS_W"] + ((HEAD_BTN + 4.0) if xmas_on else 0.0)
 
     def load():
         names = courses.list_courses(glossary, state_root=state_root)
@@ -3634,6 +3680,12 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
     #    ⭐ 2026-10-14 作者定：三张卡同一个画法（`whatsnew.build`），**一次只出一张**，排队；
     #       关掉一张再出下一张。开课 / 关面板时整队收掉（`_close_offer`）。
     def _close_offer() -> None:
+        xp = S.pop("xmas_proc", None)                      # 点 🎄 起的那次重播：开课 / 关面板一起收
+        if xp is not None:
+            try:
+                xp.kill()
+            except Exception:                              # noqa: BLE001
+                pass
         sc = S.pop("settings_card", None)                  # 开课 / 关面板时设置窗一起收
         if sc:
             try:
@@ -4211,6 +4263,43 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
     _pick_btn.setAction_("act:")
     strip_targets.append(_pick_t)
     ve.addSubview_(_pick_btn)
+
+    # ⚙ 设置（Owen 2026-11-30「设置的入口在哪里？」——原来只藏在品牌菜单里）：导入图标左边。
+    _gear_btn = _icon_button(
+        NSMakeRect(WIDTH - PAD - 3 * HEAD_BTN - 8.0, h - PAD - TITLE_H + 4.0, HEAD_BTN, HEAD_BTN),
+        "gearshape", SETTINGS_TITLE)
+    _gear_t = _target(lambda: _open_settings())
+    _gear_btn.setTarget_(_gear_t)                         # ⚠️ 弱引用 —— 靠这里留
+    _gear_btn.setAction_("act:")
+    strip_targets.append(_gear_t)
+    ve.addSubview_(_gear_btn)
+
+    # 🎄 重播圣诞动画（Owen 2026-11-30）：设置齿轮左边；季节外不建（`xmas.replay_ok`）。
+    def _xmas_replay() -> None:
+        old = S.get("xmas_proc")
+        if old is not None and old.poll() is None:
+            return                                        # 正在播，别叠第二个
+        try:
+            import xmas
+            S["xmas_proc"] = xmas.replay()
+        except Exception:                                  # noqa: BLE001
+            S["xmas_proc"] = None
+    if xmas_on:
+        # 白色线条图标、跟导入 / 关闭同一套（Owen 2026-11-30：「设置成白的，不要颜色」）
+        _xmas_btn = _icon_button(NSMakeRect(WIDTH - PAD - 4 * HEAD_BTN - 12.0,
+                                            h - PAD - TITLE_H + 4.0, HEAD_BTN, HEAD_BTN),
+                                 "", XMAS_TITLE)
+        try:
+            _xmas_btn.setImage_(_xmas_tree_image())
+            _xmas_btn.setImagePosition_(1)                 # NSImageOnly
+        except Exception:                                  # noqa: BLE001 画不出来 → 留文字标题
+            pass
+        _xmas_t = _target(_xmas_replay)
+        _xmas_btn.setTarget_(_xmas_t)
+        _xmas_btn.setAction_("act:")
+        strip_targets.append(_xmas_t)
+        ve.addSubview_(_xmas_btn)
+        S["xmas_btn"] = _xmas_btn
 
     # ⚠️ **一次性挂上**（见 `strip_targets` 的说明）—— 别在上面每一处各写一遍。
     strip._targets = strip_targets

@@ -4,7 +4,7 @@
   · 只在 2026-11-30 ～ 2026-12-10 播，每天第一次打开面板时播一次（`should_play`）
   · **单独一个进程**播（`player.py`，同一个 Python）：动画出错、卡住、被杀都碰不到面板和录课；
     主进程只负责「该不该播」+ 起进程 + 等它退出
-  · 节日过了要下线：删掉这个文件夹、`entry_panel` 里 `_queue_xmas` 那几行、`paths.xmas_played`
+  · 节日过了要下线：删掉这个文件夹、`entry_panel` 里 `_queue_xmas` 和标题行 🎄（`_xmas_replay`）那几行、`paths.xmas_played`
 
 画面本体是 `page/index.html`（原型和设计记录在 `docs/experiments/xmas_intro_20261129/`）。
 """
@@ -17,6 +17,8 @@ import sys
 
 FIRST_DAY = _dt.date(2026, 11, 30)
 LAST_DAY = _dt.date(2026, 12, 10)
+#: 面板标题行那颗 🎄（点了重播）留到圣诞节过完 —— 自动播只到 12-10，想再看的人自己点。
+REPLAY_LAST_DAY = _dt.date(2026, 12, 26)
 HERE = pathlib.Path(__file__).resolve().parent
 
 
@@ -25,6 +27,31 @@ def should_play(today: _dt.date, last_played: str | None) -> bool:
     if not (FIRST_DAY <= today <= LAST_DAY):
         return False
     return (last_played or "").strip() != today.isoformat()
+
+
+def replay_ok(today: _dt.date | None = None) -> bool:
+    """标题行的 🎄 出不出（Owen 2026-11-30：「点一下就可以再看到这个动画」）。"""
+    today = today or _dt.date.today()
+    return FIRST_DAY <= today <= REPLAY_LAST_DAY
+
+
+def _spawn():
+    logs = pathlib.Path.home() / "Library" / "Logs" / "ClassLive"
+    logs.mkdir(parents=True, exist_ok=True)
+    with open(logs / "xmas.log", "a", encoding="utf-8") as err:   # 播放进程的报错落这里，排查用
+        return subprocess.Popen([sys.executable, str(HERE / "player.py")],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=err, close_fds=True)
+
+
+def replay(*, today: _dt.date | None = None):
+    """点 🎄：不看「今天播过没有」、也不写标记，直接起播放进程。季节外 / 起不来返回 None。"""
+    if not replay_ok(today):
+        return None
+    try:
+        return _spawn()
+    except OSError:
+        return None
 
 
 def launch(*, today: _dt.date | None = None, flag: pathlib.Path | None = None):
@@ -44,11 +71,6 @@ def launch(*, today: _dt.date | None = None, flag: pathlib.Path | None = None):
     try:
         flag.parent.mkdir(parents=True, exist_ok=True)
         flag.write_text(today.isoformat(), encoding="utf-8")
-        logs = pathlib.Path.home() / "Library" / "Logs" / "ClassLive"
-        logs.mkdir(parents=True, exist_ok=True)
-        with open(logs / "xmas.log", "a", encoding="utf-8") as err:   # 播放进程的报错落这里，排查用
-            return subprocess.Popen([sys.executable, str(HERE / "player.py")],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=err, close_fds=True)
+        return _spawn()
     except OSError:
         return None

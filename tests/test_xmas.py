@@ -32,6 +32,9 @@ def main() -> int:
     check("12-11 不播", not xmas.should_play(D(2026, 12, 11), None))
     check("今天播过（带换行）不再播", not xmas.should_play(D(2026, 12, 3), "2026-12-03\n"))
     check("昨天播过今天照播", xmas.should_play(D(2026, 12, 3), "2026-12-02"))
+    check("🎄 重播按钮：11-30 ~ 12-26 出现", xmas.replay_ok(D(2026, 11, 30)) and xmas.replay_ok(D(2026, 12, 26)))
+    check("🎄 重播按钮：11-29 / 12-27 不出现", not xmas.replay_ok(D(2026, 11, 29)) and not xmas.replay_ok(D(2026, 12, 27)))
+    check("🎄 季节外点了也不起进程", xmas.replay(today=D(2027, 1, 5)) is None)
 
     calls: list = []
     real = subprocess.Popen

@@ -49,6 +49,7 @@
   <span id="tc">0.0s</span>
 </div>
 
+<script src="cats.js"></script>
 <script>
 "use strict";
 /* ═════════ 工具 ═════════ */
@@ -188,7 +189,7 @@ function shadowLayer(imgs) {             // 投在树上的柔影
 }
 const catLoad = Promise.all(["body", "tail", "ear", "lidL", "lidR"].map(k => new Promise(res => {
   const im = new Image(); im.onload = () => { CATI[k] = gradeLayer(im, k !== "tail"); if (k === "body") { CATI.rim = rimLayer(im); CATI.raw = im; } if (k === "tail") { CATI.tailRaw = im; const c = document.createElement("canvas"); c.width = CAT_IMG_W; c.height = CAT_IMG_H; const x = c.getContext("2d"); x.filter = "brightness(0)"; x.drawImage(im, 0, 0); CATI.tailShadow = c; } res(); };
-  im.onerror = () => res(); im.src = `assets/cat_${k}.png`;
+  im.onerror = () => res(); im.src = (window.CAT_SRC && window.CAT_SRC[k]) || `assets/cat_${k}.png`;
 }))).then(() => { CATI.shadow = shadowLayer([CATI.raw, CATI.tail]); });
 
 /* 装饰 */

@@ -1193,7 +1193,7 @@ def _chip_helpers():
         got = [v for v in walk(h.window.contentView(), [])
                if isinstance(v, NSButton) and not isinstance(v, NSSearchField)
                and float(v.frame().origin.y) > top - 80.0
-               and (v.title() or "") not in ("", "关闭", "导入课件 / 课表…")
+               and (v.title() or "") not in ("", "关闭", "导入课件 / 课表…", "再看一遍圣诞动画", "设置")
                and not v.isHidden()]
         if len(got) == 1:
             return got[0]
@@ -1453,6 +1453,26 @@ def _chip_section() -> None:
                         check("⭐⭐ 点「设置…」→ 真的去开设置窗（快捷键 ⌘,）",
                               _si is not None and _sp_hit == [1] and _si.keyEquivalent() == ",",
                               f"{_si and _si.keyEquivalent()!r} hit={_sp_hit}")
+                        # ⚙ 2026-11-30 Owen「设置的入口在哪里？」→ 标题行加齿轮，点了同一个函数
+                        def _all_views(v, out):
+                            out.append(v)
+                            for c in v.subviews():
+                                _all_views(c, out)
+                            return out
+                        _gear = [v for v in _all_views(h.window.contentView(), [])
+                                 if hasattr(v, "title") and hasattr(v, "performClick_")
+                                 and (v.title() or "") == E.SETTINGS_TITLE]
+                        _sp_hit2: list = []
+                        _SP.build = lambda *a, **k: (_sp_hit2.append(1), None)[1]
+                        try:
+                            if len(_gear) == 1:
+                                _gear[0].performClick_(None)
+                        finally:
+                            _SP.build = _sp_orig
+                        check("⭐⭐ 标题行有一颗齿轮（只此一颗），点了直接开设置窗",
+                              len(_gear) == 1 and _sp_hit2 == [1]
+                              and _gear[0].image() is not None and not _gear[0].isHidden(),
+                              f"齿轮 {len(_gear)} 颗 hit={_sp_hit2}")
                         check("⭐ 那几行的 target 都活着（弱引用坑：没挂住 = 点了没反应）"
                               "（「语音模型」那一行是灰的状态行、没有 target，是**故意**的）",
                               all(i.target() is not None for i in _items_of(menus[-1])

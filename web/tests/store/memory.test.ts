@@ -57,3 +57,13 @@ test('deleteAll 把句子和会话都清掉，之后能接着写', async () => {
 		[2]
 	);
 });
+
+test('fillZh：只补空中文（与 IndexedDB 版同规矩）', async () => {
+	const s = memoryStore();
+	await s.append({ ...line('s_f', 1), zh: '' });
+	await s.append({ ...line('s_f', 2), zh: '原有' });
+	await s.fillZh('s_f', 1, '补上');
+	await s.fillZh('s_f', 2, '不该覆盖');
+	await s.fillZh('s_f', 9, '没这句');
+	assert.deepEqual((await s.linesOf('s_f')).map((r) => r.zh), ['补上', '原有']);
+});

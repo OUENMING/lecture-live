@@ -17,6 +17,18 @@ import { startClassTelemetry } from './class-telemetry';
 import { marksOf } from '../env';
 import { BEAT_MS, clearActive, pickResume, tryTakeClassLock, writeActive, holdClassLock, type KV, type LockApi } from './resume';
 
+/** 一节课是怎么结束的（遥测用）：user=点了下课 · back-*=离开回来那个弹窗 · auto-*=autoend 判据 ·
+ *  leave=离开上课页（刷新 / 关页 / 跳走） */
+export type EndReason =
+	| 'user'
+	| 'back-answer'
+	| 'back-timeout'
+	| 'auto-quiet'
+	| 'auto-hidden'
+	| 'auto-no-speech'
+	| 'leave'
+	| 'unknown';
+
 export interface LiveHandle {
 	session: LiveSession;
 	/** 本机落盘（打不开 IndexedDB 时是内存兜底，`persistent=false`） */
@@ -30,8 +42,14 @@ export interface LiveHandle {
 	readonly audio: AudioSource;
 	/** 同步到 Worker 的现状（只读快照，界面画小字用；存不了本机就是 `null`） */
 	readonly sync: SyncView | null;
-	/** 下课：收尾会话 → 推完最后几句 → 记下课时间 / 报下课 → 释放 Python。幂等。 */
-	end(): Promise<void>;
+	/** 下课：收尾会话 → 推完最后几句 → 记下课时间 / 报下课 → 释放 Python。幂等（只认第一次的 reason）。
+	 *  `reason` 进 class_report / class_end 遥测：谁收的这节课（2026-11-30 前看不出来，只能靠时间对） */
+	end(reason?: EndReason): Promise<void>;
+	/**
+	 * 今天的网页额度大约在哪一刻（墙钟毫秒）用完；`null` = 不限 / Worker 没给。
+	 * 每领一次 key 按 `web_rt_left_s` 刷新（2026-11-30 前没读它：额度提示是死代码）。
+	 */
+	readonly quotaEndsAt: number | null;
 }
 
 const FALLBACK_WS = 'wss://stt-rt.soniox.com/transcribe-websocket';
@@ -83,7 +101,8 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 		stopBeat(!resumed);
 		throw e;
 	}
-	ct.track('key_ok', { ms: Math.round(performance.now() - k0), region: first.region, max_session_s: first.max_session_s });
+	ct.track('key_ok', { ms: Math.round(performance.now() - k0), region: first.region, max_session_s: first.max_session_s, web_rt_left_s: first.web_rt_left_s });
+	let quotaEndsAt = first.web_rt_left_s === null ? null : Date.now() + first.web_rt_left_s * 1000;
 	let spare: string | null = first.api_key;
 	const getKey = async () => {
 		if (spare) {
@@ -93,9 +112,10 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 		}
 		const t = performance.now();
 		try {
-			const k = (await getSonioxKey(first.region || undefined)).api_key;
-			ct.track('key_ok', { ms: Math.round(performance.now() - t), again: true });
-			return k;
+			const got = await getSonioxKey(first.region || undefined);
+			if (got.web_rt_left_s !== null) quotaEndsAt = Date.now() + got.web_rt_left_s * 1000;
+			ct.track('key_ok', { ms: Math.round(performance.now() - t), again: true, web_rt_left_s: got.web_rt_left_s });
+			return got.api_key;
 		} catch (e) {
 			ct.track('key_failed', { ms: Math.round(performance.now() - t), again: true, err: String((e as Error)?.message ?? e).slice(0, 300) });
 			throw e;
@@ -189,16 +209,19 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 				},
 				onDraft: hooks.onDraft,
 				onTrace: (ev) => ct.trace(ev)
-			})
+			}),
+		// 复读环自愈：识别流被主动重开一次就记一笔（2026-11-30 一节课冒 528 句 "Yeah."）
+		onLoopReset: () => ct.track('asr_loop_reset', {})
 	});
 
 	ct.attach({ session, mic, sync: () => syncer?.state() ?? null });
 
 	let ending: Promise<void> | null = null;
-	const end = () =>
+	const end = (reason: EndReason = 'unknown') =>
 		(ending ??= (async () => {
 			await session.end();
 			const tele = ct.end({
+				reason,
 				rows: session.rows.length,
 				latency: session.latency(),
 				sync: syncer?.state() ?? null,
@@ -228,6 +251,9 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 		seq_base: seqBase,
 		get sync() {
 			return syncer?.state() ?? null;
+		},
+		get quotaEndsAt() {
+			return quotaEndsAt;
 		},
 		end
 	};

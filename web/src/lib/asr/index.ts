@@ -10,4 +10,12 @@ export interface AsrClient {
 	onMessage(cb: (raw: string) => void): void;
 	readonly state: AsrConn;
 	close(): void;
+	/**
+	 * 丢掉当前这条流、新开一条（复读环自愈用）。
+	 *
+	 * 与 `close()` 的区别：`close()` 是下课，流真的结束；`restart()` 是「这条流坏了，换一条」，
+	 * 调用方（`LiveSession`）之后照常继续推音频。实现负责结束旧流、作废旧凭证、清空待补发音频，
+	 * 然后新开一条流。可选：没有实现这条能力的客户端（磁带回放等）不必提供。
+	 */
+	restart?(): void;
 }

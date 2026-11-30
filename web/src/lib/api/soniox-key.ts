@@ -16,6 +16,12 @@ export interface SonioxKey {
 	expires_in_seconds: number;
 	/** 单次会话上限（秒） */
 	max_session_s: number;
+	/**
+	 * 网页今日剩余额度（秒）；`null` = 不限 / 老 Worker 没给。Worker 领 key 时已把 `max_session_s`
+	 * 压到它 —— 额度用完 Soniox 就到点结束这条流（2026-11-30 前前端没读它：额度提示是死代码，
+	 * 课中用完会被当成「网络连不上」）。
+	 */
+	web_rt_left_s: number | null;
 }
 
 /** 领一把 key。`region` 只在探测后改道时给（不给 = Worker 按国家 / 大洲挑）。 */
@@ -34,7 +40,8 @@ export async function getSonioxKey(
 		ws_url: js.ws_url ?? '',
 		region: js.region ?? '',
 		expires_in_seconds: js.expires_in_seconds ?? 0,
-		max_session_s: js.max_session_s ?? 0
+		max_session_s: js.max_session_s ?? 0,
+		web_rt_left_s: typeof js.web_rt_left_s === 'number' && Number.isFinite(js.web_rt_left_s) ? js.web_rt_left_s : null
 	};
 }
 

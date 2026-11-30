@@ -16,6 +16,8 @@ export interface SealedLine {
 	speaker?: string;
 	/** 界面显示的字母（`speaker_label.SpeakerLabeler`：主讲 / 不够长 → 空串） */
 	spk?: string;
+	/** 标点崩塌时按词数硬切出来的（`rt.py` `_seal_cap`）；正常按句号封口的没有这个键 */
+	cut?: 'cap';
 }
 
 /** `rt.py` 一拍输出的快照。 */
@@ -34,6 +36,8 @@ export interface Snapshot {
 	seq: number;
 	/** 出错时给界面看的提示（U6：失败不许静默） */
 	notice: string | null;
+	/** 本课按词数硬切了几次（标点崩塌兜底；旧快照没有这个键） */
+	caps?: number;
 }
 
 /** 投影需要记住的全部东西：已封口的行（**不含草稿行**，草稿每拍重建）+ 上一版的界面值。 */

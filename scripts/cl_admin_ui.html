@@ -1788,7 +1788,7 @@ function viewWeb(){
   return g;
 }
 var EVF = {all: ["全部", null], bad: ["异常", null], zh: ["逐句", ["zh"]], tr: ["翻译", ["tr"]], api: ["接口", ["api"]], ws: ["连接", ["ws_new","ws_open","ws_close","ws_error","status","offline","net_type"]], life: ["生命周期", ["env","class_open","class_end","class_report","rec_start","rec_stop","sync","key_ok","key_failed"]], pulse: ["脉搏", ["pulse","perf"]]};
-function isBadEv(e){ return /^(error|rejection|console|ws_error|ws_close|key_failed|notice|rec_upload_failed|collector_error|offline|dropped)$/.test(e.type) || (e.type === "api" && e.ok === false) || (e.type === "tr" && e.outcome && e.outcome !== "ok"); }
+function isBadEv(e){ return /^(error|rejection|console|ws_error|ws_close|key_failed|notice|rec_upload_failed|collector_error|offline|dropped)$/.test(e.type) || (e.type === "api" && e.ok === false && !e.expected) || (e.type === "tr" && e.outcome && e.outcome !== "ok"); }
 function evSummary(e){
   var skip = {t:1, mono:1, n:1, type:1, rx_at:1, country:1, colo:1, name:1, session_id:1};
   if(e.type === "zh") return "第 " + e.seg + " 句 · 封口 " + ms(e.seal_ms) + " + 中文 " + ms(e.zh_ms) + " = " + ms(e.total_ms) + (e.failed ? " · 失败" : "") + (e.en_len ? " · 英 " + e.en_len + " / 中 " + e.zh_len + " 字" : "");

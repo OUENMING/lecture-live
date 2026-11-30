@@ -141,7 +141,32 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	/** 已收到的最大响应序号（reconnect 要带 last_seq） */
 	let lastSeq = 0;
 	/** 已发出但还没被 pong 确认的消息（不含 ping）。掉线后按编号补发。 */
-	const outbox: Array<{ n: number; data: string | ArrayBuffer }> = [];
+	const outbox: Array<{ n: number; data: string | ArrayBuffer; pos: number }> = [];
+	/**
+	 * ⭐ 2026-11-30 流时间偏移（桌面 `stream_asr._t_off` 的网页对应物）。
+	 * Soniox **每条新流**的 token 时间都从 0 起；core-py 的水位线按 token 绝对毫秒判「旧词」
+	 * （`stream_core.py:313`）。不加偏移的话，课中途新开一条流（续接失败 / 复读环重开）后，
+	 * 新流的定稿会全落在水位线之前被当旧词丢掉 —— 字幕静默空白，直到新流时间追上旧水位。
+	 * `posMs` = 本课已进缓冲的音频总时长；每帧记下自己的起点 `pos`；
+	 * 新开流时偏移 = 这条流收到的第一帧在本课的位置。续接（同一条流）不改偏移。
+	 */
+	let posMs = 0;
+	let streamOffsetMs = 0;
+	/** 把一条 Soniox 消息的 token 时间平移到本课时间轴（偏移 0 = 原样，第一条流逐字不变） */
+	const shifted = (raw: string): string => {
+		if (streamOffsetMs <= 0 || !raw.includes('"tokens"')) return raw;
+		try {
+			const m = JSON.parse(raw) as { tokens?: Array<Record<string, unknown>> };
+			if (!Array.isArray(m.tokens)) return raw;
+			for (const t of m.tokens) {
+				if (typeof t.start_ms === 'number') t.start_ms += streamOffsetMs;
+				if (typeof t.end_ms === 'number') t.end_ms += streamOffsetMs;
+			}
+			return JSON.stringify(m);
+		} catch {
+			return raw;
+		}
+	};
 	let msgN = 0;
 	/** 在途 ping：id → 发它时的最大消息号。pong 按 id 回，各删各的水位（迟到旧 pong 不越权） */
 	const pendingPings = new Map<number, number>();
@@ -161,7 +186,8 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	/** 一帧进缓冲并返回它的编号。溢出丢**最旧的**音频（新帧更接近当前）。
 	 *  在线时也走这里：编号 + 发送由调用方做，本函数只管队列。 */
 	function outboxPush(pcm: ArrayBuffer): number {
-		outbox.push({ n: ++msgN, data: pcm });
+		outbox.push({ n: ++msgN, data: pcm, pos: posMs });
+		posMs += pcm.byteLength / 32; // pcm_s16le 16 kHz 单声道：32 字节 = 1 ms
 		while (outbox.length > ringCap) outbox.shift();
 		return msgN;
 	}
@@ -299,7 +325,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 				if (my !== gen) return; // 迟到的消息：丢
 				if (typeof ev.data !== 'string') return;
 				onControl(ev.data);
-				cb?.(ev.data);
+				cb?.(shifted(ev.data));
 			};
 
 			ws.onerror = () => {
@@ -367,6 +393,8 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 			}
 			// 新流：断线期间的旧编号作废，按新流编号从头重发（音频帧从 1 数）
 			for (const m of outbox) m.n = ++msgN;
+			// 新流的 0 ms = 它收到的第一帧在本课的位置（outbox 空 = 接下来那一帧）
+			streamOffsetMs = outbox.length ? outbox[0].pos : posMs;
 			outboxFlush(ws, 0, false);
 		});
 	}
@@ -461,7 +489,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 					return;
 				}
 				onControl(ev.data);
-				cb?.(ev.data);
+				cb?.(shifted(ev.data));
 			};
 
 			ws.onerror = () => {
@@ -554,10 +582,49 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 		}
 	}
 
+	/**
+	 * 丢掉这条流、新开一条（2026-11-30 复读环）：Soniox 生成式解码器会陷入自我强化的复读
+	 * （同一条流里越来越多单独一句 "Yeah."），只有新 key + 新流能清掉解码器状态。
+	 *
+	 * 与 `close()` 的区别只在「之后还要不要接着上课」：这里不把状态落到 `closed`，而是直接开新流。
+	 * 顺序有意：
+	 * 1. 旧 socket 用 **1000** 关 —— 官方语义「流结束」，这就是我们想要的：这条坏流丢掉，
+	 *    它手上的续接凭证也一并不作数（不能再用 4000，那是「废弃连接、等着续接」）；
+	 * 2. 作废 rcToken / rcUrl（`scheduleReconnect` 见 `canResume()` = false → 只能走 `startOnce()`）；
+	 * 3. **清空 outbox** —— 旧流的音频绝不能补发进新流（会出重复字）；
+	 * 4. `gen += 1`：旧 socket 迟到的 message / close 回调全部失效（否则它的 onclose 会把
+	 *    新流的状态改成 reconnecting、再排一次重连）。
+	 */
+	function restart(): void {
+		if (isTerminal()) return; // 已经死透 / 下课了：没什么可重开的
+		const prev = state;
+		stopKeepalive();
+		gen += 1;
+		const ws = socket;
+		socket = null;
+		outbox.length = 0;
+		rcToken = null;
+		rcUrl = null;
+		try {
+			ws?.close(1000); // 结束流（不是废弃连接）
+		} catch {
+			/* 假实现 / 已关的连接不认参数也无所谓 */
+		}
+		// 刚开课前（idle / connecting）重开不算「掉线」：别把界面推到 reconnecting
+		setState(prev === 'open' ? 'reconnecting' : 'connecting');
+		openedAt = 0;
+		void startOnce().catch(() => {
+			if (state === 'closed') return;
+			setState('reconnecting');
+			scheduleReconnect();
+		});
+	}
+
 	const client: AsrClient = {
 		send,
 		onMessage,
 		close,
+		restart,
 		get state() {
 			return state;
 		},

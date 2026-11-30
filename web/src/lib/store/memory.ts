@@ -69,6 +69,11 @@ export function memoryStore(opts: MemoryOptions = {}): LineStore {
 			meta(line.session_id);
 		},
 
+		async fillZh(session_id, seq, zh) {
+			const l = lines.get(session_id)?.get(seq);
+			if (l && !l.zh) l.zh = zh;
+		},
+
 		async pending(session_id) {
 			const acked = sessions.get(session_id)?.acked_seq ?? 0;
 			const m = lines.get(session_id);

@@ -8,7 +8,10 @@
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { openStore, type Line, type LineStore, type SessionMeta } from '#lib/store/index.ts';
 	import { marksOf, clearLocalMarks, courseLabel } from '#lib/env.ts';
-	import { api } from '#lib/api/index.ts';
+	import { api, apiBase, headers } from '#lib/api/index.ts';
+	import { backfill, needsBackfill } from '#lib/after/backfill.ts';
+	import { createPrompt } from '#lib/translate/index.ts';
+	import { mergeForContext, termsForClass } from '#lib/terms/cloud.ts';
 	import { renameCourse, retryPendingRenames, COURSE_MAX } from '#lib/after/rename.ts';
 	import { downloadMarkdown, downloadText } from '#lib/after/export.ts';
 	import { ApiError, type LiveSummary } from '#lib/api/index.ts';
@@ -80,6 +83,62 @@
 	$effect(() => {
 		void load(sid);
 	});
+
+	// ⭐ 2026-11-30 课后补译（lib/after/backfill.ts 文件头）：课上没来得及译 / 译失败的句子，到这里再译。
+	// 只补已下课的课（还在上的那节由上课页自己译）；每个会话每次打开页面只跑一轮。
+	let fillNote = $state('');
+	let filling = $state(false);
+	let filledFor = '';
+	$effect(() => {
+		const s = store;
+		const m = meta;
+		if (!s || !m || m.session_id !== sid || !m.ended_at || filledFor === m.session_id) return;
+		if (!needsBackfill(lines).length) return;
+		filledFor = m.session_id;
+		void runBackfill(s, m, lines.slice());
+	});
+
+	async function runBackfill(s: LineStore, m: SessionMeta, snap: Line[]) {
+		const total = needsBackfill(snap).length;
+		filling = true;
+		fillNote = `有 ${total} 句课上没来得及译，正在补译…`;
+		const prompt = createPrompt();
+		let terms: string[] = [];
+		try {
+			// 与上课页同一套术语（个人快照优先，没有就按课名取）+ 同课共享池
+			const pulled = await termsForClass(api, m.course);
+			let personal = pulled.personal;
+			try {
+				const snapTerms = localStorage.getItem(`cl.sessterms.${m.session_id}`) ?? '';
+				if (snapTerms.trim()) personal = snapTerms.split('\n').filter((x) => x.trim());
+			} catch {
+				/* 读不到快照就用课名那份 */
+			}
+			terms = mergeForContext(personal, pulled.shared);
+		} catch {
+			/* 没术语也照样补 */
+		}
+		try {
+			const r = await backfill(snap, {
+				prompt,
+				endpoint: () => ({ url: `${apiBase()}/v1/chat/completions`, headers: headers() }),
+				cfg: terms.length ? { terms } : undefined,
+				save: async (seq, zh) => {
+					await s.fillZh(m.session_id, seq, zh);
+					if (sid === m.session_id) lines = lines.map((l) => (l.seq === seq && !l.zh ? { ...l, zh } : l));
+				},
+				onProgress: (done, all) => (fillNote = `正在补译课上没来得及译的句子：${done} / ${all}`)
+			});
+			fillNote = r.failed
+				? `补上了 ${r.filled} 句，还有 ${r.failed} 句没译出（多半是网络问题，下次打开这页会再试）。`
+				: `课上没来得及译的 ${r.filled} 句已经补上了。${justSaved ? '下课时自动下载的那份没有这些，要完整版可以再点「下载」。' : ''}`;
+		} catch {
+			fillNote = '补译没成功，下次打开这页会再试。';
+		} finally {
+			prompt.dispose();
+			filling = false;
+		}
+	}
 
 	// 起名：没起过名的课标题处直接是输入框；起过的点「改名」才出来
 	let naming = $state(false);
@@ -316,6 +375,7 @@
 					{#if !unnamed && !naming}· <button class="link" type="button" onclick={startNaming}>改名</button>{/if}
 				</p>
 				{#if nameNote}<p class="hint" role="status">{nameNote}</p>{/if}
+				{#if fillNote}<p class="hint" role="status">{fillNote}</p>{/if}
 				<p class="hint">
 					{#if justSaved}下课时已经把字幕下载了一份 Markdown，在「下载」文件夹。{/if}字幕存在这台电脑；{serverId
 						? `字幕和笔记也存在服务器上${keepUntil ? `，保留到 ${keepUntil}` : ' 30 天'}。`
@@ -429,7 +489,7 @@
 								<span class="t">{fmt(l.t_s)}</span>
 								<div>
 									<p class="en">{l.en}</p>
-									<p class="zh">{l.zh || '（这句没译出）'}</p>
+									<p class="zh">{l.zh || (filling ? '（正在补译…）' : '（这句没译出）')}</p>
 								</div>
 							</li>
 						{/each}

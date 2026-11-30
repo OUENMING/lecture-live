@@ -63,6 +63,11 @@
 	 * 眼睛一边看下一句、一边被上面还在改字的那句拽回去（2026-11-20 Owen：焦点反复跳、上一句仍在改）。
 	 */
 	const HOLD_MS = 2500;
+	/**
+	 * 亮度档封顶（2026-11-30 长课卡顿）：第 3 档起已经落到 --age-floor（1 − 3×0.22 < 0.5），再往上数也是同一个亮度。
+	 * 不封顶的话每来一句 / 草稿行一出一收，**每一行**的 --age 都变 → 整列重算样式，2000 行时 4× 降频下每句卡 ~280 ms。
+	 */
+	const AGE_MAX = 3;
 	let heldId = $state<number | null>(null);
 	let heldSeen = -1;
 	let holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -197,7 +202,7 @@
 					class:pending={row.pending}
 					class:markable={!!onmark}
 					data-id={row.id}
-					style:--age={rows.length - 1 - i + (showDraft ? 1 : 0)}
+					style:--age={Math.min(AGE_MAX, rows.length - 1 - i + (showDraft ? 1 : 0))}
 					role={onmark ? 'button' : undefined}
 					tabindex={onmark ? (i === rows.length - 1 ? 0 : -1) : undefined}
 					aria-pressed={onmark ? marked.has(row.id) : undefined}
@@ -280,6 +285,7 @@
 		/* 越旧越淡：最底那句（草稿或刚封口的）1，往上每行降一档（桌面 AGE_DIM 1/.78/.56），最淡 --age-floor；回看时全部恢复 */
 		opacity: max(var(--age-floor, 0.5), calc(1 - var(--age) * 0.22));
 		transition: opacity var(--move) var(--ease);
+		/* 看不见的旧行不排版不绘制（长课 2000 行时布局是大头）；auto 记住上次真实高度，回看时滚动条不乱 */
 	}
 	.reviewing .row {
 		opacity: 0.86;

@@ -194,7 +194,32 @@ PREP_SLICE = Slice("prep.py", "prep.py", (
 ), PREP_HEADER)
 
 #: 全部切片。加一份就往这里加一行 —— `--check` 与 `--write` 都只认这张表。
-SLICES = (STREAM_SLICE, EXTRACT_SLICE, PREP_SLICE)
+SEAL_HEADER = '''"""桌面 `semantic_seal.py` 的纯函数切片，**由 `web/scripts/sync-core.py` 按名字生成，勿手改**。
+
+只取阈值常量与两个挑切点的纯函数（`choose_cut` / `cap_cut`）；`SemanticSealer`（守护线程）与
+`llm_decide`（httpx 调模型）没带进来 —— 网页版的那一步在 `rt.py` 的 `RealtimeCore._seal_cap()`，
+2026-11-30 起先只走「到 `CAP_WORDS` 词硬切」那条（不调模型、不用改服务端提示词白名单）。
+为什么网页也要：网页核心只在句末标点 / 换人时封口，Soniox 标点崩塌时草稿会无限长
+（11-24 网页实测一句 1494 字）；`max_endpoint_delay_ms` 只让 token 更快变 final，**不封口**。
+"""'''
+
+SEAL_SLICE = Slice("semantic_seal.py", "semantic_seal.py", (
+    "GATE_WORDS",
+    "LATCH_GATE_WORDS",
+    "LATCH_S",
+    "LOOKAHEAD",
+    "MIN_WORDS",
+    "CAP_WORDS",
+    "HARD_WORDS",
+    "STEP_S",
+    "WINDOW_WORDS",
+    "_PUNCT",
+    "NOT_END",
+    "choose_cut",
+    "cap_cut",
+), SEAL_HEADER)
+
+SLICES = (STREAM_SLICE, EXTRACT_SLICE, PREP_SLICE, SEAL_SLICE)
 
 EXIT_OK, EXIT_DRIFT, EXIT_USAGE = 0, 1, 2
 

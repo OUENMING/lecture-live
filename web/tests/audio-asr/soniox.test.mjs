@@ -398,6 +398,70 @@ export async function run(report = makeReport()) {
 		client.close();
 	}
 
+	/* ── 12：restart() —— 复读环那条路：结束旧流（1000）、作废续接凭证、清空 outbox、新开一条 ── */
+	{
+		const farm = makeSocketFarm();
+		const { client, keys } = makeClient(farm, { backoffMs: [5, 5] });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		// 先囤一点状态：续接凭证、断线期间没发出去的帧
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true&r=Q1' }));
+		client.send(frame('a'));
+		client.send(frame('b'));
+		report.check('restart 前是 open', client.state === 'open', client.state);
+
+		report.check('restart 是个方法', typeof client.restart === 'function', typeof client.restart);
+		client.restart?.();
+		report.check('restart 后旧 socket 收到 close(1000)（结束流）', s0.closeCode === 1000 || s0.readyState === 3, `closeCode=${s0.closeCode}`);
+
+		const s1 = await until(() => farm.created[1], 1500).catch(() => null);
+		report.check('restart 新开了一条连接', !!s1, `${farm.created.length} 条连接`);
+		if (s1) {
+			report.check('restart 走开流地址（不是续接地址）', String(s1.url) === WS_URL, String(s1.url).slice(0, 48));
+			report.check('restart 领了新 key（single_use）', keys.length === 2 && s1.protocols[1] === 'tk2', keys.join(','));
+
+			s1.doOpen();
+			await until(() => client.state === 'open', 500);
+			report.check('新流首条重新发 config', JSON.parse(s1.sent[0]).audio_format === 'pcm_s16le', String(s1.sent[0]).slice(0, 40));
+			report.check(
+				'outbox 已清空：旧流两帧不补发到新流（防重复字）',
+				s1.sent.filter((d) => d instanceof ArrayBuffer).length === 0,
+				`${s1.sent.filter((d) => d instanceof ArrayBuffer).length} 帧`
+			);
+
+			// 续接凭证也作废了：再掉线应该走新开流，不是连旧流的 reconnect 地址
+			s1.doClose(1006, 'down');
+			const s2 = await until(() => farm.created[2], 1500).catch(() => null);
+			report.check('restart 后凭证作废：再掉线走开流地址', !!s2 && String(s2.url) === WS_URL, String(s2?.url).slice(0, 48));
+			report.check('restart 后掉线仍然复用开流那把 key（续接语义不变）', s2?.protocols[1] === 'tk3', s2?.protocols[1]);
+		}
+		client.close();
+	}
+
+	/* ── 13：新流的 token 时间平移回本课时间轴（core-py 水位线按绝对毫秒丢「旧词」）── */
+	{
+		const farm = makeSocketFarm();
+		const { client } = makeClient(farm, { backoffMs: [5, 5] });
+		const got = [];
+		client.onMessage((raw) => got.push(raw));
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		const raw0 = JSON.stringify({ tokens: [{ text: 'a', start_ms: 10, end_ms: 50, is_final: true }] });
+		s0.doMessage(raw0);
+		report.check('第一条流的消息原样交出（逐字不变）', got[0] === raw0, String(got[0]).slice(0, 60));
+		// 本课已进 2.5 s 音频（3200 字节 = 100 ms）
+		for (let i = 0; i < 25; i++) client.send(new ArrayBuffer(3200));
+		client.restart?.();
+		const s1 = await until(() => farm.created[1], 1500);
+		s1.doOpen();
+		await until(() => client.state === 'open', 500);
+		s1.doMessage(JSON.stringify({ tokens: [{ text: 'b', start_ms: 0, end_ms: 300, is_final: true }, { text: '<end>', is_final: true }] }));
+		const t = JSON.parse(got[got.length - 1]).tokens;
+		report.check('新流 token 平移 2500 ms', t[0].start_ms === 2500 && t[0].end_ms === 2800, JSON.stringify(t[0]));
+		report.check('没时间戳的控制 token 不动', t[1].start_ms === undefined, JSON.stringify(t[1]));
+		client.close();
+	}
+
 	return report.finish();
 }
 

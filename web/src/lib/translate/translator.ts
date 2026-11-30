@@ -6,6 +6,7 @@
 // 失败口径：软失败（回显 / 空包 / 4xx）立刻重试一次；基础设施类失败（断网 / 500 502 503 504）按「退避 + 抖动 + 限次」
 // 最多再试三次；用完预算就标「这句没译出」（`failed`），下一句照常，不卡队列（见 `BACKOFF_CAPS_MS`）。
 
+import { fillerZh } from './filler';
 import type { TwoLineResult } from './format';
 import { TwoLineParser, looksLikeEcho } from './format';
 import type { PromptBuilder, TermConfig } from './prompt';
@@ -35,15 +36,33 @@ export interface TranslatorDeps {
 	sleep?: (ms: number) => Promise<void>;
 	/** 注入的 [0,1) 随机数（退避抖动用）；默认 `Math.random` */
 	random?: () => number;
+	/** 积压放开并发的阈值；缺省用 `CONCURRENCY`（只填想改的那几项） */
+	concurrency?: Partial<ConcurrencyPolicy>;
 }
+
+/**
+ * 定稿在途上限的判据（2026-12：258 句的课句子来得比译得快，排队 60–90 s、下课时没译完）。
+ * 正常节奏仍是 1 个在途（定稿串行，别让同一只模型自己抢自己）；只有「队首已经等太久」
+ * 或「队列堆起来了」才放开到 `maxPar`，积压一消化就自动收回 1。
+ */
+export interface ConcurrencyPolicy {
+	/** 队首那句从封口到现在等了多少毫秒，到顶就放开 */
+	waitMs: number;
+	/** 队列里攒到几句就放开 */
+	queueLen: number;
+	/** 放开时最多几个在途 */
+	maxPar: number;
+}
+
+export const CONCURRENCY: ConcurrencyPolicy = { waitMs: 4000, queueLen: 4, maxPar: 3 };
 
 /** 一次翻译请求的结局（遥测用；对齐桌面 `.live.jsonl` 的逐句打点，外加失败原因） */
 export interface TraceEvent {
 	kind: 'final' | 'draft';
 	seg: number;
 	attempt?: number;
-	/** ok / stale（草稿过期丢弃）/ empty / echo / error / aborted / prompt（拼请求失败） */
-	outcome: 'ok' | 'stale' | 'empty' | 'echo' | 'error' | 'aborted' | 'prompt';
+	/** ok / stale（草稿过期丢弃）/ empty / echo / error / aborted / prompt（拼请求失败）/ local（整句附和词，本地给中文，filler.ts） */
+	outcome: 'ok' | 'stale' | 'empty' | 'echo' | 'error' | 'aborted' | 'prompt' | 'local';
 	/** 封口 → 发出请求（定稿排队等了多久） */
 	wait_ms?: number;
 	/** 发出 → 第一个增量 */
@@ -54,6 +73,8 @@ export interface TraceEvent {
 	err?: string;
 	/** 这次失败后决定退避多久再重试（毫秒）；没有重试就不带 */
 	retry_in_ms?: number;
+	/** 并发启用时（发出这次请求时在途 > 1）的在途数；串行时不带，trace 保持原样 */
+	par?: number;
 }
 
 interface Queued {
@@ -103,7 +124,15 @@ export class Translator {
 	#finals: string[] = [];
 	#q: Queued[] = [];
 	#trace: (ev: TraceEvent) => void;
-	#running = false;
+	/** `#finals` 每一条对应的段号（同序）：并发完成是乱序的，前文窗口必须按段号排 */
+	#finalSegs: number[] = [];
+	/** 在途的定稿句（Promise → job）：并发上限与「等一个腾位」都靠它 */
+	#finalJobs = new Map<Promise<void>, Queued>();
+	#par: ConcurrencyPolicy;
+	/** pump 循环已跑起来（不是「有活干」；循环在队列空时自己退） */
+	#pumping = false;
+	/** 「有新句到达 / 关课」的门：让等位的 pump 立刻重算一次上限（不然满 4 句要等上一句译完才放宽） */
+	#gate: { p: Promise<void>; open: () => void } | null = null;
 	#closed = false;
 	/** 上一句把退避预算用完、之后还没成功过 → 进降级档（见 `DEGRADED_CAPS_MS`） */
 	#degraded = false;
@@ -120,6 +149,7 @@ export class Translator {
 		this.#deps = deps;
 		this.#now = deps.now ?? (() => Date.now());
 		this.#chat = deps.chat ?? streamChat;
+		this.#par = { ...CONCURRENCY, ...deps.concurrency };
 		const tr = deps.onTrace;
 		this.#trace = tr
 			? (ev) => {
@@ -140,9 +170,17 @@ export class Translator {
 	/** 排队翻一句定稿。返回 Promise 在本句真正处理完（成功 / 放弃）时 resolve。 */
 	final(seg: number, en: string, tSealed: number = this.#now()): Promise<void> {
 		if (this.#closed) return Promise.resolve();
+		// 整句附和词：本地给中文、不排队、不进前文窗口（filler.ts 文件头：boluo 11-30 被 528 句 "Yeah." 堵了 90 s）
+		const local = fillerZh(en);
+		if (local !== null) {
+			this.#trace({ kind: 'final', seg, outcome: 'local', wait_ms: 0, first_ms: null, ms: 0 });
+			this.#deps.onFinal({ seg, zh: local, en, done: true, failed: false });
+			return Promise.resolve();
+		}
 		return new Promise<void>((resolve) => {
 			this.#q.push({ seg, en, context: this.#finals.slice(), tSealed, attempt: 0 });
 			this.#done.set(seg, resolve);
+			this.#pulse();
 			void this.#pump();
 		});
 	}
@@ -199,11 +237,21 @@ export class Translator {
 		void this.#runDraft(job);
 	}
 
-	/** 下课：不再接新活，在途的草稿丢掉（定稿队列会自然跑完）。 */
+	/** 下课：不再接新活，在途的草稿丢掉（已发出去的定稿跑完，最多 `maxPar` 句）。 */
 	close(): void {
 		this.#closed = true;
 		this.#cancelDraft();
 		for (const wake of [...this.#sleepers]) wake();
+		// 还在队列里没发出去的：直接收工，不给调用方留永不 resolve 的 Promise
+		for (const job of this.#q.splice(0)) this.#resolve(job.seg);
+		this.#pulse(); // 卡在「等一个腾位」的循环也醒一下，好看见队列已空
+	}
+
+	/** 本句处理完（成功 / 放弃 / 关课丢弃）：叫醒 `final()` 的调用方。 */
+	#resolve(seg: number): void {
+		const done = this.#done.get(seg);
+		this.#done.delete(seg);
+		done?.();
 	}
 
 	#sleep(ms: number): Promise<void> {
@@ -288,20 +336,76 @@ export class Translator {
 		this.#deps.onDraft({ zh: this.#draftZh });
 	}
 
+	/** 让等位的 pump 重新算一次（新句到达 / 关课都算「情况变了」）。 */
+	#pulse(): void {
+		const g = this.#gate;
+		this.#gate = null;
+		g?.open();
+	}
+
+	#waitForSignal(): Promise<void> {
+		if (!this.#gate) {
+			let open!: () => void;
+			const p = new Promise<void>((r) => (open = r));
+			this.#gate = { p, open };
+		}
+		return this.#gate.p;
+	}
+
+	/**
+	 * 现在的在途上限：正常 1；队首等满 `waitMs` 或队列攒到 `queueLen` → `maxPar`。
+	 * 只在 pump 里每个 job 出队前读，所以积压一消化就自动收回 1 个。
+	 */
+	#limit(): number {
+		if (this.#finalJobs.size >= this.#par.maxPar) return this.#finalJobs.size; // 到顶：等一个腾位
+		const head = this.#q[0];
+		const pressed =
+			this.#q.length >= this.#par.queueLen ||
+			(head !== undefined && this.#now() - head.tSealed >= this.#par.waitMs);
+		return pressed ? this.#par.maxPar : 1;
+	}
+
+	/**
+	 * 单循环调度（`#pumping` 保证只有一个）：在途不到上限就放出去，到上限就等最先进的那个回来。
+	 * 前文窗口在 `final()` 入队时已取快照，所以并发不会串；队列空循环就退，下次 `final()` 再起。
+	 */
 	async #pump(): Promise<void> {
-		if (this.#running) return;
-		this.#running = true;
+		if (this.#pumping) return;
+		this.#pumping = true;
 		try {
 			while (this.#q.length) {
-				const job = this.#q.shift() as Queued;
-				await this.#runFinal(job);
-				const done = this.#done.get(job.seg);
-				this.#done.delete(job.seg);
-				done?.();
+				// 到上限就等：有在途的回包，或者有新句到达（队首又等久了 / 队列又长了）
+				while (this.#finalJobs.size >= this.#limit()) {
+					await Promise.race([...this.#finalJobs.keys(), this.#waitForSignal()]);
+				}
+				const job = this.#q.shift();
+				if (!job) break; // 等的时候 close() 把队列清了
+
+				// 本句「腾位」的凭证：先建好再起跑（不然回调里引用自己会撞 TDZ / 类型检查）
+				let settle!: () => void;
+				const finished = new Promise<void>((r) => (settle = r));
+				void (async () => {
+					try {
+						await this.#runFinal(job);
+					} finally {
+						this.#finalJobs.delete(finished); // 先腾位再叫醒，醒来看到的就是腾好的
+						settle();
+						this.#resolve(job.seg);
+					}
+				})();
+				this.#finalJobs.set(finished, job);
 			}
 		} finally {
-			this.#running = false;
+			this.#pumping = false;
 		}
+	}
+
+	/** 记一条已定稿的修正英文，按段号顺序插入（并发完成会乱序，前文窗口不能跟着乱）。 */
+	#recordFinal(seg: number, en: string): void {
+		let at = this.#finalSegs.length;
+		while (at > 0 && (this.#finalSegs[at - 1] as number) > seg) at -= 1;
+		this.#finalSegs.splice(at, 0, seg);
+		this.#finals.splice(at, 0, en);
 	}
 
 	async #runFinal(job: Queued): Promise<void> {
@@ -322,6 +426,8 @@ export class Translator {
 			enFixed = '';
 			const t0 = this.#now();
 			let first: number | null = null;
+			// 这条请求发出时队列里有几个在途（自己算一个）；串行时不带，trace 保持原样
+			const par = this.#finalJobs.size;
 			const trace = (outcome: TraceEvent['outcome'], e?: unknown, retryInMs?: number) =>
 				this.#trace({
 					kind: 'final',
@@ -332,7 +438,8 @@ export class Translator {
 					first_ms: first === null ? null : first - t0,
 					ms: this.#now() - t0,
 					...(e !== undefined ? errOf(e) : {}),
-					...(retryInMs !== undefined ? { retry_in_ms: retryInMs } : {})
+					...(retryInMs !== undefined ? { retry_in_ms: retryInMs } : {}),
+				...(par > 1 ? { par } : {})
 				});
 			const parser = new TwoLineParser((d) => {
 				if (first === null) first = this.#now();
@@ -354,7 +461,7 @@ export class Translator {
 				if (!text.trim() && !zh) throw Object.assign(new Error('空回包'), { aborted: false, outcome: 'empty' });
 				const res: TwoLineResult = parser.result(job.en);
 				if (looksLikeEcho(res.zh, job.en)) throw Object.assign(new Error('回显'), { aborted: false, outcome: 'echo' });
-				this.#finals.push(res.en);
+				this.#recordFinal(job.seg, res.en);
 				this.#degraded = false;
 				patch(res.zh, res.en, true);
 				trace('ok');
@@ -388,7 +495,7 @@ export class Translator {
 			}
 		}
 		// 预算用完：界面显示英文，中文标失败，后面照常
-		this.#finals.push(job.en);
+		this.#recordFinal(job.seg, job.en);
 		patch('', job.en, true, true);
 	}
 }

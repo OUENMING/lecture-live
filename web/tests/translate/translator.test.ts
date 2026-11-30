@@ -387,3 +387,160 @@ test('定稿 max_tokens 按原文长度加，封顶 400', async () => {
 	assert.equal(calls[0].body.max_tokens, finalMaxTokens(longEn));
 	assert.ok(calls[0].body.max_tokens > 220);
 });
+
+test('整句附和词（"Yeah."）本地给中文：不发请求、不排队、不进前文窗口（boluo 11-30 回归）', async () => {
+	const p = await prompt();
+	const { tr, calls, events } = make(p, [{ sse: finalSse(), cuts: [] }]);
+	await tr.final(1, 'Yeah.', 1);
+	await tr.final(2, '  okay ', 2);
+	assert.equal(calls.length, 0, '附和词一个请求都不该发');
+	assert.deepEqual(
+		events.map((e) => [e.seg, e.zh, e.done, e.failed]),
+		[
+			[1, '是的。', true, false],
+			[2, '好。', true, false]
+		]
+	);
+	assert.deepEqual([...tr.context], []);
+	// 真句子照常走请求；句子里夹着的附和词不算
+	await tr.final(3, 'Yeah, the midterm covers chapters one to three.', 3);
+	assert.equal(calls.length, 1);
+});
+
+// ── 2026-12 积压放开并发（258 句下课时没译完 / 排队 60–90 s）────────────────────────────────
+// 口径：队列短且队首没多久等 → 仍是 1 个在途（上面「定稿串行」那条判据不变）；
+// 队首等满 `waitMs` 或队列已有 `queueLen` 句 → 最多 `maxPar` 个在途。
+const wait = (ms: number): Promise<void> => new Promise<void>((r) => setTimeout(r, ms));
+
+/** 等到 `ok()` 为真（轮询）：pyodide 拼请求的耗时不定，不靠固定 sleep 押时间点。 */
+async function until(ok: () => boolean, label: string, ms = 8000): Promise<void> {
+	const t0 = Date.now();
+	while (!ok()) {
+		if (Date.now() - t0 > ms) throw new Error(`等不到：${label}`);
+		await wait(2);
+	}
+}
+
+/** 按请求里的段号造 SSE 文本的假 chat：每个请求自己定结局，完成顺序可控（不排 script）。 */
+function segChat(opts: { delayMs: (seg: number) => number; counter?: { now: number; peak: number } }): ChatFn {
+	return async (o) => {
+		const seg = Number(/number (\d+)/.exec(o.prompt.user)?.[1] ?? 0);
+		const c = opts.counter;
+		if (c) {
+			c.now += 1;
+			c.peak = Math.max(c.peak, c.now);
+		}
+		const body = `ZH: 第${seg}句。\nEN: Correction ${seg}.`;
+		try {
+			await wait(opts.delayMs(seg));
+			o.onDelta?.(body);
+			return body;
+		} finally {
+			if (c) c.now -= 1;
+		}
+	};
+}
+
+function bare(p: PromptBuilder, chat: ChatFn, extra: Record<string, unknown> = {}) {
+	const events: { seg: number; zh: string; en: string; done: boolean; failed: boolean }[] = [];
+	const traces: import('../../src/lib/translate/translator.ts').TraceEvent[] = [];
+	const tr = new Translator({
+		prompt: p,
+		endpoint: () => ({ url: 'https://example.test/v1/chat/completions', headers: {} }),
+		chat,
+		onFinal: (ev) => events.push(ev),
+		onDraft: () => {},
+		onTrace: (ev) => traces.push(ev),
+		...extra
+	});
+	return { tr, events, traces };
+}
+
+test('正常节奏（每句到来时队里最多 2 句）→ 定稿仍串行，同时在途最多 1 个', async () => {
+	const p = await prompt();
+	const counter = { now: 0, peak: 0 };
+	// 一次塞 3 句：队列长度 2 < queueLen(4)、队首也没等满 → 不许并发（上面「定稿串行」那条判据不变）
+	const { tr, events } = bare(p, segChat({ delayMs: () => 15, counter }));
+	await Promise.all([1, 2, 3].map((i) => tr.final(200 + i, `The sentence number ${i}.`)));
+	assert.equal(counter.peak, 1, `没有积压就不许并发（实测峰值 ${counter.peak}）`);
+	assert.equal(events.filter((e) => e.done).length, 3);
+});
+
+test('积压（一次塞 8 句、chat 慢）→ 最多 3 个在途且到过 ≥2；8 句都 done；前文窗口仍按 seg 顺序', async () => {
+	const p = await prompt();
+	const counter = { now: 0, peak: 0 };
+	// 越晚的句越快回 → 完成顺序与入队顺序相反，专门压 #finals 的顺序
+	const { tr, events, traces } = bare(p, segChat({ delayMs: (seg) => (9 - seg) * 10, counter }));
+	const pending: Promise<void>[] = [];
+	for (let i = 1; i <= 8; i += 1) pending.push(tr.final(200 + i, `The sentence number ${i}.`));
+	await Promise.all(pending);
+
+	assert.ok(counter.peak <= 3, `并发不许超过 3（实测峰值 ${counter.peak}）`);
+	assert.ok(counter.peak >= 2, `积压时必须真的放开并发（实测峰值 ${counter.peak}）`);
+	assert.equal(events.filter((e) => e.done).length, 8, '8 句都要 done');
+	assert.deepEqual(
+		[...tr.context],
+		[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Correction ${n}.`),
+		'前文窗口必须按 seg 顺序（并发完成乱序也不许串）'
+	);
+	const par = traces.filter((t) => t.kind === 'final' && typeof t.par === 'number').map((t) => t.par as number);
+	assert.ok(par.length > 0, '并发启用时 trace 要带 par');
+	assert.ok(par.every((n) => n > 1 && n <= 3), `par 就是当时的在途数：${JSON.stringify(par)}`);
+});
+
+test('队首等满 4 s（队列只有 3 句）→ 也放开并发；参数可注入', async () => {
+	const p = await prompt();
+	const counter = { now: 0, peak: 0 };
+	let clock = 0;
+	const { tr } = bare(p, segChat({ delayMs: () => 40, counter }), { now: () => clock });
+	const pending: Promise<void>[] = [];
+	for (let i = 1; i <= 6; i += 1) pending.push(tr.final(200 + i, `The sentence number ${i}.`));
+	await until(() => counter.now === 3, '积压时先放开到 3');
+	clock += 5000; // 假装过了 5 s：队首早等满了，就算队列已经短了也该继续放开
+	await Promise.all(pending);
+	assert.equal(counter.peak, 3, `队首久等就该放开到 3（实测峰值 ${counter.peak}）`);
+
+	// 阈值注入：queueLen=2 → 队列里攒到 2 句就放开（默认 4 时同样 3 句必须串行，上面「正常节奏」钉着）
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	const c2 = { now: 0, peak: 0 };
+	const { tr: tr2 } = bare(
+		p,
+		async (o) => {
+			c2.now += 1;
+			c2.peak = Math.max(c2.peak, c2.now);
+			try {
+				await gate; // 每句都卡住：队列一定攒得起来
+				return await segChat({ delayMs: () => 0 })(o);
+			} finally {
+				c2.now -= 1;
+			}
+		},
+		{ concurrency: { queueLen: 2 } }
+	);
+	const pending2 = [1, 2, 3].map((i) => tr2.final(300 + i, `The sentence number ${i}.`));
+	await until(() => c2.now === 2, 'queueLen=2 时第 2 句就放开');
+	release();
+	await Promise.all(pending2);
+	assert.equal(c2.peak, 2, `queueLen 注入成 2 后两句就该并行（实测峰值 ${c2.peak}）`);
+});
+
+test('close() 时 3 个在途：全部 resolve（不挂），之后不再发新请求', async () => {
+	const p = await prompt();
+	const counter = { now: 0, peak: 0 };
+	const calls: string[] = [];
+	const inner = segChat({ delayMs: () => 150, counter });
+	const { tr } = bare(p, async (o) => {
+		calls.push(o.prompt.user);
+		return inner(o);
+	});
+	const pending: Promise<void>[] = [];
+	for (let i = 1; i <= 6; i += 1) pending.push(tr.final(200 + i, `The sentence number ${i}.`));
+	await until(() => counter.now === 3, '积压时应有 3 个在途');
+	tr.close();
+	const guard = wait(5000).then(() => {
+		throw new Error('close 之后还有句子没 resolve（挂住了）');
+	});
+	await Promise.race([Promise.all(pending), guard]);
+	assert.equal(calls.length, 3, 'close 之后不再发新请求（队列里的立刻收工）');
+});

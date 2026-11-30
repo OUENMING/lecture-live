@@ -13,6 +13,7 @@ import type { ViewState } from '../state/viewstate';
 import type { Translator } from '../translate';
 import { latencyOf, type LatencyReport, type LatencySample } from '../translate';
 import { DraftGate } from '../translate/draft-gate';
+import { createLoopGuard, type LoopGuard } from '../live/loop-guard';
 
 export type LiveStatus = 'starting' | 'listening' | 'silent' | 'reconnecting' | 'ended' | 'error';
 
@@ -63,6 +64,11 @@ export interface LiveDeps {
 	 * 而 `prompt`（Pyodide）/ `endpoint`（通行码）由调用方注入 —— 本模块不认网络也不认 Python。
 	 */
 	makeTranslator?: (hooks: TranslationHooks) => Translator;
+	/**
+	 * 复读环自愈：识别流被主动重开时调一次（遥测 `asr_loop_reset` 挂这里）。
+	 * 可选 —— 磁带 / 测试不传就是没人在意。
+	 */
+	onLoopReset?: () => void;
 }
 
 /** 翻译器往回推的两个出口（`Translator` 的构造依赖就是这两条）。 */
@@ -121,6 +127,8 @@ export class LiveSession {
 	#gate = new DraftGate();
 	/** 草稿槽此刻显示的中文（普通字段：封口时要读，别去读 $state 那份） */
 	#shownDraftZh = '';
+	/** 复读环检测（2026-11-30）：整句附和词扎堆 = Soniox 陷进去了，重开识别流 */
+	#guard: LoopGuard = createLoopGuard();
 
 	constructor(deps: LiveDeps) {
 		this.#deps = deps;
@@ -323,8 +331,30 @@ export class LiveSession {
 			tZhFirst: null
 		});
 		const tr = this.#tr;
-		if (!tr) return;
-		void tr.final(seg, en).then(() => tr.noteFinal(seg));
+		// 下一句要是有中文就先排队；没翻译器（只出英文）也得接着查复读环
+		if (tr) void tr.final(seg, en).then(() => tr.noteFinal(seg));
+		this.#checkLoop(en);
+	}
+
+	/**
+	 * 复读环自愈（2026-11-30）：一句定稿进来就喂给检测器；判它扎堆就重开识别流。
+	 *
+	 * 为什么重开有效：Soniox 生成式解码器会陷入自我强化的复读（同一条流里越来越多单独一句
+	 * "Yeah."），只有新 key + 新流把解码器状态清零。已吐出来的定稿撤不回，只救之后。
+	 * 新流 token 时间从 0 起：偏移由 soniox.ts 平移回本课时间轴（`streamOffsetMs`），这里不用管；
+	 * 代价是重开那一刻还没定稿的半句会丢（新流的 non-final 快照整批替换掉它）。
+	 */
+	#checkLoop(en: string): void {
+		if (!this.#guard.final(en)) return;
+		if (this.#ended) return;
+		const asr = this.#asr;
+		if (!asr?.restart) return; // 没有这个能力的客户端（磁带）就只告警不重开
+		try {
+			asr.restart();
+		} catch {
+			/* 重开失败：客户端自己会退避重连，不把上课拖垮 */
+		}
+		this.#deps.onLoopReset?.();
 	}
 
 	/** 按 `#trRows` 重建界面形状（`rows` 是 `$state.raw`，必须整份换掉）。 */

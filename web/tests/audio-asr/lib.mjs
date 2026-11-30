@@ -78,9 +78,10 @@ export function makeSocketFarm() {
 			if (this.readyState !== 1) throw new Error('假 socket 没开就 send');
 			this.sent.push(data);
 		}
-		close() {
+		close(code = 1000) {
 			this.closedByTest = true;
-			this.doClose(1000);
+			this.closeCode = code; // 测试要区分「结束流」(1000) 与「废弃这条连接」(4000)
+			this.doClose(code);
 		}
 		/* ── 测试侧的手柄 ── */
 		doOpen() {

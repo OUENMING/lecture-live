@@ -69,6 +69,15 @@ test('领 key：地址 = 基址 + /v1/soniox/key，头齐全且格式对，body 
 	assert.equal(key.expires_in_seconds, 60);
 });
 
+test('领 key：web_rt_left_s 读出来（额度提示靠它）；没给 / 不是数 → null', async () => {
+	const k1 = await getSonioxKey(undefined, { fetch: fakeFetch(() => json(200, { api_key: 'a', web_rt_left_s: 1234 })).fetch });
+	assert.equal(k1.web_rt_left_s, 1234);
+	const k2 = await getSonioxKey(undefined, { fetch: fakeFetch(() => json(200, { api_key: 'a' })).fetch });
+	assert.equal(k2.web_rt_left_s, null);
+	const k3 = await getSonioxKey(undefined, { fetch: fakeFetch(() => json(200, { api_key: 'a', web_rt_left_s: null })).fetch });
+	assert.equal(k3.web_rt_left_s, null);
+});
+
 test('不传 region / purpose 时 body 是空对象（老行为逐字不变）', async () => {
 	const { calls, fetch } = fakeFetch(() => json(200, { api_key: 'snx_temp_y' }));
 	await getSonioxKey(undefined, { fetch });

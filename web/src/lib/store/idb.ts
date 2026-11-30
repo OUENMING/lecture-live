@@ -165,6 +165,17 @@ export async function openStore(opts: OpenOptions = {}): Promise<LineStore> {
 			});
 		},
 
+		async fillZh(session_id, seq, zh) {
+			await run<void>(db, LINES, 'readwrite', (tx, finish) => {
+				const st = tx.objectStore(LINES);
+				const cur = st.get([session_id, seq]) as IDBRequest<Line | undefined>;
+				cur.onsuccess = () => {
+					if (cur.result && !cur.result.zh) st.put({ ...cur.result, zh });
+				};
+				finish(undefined);
+			});
+		},
+
 		async pending(session_id) {
 			return run<Line[]>(db, [LINES, SESSIONS], 'readonly', (tx, finish) => {
 				const meta = tx.objectStore(SESSIONS).get(session_id) as IDBRequest<SessionMeta | undefined>;

@@ -36,6 +36,11 @@ export interface LineStore {
 
 	/** 幂等：同一 session_id+seq 重复写不报错、不重复 */
 	append(line: Line): Promise<void>;
+	/**
+	 * 课后补译（2026-11-30）：只在这句**中文为空**时填上 `zh`，已有中文不动、没有这句不报错。
+	 * 只改本机；不进同步队列（服务端那节课下课后就不收了，见 lib/after/backfill.ts 文件头）。
+	 */
+	fillZh(session_id: string, seq: number, zh: string): Promise<void>;
 	/** 还没被服务器确认的句子，按 seq 升序 */
 	pending(session_id: string): Promise<Line[]>;
 	/** 只增不减：upto_seq 比已记的小就忽略 */

@@ -211,3 +211,14 @@ test('open 返回 error 事件（onerror）→ 同样退回内存实现', async 
 	const store = await openStore({ name: newName(), indexedDB: broken });
 	assert.equal(store.persistent, false);
 });
+
+test('fillZh：只补空中文，已有中文不动，没这句不报错（课后补译）', async () => {
+	const store = await open(newName());
+	await store.append(line('s_f', 1, 'a', ''));
+	await store.append(line('s_f', 2, 'b', '原有'));
+	await store.fillZh('s_f', 1, '补上');
+	await store.fillZh('s_f', 2, '不该覆盖');
+	await store.fillZh('s_f', 9, '没这句');
+	const rows = await store.linesOf('s_f');
+	assert.deepEqual(rows.map((r) => r.zh), ['补上', '原有']);
+});

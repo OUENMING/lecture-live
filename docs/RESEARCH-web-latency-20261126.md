@@ -72,7 +72,7 @@
 ## 不做（明确排除）
 
 - 翻译泵搬 Worker：11-26 有麦课实测劣化轻微（zh p50 391→502 ms），不值 200 行跨 Worker 复杂度。
-- 网页移植 semantic_seal：max_endpoint_delay_ms=1500 已给硬上限。
+- 网页移植 semantic_seal 的**模型那一步**（要在 Worker 提示词白名单加一条）。硬切那一步 2026-11-30 已移植（`rt.py` `_seal_cap`）：`max_endpoint_delay_ms` 只让 token 更快变 final，网页核心仍只在句末标点 / 换人时封口，标点崩塌时草稿没有上限。
 - 桌面端参数：有兜底且健康。
 - 合盖瞬间自动下课：合盖可能只是课间；且 power.py 明说拦不住合盖，只能开盖事后确认。
 

@@ -40,7 +40,7 @@ const BUILD = typeof __CL_BUILD__ === 'string' ? __CL_BUILD__ : 'dev';
 /** 下课总账的计数器（全是 O(1) 自增；`class_end` 一次带走，桌面 report.json 的网页版） */
 function newTally() {
 	return {
-		final: { n: 0, ok: 0, retry: 0, failed_sent: 0, err: {} as Record<string, number>, first_ms: [] as number[], wait_ms: [] as number[] },
+		final: { n: 0, ok: 0, local: 0, retry: 0, failed_sent: 0, err: {} as Record<string, number>, first_ms: [] as number[], wait_ms: [] as number[] },
 		draft: { n: 0, ok: 0, stale: 0, aborted: 0, err: 0 },
 		sent: { n: 0, failed: 0, total_ms: [] as number[] },
 		api: { n: 0, fail: 0, pending: 0, by: {} as Record<string, number> },
@@ -259,6 +259,11 @@ export function startClassTelemetry(p: { session_id: string; course: string }): 
 					const f = tally.final;
 					f.n++;
 					if (ev.attempt && ev.attempt > 1) f.retry++;
+					if (ev.outcome === 'local') {
+						// 整句附和词本地给中文：单独计数（突然很多 = Soniox 那种刷 "Yeah." 又来了），不进延迟分位、不逐句发 tr
+						f.local++;
+						return;
+					}
 					if (ev.outcome === 'ok') {
 						f.ok++;
 						if (typeof ev.first_ms === 'number') f.first_ms.push(ev.first_ms);
@@ -309,7 +314,7 @@ export function startClassTelemetry(p: { session_id: string; course: string }): 
 					sent_failed: tally.sent.failed,
 					total_p50: pct(tally.sent.total_ms, 0.5),
 					total_p90: pct(tally.sent.total_ms, 0.9),
-					final: { n: f.n, ok: f.ok, retry: f.retry, err: f.err, first_p50: pct(f.first_ms, 0.5), first_p90: pct(f.first_ms, 0.9), wait_p90: pct(f.wait_ms, 0.9) },
+					final: { n: f.n, ok: f.ok, local: f.local, retry: f.retry, err: f.err, first_p50: pct(f.first_ms, 0.5), first_p90: pct(f.first_ms, 0.9), wait_p90: pct(f.wait_ms, 0.9) },
 					draft: tally.draft,
 					api: tally.api,
 					console: tally.console,

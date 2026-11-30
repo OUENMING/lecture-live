@@ -11,11 +11,12 @@
 	import PipCaptions from '#lib/ui/PipCaptions.svelte';
 	import MicMenu from '#lib/ui/MicMenu.svelte';
 	import { demo, startDemo, type CapRow } from '#lib/demo/player.svelte.ts';
-	import { connectLive, type LiveHandle } from '#lib/live/connect.ts';
+	import { connectLive, type EndReason, type LiveHandle } from '#lib/live/connect.ts';
 	import { ApiError } from '#lib/api/index.ts';
 	import { marksOf, saveMarks } from '#lib/env.ts';
 	import { holdWakeLock, watchHidden, type WakeLockHandle } from '#lib/live/wake.ts';
 	import { createAutoEnd, type AutoEnd } from '#lib/live/autoend.ts';
+	import { createBackAsk } from '#lib/live/back-ask.ts';
 	import { downloadMarkdown } from '#lib/after/export.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import { api, type LiveSummary } from '#lib/api/index.ts';
@@ -41,6 +42,8 @@
 	let autoNote = $state('');
 	let autoEnd: AutoEnd | null = null;
 	let backAskTimer: ReturnType<typeof setTimeout> | null = null;
+	/** 离开回来该不该问（帧节拍喂、visibilitychange 结账） */
+	const backJudge = createBackAsk();
 	async function pickMic(id: string): Promise<boolean> {
 		const a = live?.audio;
 		if (!a?.switchDevice) return false;
@@ -247,18 +250,32 @@
 			// 后台标签页：只记下来（A11 要量后台 5 分钟是否断流），不打扰
 			unHidden = watchHidden((span) => {
 				if (import.meta.env.DEV) console.info('[class] hidden', Math.round((span.shownAt - span.hiddenAt) / 1000), 's');
-				// ⭐ 2026-11-26：离开 ≥90 s 回来 —— 合盖 / 切别的窗口大概率已经是下课了，问一声再继续；
-				// 60 s 不答按「下课」自动收尾（弹窗只在回前台时出现，setTimeout 不受后台节流影响）
-				const awayS = Math.round((span.shownAt - span.hiddenAt) / 1000);
-				const st = live?.session?.status;
-				if (phase === 'live' && awayS >= 90 && live && !ending && st !== 'error' && st !== 'ended') {
-					backAsk = { awayS, leftS: 60 };
-					if (backAskTimer) clearTimeout(backAskTimer);
-					backAskTimer = setTimeout(() => {
-						if (backAsk) void endClass(true);
-					}, 60_000);
-				}
 			});
+			// ⭐ 2026-11-26 离开回来问「还在上课吗」，60 s 不答自动下课。
+			// ⭐ 2026-11-30 改：只在**睡过（音频帧断档）或离开期间一个字没出**时才问（back-ask.ts 文件头）——
+			// 切窗口看课件时字幕一直在出，不该打扰（boluo 第 1 节就这样在 32 min 被收掉）；
+			// 60 s 只在页面**看得见**时计：弹窗开着又切走 → 暂停，回来重新给满 60 s。
+			const onVis = () => {
+				if (phase !== 'live' || !live || ending) return;
+				if (document.visibilityState === 'hidden') {
+					backJudge.hidden();
+					if (backAskTimer) clearTimeout(backAskTimer);
+					backAskTimer = null;
+					return;
+				}
+				if (backAsk) {
+					armBackAsk();
+					return;
+				}
+				const v = backJudge.shown();
+				const st = live.session?.status;
+				if (v.ask && st !== 'error' && st !== 'ended') {
+					backAsk = { awayS: v.awayS, leftS: 60 };
+					armBackAsk();
+				}
+			};
+			document.addEventListener('visibilitychange', onVis);
+			frameUnsubs.push(() => document.removeEventListener('visibilitychange', onVis));
 		}
 		if (phase === 'live') {
 			connectLive(courseRaw)
@@ -274,19 +291,23 @@
 					// 页签隐藏时 AudioWorklet 不受 timer 节流，判据又是墙钟差，tick 稀一点不影响正确性）
 					autoEnd = createAutoEnd();
 					const unFrame = h.session.onFrame(() => {
+						const text = h.session.rows.length + h.session.draftEn.length;
+						backJudge.frame(text);
 						if (!autoEnd) return;
 					const st = autoEnd.tick({
-							text: h.session.rows.length + h.session.draftEn.length,
-							hidden: document.visibilityState === 'hidden'
+							text,
+							hidden: document.visibilityState === 'hidden',
+							// ⭐ 2026-11-30：剩余额度接上（原来没传，quota-low 是死代码）
+							quotaLeftS: h.quotaEndsAt === null ? null : (h.quotaEndsAt - Date.now()) / 1000
 						});
 					if (st.kind === 'countdown') {
 							const why = st.reason === 'hidden' ? '后台太久了' : st.reason === 'no-speech' ? '一直没听到声音' : '太久没有新内容';
 							autoNote = `${why}，${st.leftS} 秒后自动下课（动一下鼠标 / 有声音就不下了）`;
 						} else if (st.kind === 'end') {
 							autoNote = '';
-							void endClass(true);
+							void endClass(true, `auto-${st.reason}` as EndReason);
 						} else if (st.kind === 'quota-low') {
-							autoNote = `网页额度还剩约 ${Math.round(st.leftS / 60)} 分钟`;
+							autoNote = `今天的网页额度还剩约 ${Math.max(1, Math.round(st.leftS / 60))} 分钟，用完识别会停`;
 						} else if (autoNote && st.kind === 'ok') {
 							autoNote = '';
 						}
@@ -317,7 +338,7 @@
 			gone = true;
 			screenLock?.release();
 			unHidden();
-			void live?.end();
+			void live?.end('leave');
 		};
 	});
 
@@ -328,7 +349,7 @@
 		backAsk = null;
 		if (!ask) return;
 		if (stay) autoEnd?.cancel(); // 人回来了：后台那条倒计时一并作废
-		else void endClass(true);
+		else void endClass(true, 'back-answer');
 	}
 
 	function userActive() {
@@ -439,7 +460,21 @@
 		});
 	}
 
-	async function endClass(force = false) {
+	/** 今天的网页额度是不是已经用完（Soniox 到点结束流后的重连 / 报错不该说成「网断了」） */
+	function quotaOut(): boolean {
+		const at = live?.quotaEndsAt ?? null;
+		return at !== null && Date.now() >= at - 5000;
+	}
+
+	/** 弹窗的 60 s：只在看得见时计（切走就由 onVis 停掉） */
+	function armBackAsk() {
+		if (backAskTimer) clearTimeout(backAskTimer);
+		backAskTimer = setTimeout(() => {
+			if (backAsk) void endClass(true, 'back-timeout');
+		}, 60_000);
+	}
+
+	async function endClass(force = false, reason: EndReason = 'user') {
 		if (!force && !confirmEnd) {
 			confirmEnd = true;
 			setTimeout(() => (confirmEnd = false), 3000);
@@ -452,7 +487,7 @@
 			ending = true;
 			const h = live;
 			// OCR C：end 抛了（断网 / 写盘失败）也要接着下载 + 进课后页，别卡在「正在收尾…」
-			await h.end().catch((e: unknown) => console.warn('下课收尾出错', e));
+			await h.end(reason).catch((e: unknown) => console.warn('下课收尾出错', e));
 			// 下课自动下载一份 Markdown（Owen 2026-11-19）：本机和服务器之外，用户手里再有一份，换电脑、清浏览器都不怕
 			let saved = false;
 			try {
@@ -629,7 +664,13 @@
 			{:else if micNote}
 				<p class="banner" role="status">{micNote}</p>
 			{:else if phase === 'live' && sess && sess.status !== 'listening' && sess.status !== 'starting' && sess.status !== 'ended'}
-				<p class="banner" role="status">{sess.status === 'silent' ? '6 秒没听到声音，检查一下麦克风' : sess.status === 'reconnecting' ? '网断了，正在重连…' : sess.message}</p>
+				<p class="banner" role="status">
+					{#if (sess.status === 'reconnecting' || sess.status === 'error') && quotaOut()}
+						今天的网页额度用完了，识别已经停了。已经出来的字幕都存着，可以直接下课。
+					{:else}
+						{sess.status === 'silent' ? '6 秒没听到声音，检查一下麦克风' : sess.status === 'reconnecting' ? '网断了，正在重连…' : sess.message}
+					{/if}
+				</p>
 			{/if}
 			<Stream
 				bind:this={stream}

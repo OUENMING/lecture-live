@@ -31,6 +31,7 @@ from typing import Any
 
 from speaker_label import SpeakerLabeler
 from stream_core import Sealed, StreamCore
+from semantic_seal import _PUNCT, CAP_WORDS, GATE_WORDS, HARD_WORDS, WINDOW_WORDS, cap_cut
 
 import prompt_core
 from draft_translate import DraftView
@@ -52,6 +53,7 @@ class RealtimeCore:
         self._n_msgs = 0
         self._seq = 0
         self._notice: str | None = None
+        self._caps = 0                           # 本课硬切了几次（快照 `caps`，遥测看崩塌多不多）
         kwargs: dict[str, Any] = {} if stable_s is None else {"stable_s": stable_s}
         self._core = StreamCore(clock=self._clock, **kwargs)
         # 说话人字母：与桌面 `main.py` 同一个状态机，每句封口按顺序喂一次（发出的字母永不回收）。
@@ -91,12 +93,15 @@ class RealtimeCore:
         sealed.extend(self._out(self._core.tick()))   # 主循环那一拍
         self._core.feed_msg(msg)
         sealed.extend(self._out(self._core.take_sentences()))
+        sealed.extend(self._seal_cap())
         return self._snap(sealed)
 
     def tick(self, seq: int) -> str:
         """音频帧节拍：没有新消息时也得推时钟，否则老师说完一句安静下来就永远封不了口。"""
         self._seq = int(seq)
-        return self._snap(self._out(self._core.tick()))
+        sealed = self._out(self._core.tick())
+        sealed.extend(self._seal_cap())
+        return self._snap(sealed)
 
     def flush(self) -> str:
         """下课收尾：手上还没封口的尾句强制定稿（桌面版 `_finish_stream` 同一条路）。
@@ -105,6 +110,34 @@ class RealtimeCore:
         这里不再加 `_wm_ms` 之类的新判据 —— 那句「不许自己发明规则」就是为了这个。
         """
         return self._snap(self._out(self._core.flush()))
+
+    # ---- 标点崩塌兜底（2026-11-30）
+
+    def _seal_cap(self) -> list[dict[str, Any]]:
+        """未封口文字太长就硬切一刀：桌面 `SemanticSealer.step()` 在「模型没给出位置」时的那条路。
+
+        为什么：本核心只在句末标点 / 换人时封口；Soniox 标点崩塌（10-28 CHE002A）时草稿会无限长，
+        翻译、笔记、界面全跟着卡（网页 11-24 实测一句 1494 字，定稿译文还会被 max_tokens 截断）。
+        判据与桌面同一组常量（`semantic_seal.py` 切片）：≥ `GATE_WORDS` 词且通篇没标点、到 `CAP_WORDS`
+        词才切；有逗号也一路没句号的，到 `HARD_WORDS` 词切。切点 = `cap_cut`（留 3 词余量、不停在虚词上）。
+        没有模型那一步（要在 Worker 提示词白名单里加一条才能调）—— 先上兜底，按真课数据再决定要不要接。
+        健康课不会走到这里：40 词内没有任何标点的句子 ≈ 0（桌面 ECS170 / 10-26 两课实测）。
+        """
+        words = self._core.unsealed_words()
+        n = len(words)
+        if n < max(GATE_WORDS, CAP_WORDS):
+            return []
+        if n < HARD_WORDS and _PUNCT.search(" ".join(words)):
+            return []                            # 有标点：句号路径会封，别抢
+        off = max(0, n - WINDOW_WORDS)
+        cut = cap_cut(words[off:])
+        if cut is None:
+            return []
+        k = off + cut
+        if not self._core.seal_through_word(k, words[:k + 1]):
+            return []
+        self._caps += 1
+        return [dict(d, cut="cap") for d in self._out(self._core.take_sentences())]
 
     # ---- 输出
 
@@ -127,6 +160,7 @@ class RealtimeCore:
                 "n_msgs": self._n_msgs,
                 "seq": self._seq,
                 "notice": self._notice,
+                "caps": self._caps,
             },
             ensure_ascii=False,
             sort_keys=True,

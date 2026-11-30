@@ -161,6 +161,20 @@ export function _resetFastLlm() { fastLlmDownUntil = 0; }
 const CMD_CHAT_URL = "https://api.commandcode.ai/provider/v1/chat/completions";
 const CMD_CHAT_MODEL_DEFAULT = "deepseek/deepseek-v4.1-flash";
 const CMD_CHAT_HEADER_MS = 10_000;           // 只等响应头；正文另有「断流 = 失败」兜底（见 cmdChatAttempt）
+//: ⭐ 2026-11-30：**大预算**（max_tokens ≥ CMD_CHAT_LONG_TOKENS，= 课后笔记的复习块 12000–16384）等得更久。
+//    CC 是非流式、**写完才回响应头**：11-30 实测 4 次 14000 预算 31 / 44 / 47 / 57 s 才回头，全是 200 + stop，
+//    而 10 s 的头预算让 11-23~11-30 的 99 次大预算笔记调用 **全部** `cmd:timeout` 再退 DeepSeek（每次白等 10 s）。
+//    小预算（atom 900 / chapter 2000 / verify 2000）照旧 10 s：CC 开着思考，小预算多半被推理吃光（同日实测 2000 预算
+//    16–20 s 回 502「whole output spent on reasoning」），等久了只是更晚失败；atom/chapter 客户端只给 20 s。
+//    ⚠️ 上限受客户端单次 `NOTE_DEADLINE_S`（3.14.0 及以前 = 90 s）约束：75 s 内回不来还剩一点时间退 DeepSeek，
+//       不够的话客户端那次重试会因为 CC 冷却直接走 DeepSeek，不会整块丢。作者 11-30 定：笔记可以写久一点。
+const CMD_CHAT_LONG_HEADER_MS = 75_000;
+const CMD_CHAT_LONG_TOKENS = 4000;
+export function cmdHeaderMs(env, body) {
+  const big = (Number(body?.max_tokens) || 0) >= (Number(env?.CMD_CHAT_LONG_TOKENS) || CMD_CHAT_LONG_TOKENS);
+  return big ? (Number(env?.CMD_CHAT_LONG_HEADER_MS) || CMD_CHAT_LONG_HEADER_MS)
+             : (Number(env?.CMD_CHAT_HEADER_MS) || CMD_CHAT_HEADER_MS);
+}
 const CMD_CHAT_UA = "ClassLive/0.0 (+https://github.com/OUENMING/lecture-live)";
 //: **按调用类路由，不按 token 上限路由**（2026-11-07）。
 //    ⚠️ 原来的判据是 `max_tokens > 400`，把 700 的 atom / 1400 的章节也送进了 CC。而 CC 不认
@@ -349,7 +363,7 @@ async function fetchCmdChat(env, body) {
     "content-type": "application/json",
     "user-agent": CMD_CHAT_UA,
   }, cmdChatBody(env, body),
-  Number(env.CMD_CHAT_HEADER_MS) || CMD_CHAT_HEADER_MS,
+  cmdHeaderMs(env, body),
   Number(env.CMD_CHAT_BODY_MS) || CMD_CHAT_BODY_MS);
 }
 

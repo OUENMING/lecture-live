@@ -6,7 +6,7 @@
 // OpenAI 兼容端收 thinking / reasoning_effort / response_format / max_tokens=16384，首字约 1.3 s）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import worker, { _leaseForTests, _resetFastLlm, _resetCmdChat, useCmdChat } from "./src/handler.js";
+import worker, { _leaseForTests, _resetFastLlm, _resetCmdChat, useCmdChat, cmdHeaderMs } from "./src/handler.js";
 
 const CODE = "cl-amy-0123456789abcdef";
 const INSTALL = "0123456789abcdef0123456789abcdef";
@@ -508,5 +508,37 @@ test("k CC 成功：/usage 记一次，token 数来自 CC", async () => {
     assert.equal(h.calls.usage[0].tokens_in, 111);
     assert.equal(h.calls.usage[0].tokens_out, 22);
     assert.equal(h.calls.ae[0].blobs[3], "cmd:200");
+  } finally { h.restore(); }
+});
+
+test("CC 头预算按 max_tokens 分档：大预算笔记等 75 s，小预算仍 10 s，env 可覆盖", () => {
+  assert.equal(cmdHeaderMs({}, { max_tokens: 14000 }), 75_000);
+  assert.equal(cmdHeaderMs({}, { max_tokens: 4000 }), 75_000);
+  assert.equal(cmdHeaderMs({}, { max_tokens: 3999 }), 10_000);
+  assert.equal(cmdHeaderMs({}, { max_tokens: 900 }), 10_000);
+  assert.equal(cmdHeaderMs({}, {}), 10_000);
+  assert.equal(cmdHeaderMs({ CMD_CHAT_LONG_HEADER_MS: "120000" }, { max_tokens: 14000 }), 120_000);
+  assert.equal(cmdHeaderMs({ CMD_CHAT_HEADER_MS: "30" }, { max_tokens: 900 }), 30);
+});
+
+test("大预算 CC 50 ms 才回头：小预算档会超时，大预算档等得到", async () => {
+  const slow = (ms) => (body, n, signal) => new Promise((resolve, reject) => {
+    const t = setTimeout(() => resolve(completion("长笔记")), ms);
+    signal?.addEventListener("abort", () => { clearTimeout(t); reject(Object.assign(new Error("aborted"), { name: "AbortError" })); }, { once: true });
+  });
+  const env = { CMD_CHAT_KEY: "cmd-key", CMD_CHAT_HEADER_MS: "10", CMD_CHAT_LONG_HEADER_MS: "500" };
+  let h = harness({ cc: slow(50), env });
+  try {
+    const res = await h.call(BODY({ max_tokens: 14000 }));
+    assert.equal(res.status, 200);
+    await res.text(); await h.settle();
+    assert.equal(h.calls.deepseek.length, 0);
+    assert.equal(h.calls.ae[0].blobs[3], "cmd:200");
+  } finally { h.restore(); }
+  h = harness({ cc: slow(50), env });
+  try {
+    const res = await h.call(BODY({ max_tokens: 2000 }));
+    await res.text(); await h.settle();
+    assert.equal(h.calls.ae[0].blobs[3], "cmd:timeout>deepseek:200");
   } finally { h.restore(); }
 });

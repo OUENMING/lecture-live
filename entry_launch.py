@@ -102,6 +102,31 @@ def write_test_mode(on: bool, path=None) -> bool:
         return False
 
 
+#: 本地草稿识别（Nemotron）的开关 —— `cl` 读它导出 `CLASSLIVE_DRAFT_ENGINE`（见 `cl` 里那段）。
+#: 内容 `auto` / `off`；没有这个文件 = `auto`。2026-11-30 起设置窗里有开关（原来只能手写文件）。
+DRAFT_CFG = HERE / ".draft-engine"
+
+
+def read_draft_on(path=None) -> bool:
+    """只有内容是 `off` 才算关（和 `cl` 的读法一致：非法值 = 不设 = 默认 auto）。"""
+    p = pathlib.Path(path) if path is not None else DRAFT_CFG
+    try:
+        return p.read_text(encoding="utf-8").strip() != "off"
+    except OSError:
+        return True
+
+
+def write_draft_on(on: bool, path=None) -> bool:
+    """写 `auto` / `off`，**返回成不成**（同 `write_test_mode`：没写成开关要弹回去）。"""
+    p = pathlib.Path(path) if path is not None else DRAFT_CFG
+    try:
+        p.write_text("auto" if on else "off", encoding="utf-8")
+        return True
+    except OSError as e:
+        print(f"⚠ 写 .draft-engine 失败：{e}")
+        return False
+
+
 def _cloud_state() -> tuple[bool, bool]:
     """`(开关初值, 是否被环境变量锁死)`。初值 = `final_asr.read_config()["enabled"]`；
     读不出来 = `(False, False)`（宁可少上云）。"""

@@ -48,6 +48,15 @@ def main() -> int:
     check("test_on=None 且没有介绍卡：测试模式不出、空的「高级」组也不出",
           "test" not in [r["key"] for grp in _adv for r in grp["rows"]]
           and all(grp["rows"] for grp in _adv) and "高级" not in [grp["title"] for grp in _adv])
+    g2 = sp.rows(**{**BASE, "draft_on": False, "on_top": True, "show_zh": False})
+    check("第二批：传了值才出那三行，字幕窗自成一组",
+          row(g2, "draft")["on"] is False and row(g2, "on_top")["on"] is True
+          and row(g2, "show_zh")["on"] is False and "字幕窗" in [x["title"] for x in g2]
+          and "字幕窗" not in [x["title"] for x in g])
+    check("模型没装：草稿开关照样能拨，说明写清现在不起作用",
+          (lambda r: r["enabled"] and "还没装" in r["note"])(row(sp.rows(**{**BASE, "draft_on": True, "draft_ready": False}), "draft")))
+    check("鼠标穿透不进设置窗（开课就穿透 = 点不动）",
+          all("穿透" not in r["title"] for x in g2 for r in x["rows"]))
     h3 = sp.height(g)
     h2 = sp.height(sp.rows(**{**BASE, "has_tour": False}))
     check("高度跟行数走：少一行矮一行高", abs((h3 - h2) - sp.ROW_H) < 1e-6)

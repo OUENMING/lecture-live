@@ -7003,6 +7003,11 @@ class Overlay:
         if mi is not None:
             mi.setState_(1 if self._on_top else 0)
 
+    def set_on_top(self, on: bool) -> None:
+        """开课时按设置窗的默认值落位（`ui_prefs`）。和菜单「保持在最前」同一条路，只是不翻转。"""
+        if bool(on) != self._on_top:
+            self._toggle_on_top()
+
     def _toggle_through(self):
         """切换鼠标穿透(仅从菜单栏调用; 面板按钮在穿透后会失效)。"""
         self._through = not self._through

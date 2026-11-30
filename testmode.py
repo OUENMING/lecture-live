@@ -395,6 +395,7 @@ BLOCKS = frozenset({
     "vad",      # `vad.Segmenter.diag` —— 断句 / 12s 硬切 / 丢弃
     "live",     # `live_summary.LiveSummarizer.stats()` —— 窗口/章/Jev/积压
     "terms",    # 术语注入条数（core / always / scored）
+    "net_tr",   # ⭐ 2026-11-30：翻译请求连接计时（新建/复用占比、TCP/TLS、响应头、首字、空闲间隔；`net_timing`）
     "ui",       # UI 使用度（纲要开了几次、点了哪些按钮）
     "backfill",  # 🩹 漏译句课后补译的计数 `{need, done}`（`backfill.backfill_entries`）
     "counts",   # ⭐ 2026-11-02：三档句数 `{entries_raw, entries_after_merge, entries_rendered, merged}`

@@ -3149,6 +3149,8 @@ def run(args) -> None:
         on_view=(tester.note_view if tester is not None else None),
         on_power_event=_on_power,
     )
+    # ⭐ 2026-11-30 设置窗第二批：字幕窗的默认值（保持在最前 / 开课档位）。课上切的不回写。
+    _apply_ui_prefs(ui, _on_translate_mode)
     # ⭐ 3.9.7 省电：新数据到达要**立刻**叫醒主循环（它在空闲档让步 0.1 s、不可见档 0.25 s）。
     #    终端 UI 的 `wake()` 是空实现 —— 装了也只是一次空调用，零行为、零开销。
     _wake = getattr(ui, "wake", None)
@@ -5220,6 +5222,13 @@ def run(args) -> None:
                     for _k, _v in (getattr(_t, "term_stats", None) or {}).items():
                         _tm[_k] = _tm.get(_k, 0) + _v
                 tester.note_block("terms", _tm)
+                # ⭐ 2026-11-30：翻译请求的连接计时（新建 / 复用、握手、响应头）—— 拆中国区首字慢在哪。
+                try:
+                    _net = cloud_tr.net.block() if cloud_tr is not None and hasattr(cloud_tr, "net") else {}
+                    if _net:
+                        tester.note_block("net_tr", _net)
+                except Exception:                         # noqa: BLE001
+                    pass
                 # ⭐ 3.10：Soniox 实时流的生产量具（engine / 退回原因 / 封口句数 + 上移
                 #    延迟 / 术语进 context 数与被截数）。这是"没有它，后面所有优化都是
                 #    感觉变好了"那一格 —— 理由见 `stream_asr.StreamASR.metrics()`。
@@ -5536,6 +5545,35 @@ def _fmt_gap_s(s: float) -> str:
         return f"{m} 分 {sec} 秒" if sec else f"{m} 分"
     h, mn = divmod(m, 60)
     return f"{h} 小时 {mn} 分" if mn else f"{h} 小时"
+
+
+def _apply_ui_prefs(ui, on_mode, *, root=None) -> None:
+    """开课时按 `ui_prefs` 落位：不在最前 → 关掉置顶；只英 → 等于开课就点了一下档位胶囊。**绝不抛**。
+
+    ⚠️ 档位走 `ui.set_trans_mode`（悬浮窗会回调 `on_mode` → `trans` 跟着变，同用户点胶囊）；
+       终端没有胶囊，直接调 `on_mode`。之后中文课自动切 `zh` 照旧会覆盖它。
+    """
+    try:
+        import ui_prefs
+        prefs = ui_prefs.read(root=root)
+    except Exception:                                     # noqa: BLE001
+        return
+    if not prefs.get("on_top", True):
+        fn = getattr(ui, "set_on_top", None)
+        if callable(fn):
+            try:
+                fn(False)
+            except Exception:                             # noqa: BLE001
+                pass
+    if prefs.get("translate") == "en":
+        fn = getattr(ui, "set_trans_mode", None)
+        try:
+            if callable(fn):
+                fn("en")
+            else:
+                on_mode("en")
+        except Exception:                                 # noqa: BLE001
+            pass
 
 
 def _lid_tick(lid, slot: dict, ui, stopping, tester, notify, on_continue=None) -> None:

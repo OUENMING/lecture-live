@@ -48,6 +48,34 @@ import ready
 import timetable as T
 import uitokens
 
+#: 本地草稿识别开关文件（`cl` 读它；与 `entry_launch.DRAFT_CFG` 同一个）。模块级 = 测试能换成临时路径。
+DRAFT_CFG = pathlib.Path(__file__).resolve().parent / ".draft-engine"
+
+
+def _draft_read() -> bool:
+    try:
+        return DRAFT_CFG.read_text(encoding="utf-8").strip() != "off"
+    except OSError:
+        return True
+
+
+def _draft_write(on: bool) -> bool:
+    try:
+        DRAFT_CFG.write_text("auto" if on else "off", encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def _draft_model_ready() -> bool:
+    try:
+        import doctor
+        import models
+        d = models.path_of("nemotron")
+        return bool(d) and doctor.model_present(d)
+    except Exception:                                      # noqa: BLE001
+        return False
+
 # ── 尺寸（每条都有出处，见模块头）────────────────────────────────────
 PAD = 20.0             # 面板内边距（实测：System Settings 20pt）
 CARD_PAD = 10.0        # 卡片内边距（实测 10pt）
@@ -3454,6 +3482,21 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         def models_fix() -> None:
             on_ready_click("models")
 
+        import ui_prefs
+        prefs = ui_prefs.read(root=state_root)
+
+        def set_draft(on: bool) -> bool:
+            ok = _draft_write(on)
+            if ok:
+                _status("本地草稿识别：" + ("开（下节课生效）" if on else "关（下节课生效）"))
+            return ok
+
+        def set_on_top(on: bool) -> bool:
+            return ui_prefs.write("on_top", bool(on), root=state_root)
+
+        def set_show_zh(on: bool) -> bool:
+            return ui_prefs.write("translate", "both" if on else "en", root=state_root)
+
         eng = ready_by_key.get("engine") or {}
         mod = ready_by_key.get("models") or {}
         if mod.get("state") == "todo":
@@ -3471,11 +3514,14 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
             models_action=m_act,
             cloud_on=ca_on[0], cloud_locked=bool(cloud_asr_locked) or on_cloud_asr is None,
             cloud_tip="定稿英文送云端识别，更准；关掉后音频不出这台 Mac",
-            test_on=tm_on[0] if on_test_mode is not None else None, has_tour=True)
+            test_on=tm_on[0] if on_test_mode is not None else None, has_tour=True,
+            draft_on=_draft_read(), draft_ready=_draft_model_ready(),
+            on_top=prefs["on_top"], show_zh=prefs["translate"] == "both")
         card = settings_panel.build(groups, {
             "vault": _open_vault_picker, "engine": _open_key_entry, "models": models_fix,
             "cloud": set_cloud, "test": set_test if on_test_mode is not None else None,
             "tour": lambda: show_tour(root=state_root),
+            "draft": set_draft, "on_top": set_on_top, "show_zh": set_show_zh,
         }, over=win)
         if card:
             S["settings_card"] = card

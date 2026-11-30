@@ -314,6 +314,9 @@ class CloudTranslator:
         self._client = httpx.Client(timeout=self._timeout, limits=_pool_limits())
         #: ⭐ 2026-11-19：系统代理开着时翻译先直连（`direct_route` 文件头）。没代理 / 开关关 → None，行为不变。
         self._route = direct_route.DirectFirst()
+        #: ⭐ 2026-11-30：连接计时（新建 / 复用、握手、响应头）→ 报告 `blocks.net_tr`（`net_timing`）。
+        import net_timing
+        self.net = net_timing.NetStats()
         self._direct = self._make_direct()
 
     def _make_direct(self):
@@ -349,16 +352,29 @@ class CloudTranslator:
         if self._collect_usage:
             # usage 只在流末尾那个 choices 为空的块里返回, 由下面的循环接住。
             payload["stream_options"] = {"include_usage": True}
+        rec = self.net.start()
+        try:
+            yield from self._stream_lines(payload, rec)
+        finally:
+            self.net.finish(rec)
+
+    def _stream_lines(self, payload: dict, rec):
         with self._route.stream(self._direct, self._client, "POST", f"{self._base}/chat/completions",
                                 headers=self._headers(), json=payload,
-                                timeout=self._timeout) as r:
+                                timeout=self._timeout, extensions={"trace": rec.trace}) as r:
             r.raise_for_status()
+            done = False
             for line in r.iter_lines():
-                if not line or not line.startswith("data:"):
+                # ⚠️⚠️ 见到 `[DONE]` 不能 `break`：响应体没读到 EOF 就关，httpx 会把这条连接**扔掉**
+                #    而不是放回池子 —— 每句翻译都重新 TCP + TLS 握手，`KEEPALIVE_S` 白设
+                #    （2026-11-30 `net_timing` 实测：break → 3/3 新建；读到底 → 1/3）。
+                #    服务端在 `[DONE]` 之后马上收尾，读到底只多等最后那个空块。
+                if done or not line or not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
-                    break
+                    done = True
+                    continue
                 try:
                     obj = json.loads(data)
                 except json.JSONDecodeError:
@@ -370,6 +386,7 @@ class CloudTranslator:
                 except (KeyError, IndexError):
                     continue
                 if delta:
+                    rec.first()
                     yield delta
 
     def probe(self) -> bool:

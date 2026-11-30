@@ -58,6 +58,9 @@ import update as _update_mod                                       # noqa: E402
 os.environ["CLASSLIVE_NO_AUTO_UPDATE"] = "1"
 
 _STATE_TMP = tempfile.TemporaryDirectory(prefix="cl-test-statedir-")
+# ⚠️ 设置窗第二批的「本地草稿识别」写仓库根 `.draft-engine`（`cl` 读它）—— 换成临时文件。
+import entry_panel as _EP_draft                                     # noqa: E402
+_EP_draft.DRAFT_CFG = pathlib.Path(_STATE_TMP.name) / ".draft-engine"
 _SAVED_STATE_DIRS = {"update": _update_mod.STATE_DIR,
                      "instance_lock": _instance_lock.STATE_DIR}
 _update_mod.STATE_DIR = pathlib.Path(_STATE_TMP.name)
@@ -1743,6 +1746,26 @@ def _cloud_asr_section() -> None:
                           ci2 is not None and ci2["on"] is False
                           and _mr2 is not None and "全本地" in (_mr2.title() or ""),
                           f"{ci2 and ci2['on']} {_mr2 and _mr2.title()!r}")
+                # ⭐ 11-30 设置窗第二批：草稿 / 保持在最前 / 显示中文翻译 —— 拨了真的落盘，再开读得回
+                import ui_prefs as _UP
+                _st1 = root / "st1"
+                _r3, _a3 = _settings_of(h)
+                check("⭐ 第二批三行都在、初值是默认（草稿开 / 在最前 / 显示中文）",
+                      all(k in _r3 for k in ("draft", "on_top", "show_zh"))
+                      and _r3["draft"]["on"] and _r3["on_top"]["on"] and _r3["show_zh"]["on"],
+                      str({k: (_r3.get(k) or {}).get("on") for k in ("draft", "on_top", "show_zh")}))
+                if all(k in _a3 for k in ("draft", "on_top", "show_zh")):
+                    _ok = [_a3["draft"](False), _a3["on_top"](False), _a3["show_zh"](False)]
+                    _pr = _UP.read(root=_st1)
+                    check("⭐⭐ 三个都拨关 → 回调报存下来；.draft-engine=off、ui-prefs 里 on_top=False / translate=en",
+                          _ok == [True, True, True]
+                          and _EP_draft.DRAFT_CFG.read_text(encoding="utf-8") == "off"
+                          and _pr == {"on_top": False, "translate": "en"}, f"{_ok} {_pr}")
+                    _r4 = _settings_of(h)[0]
+                    check("⭐ 再开设置 → 三个都显示关（读的是盘，不是缓存）",
+                          not _r4["draft"]["on"] and not _r4["on_top"]["on"] and not _r4["show_zh"]["on"])
+                    _a3["draft"](True)
+                    check("拨回开 → .draft-engine=auto", _EP_draft.DRAFT_CFG.read_text(encoding="utf-8") == "auto")
                     acts1["cloud"](True)
                     _, menu3 = _open_menu(h)
                     _mr3 = _row(menu3, "语音模型") if menu3 is not None else None

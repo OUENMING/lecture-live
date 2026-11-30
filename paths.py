@@ -355,6 +355,15 @@ def jev_key(*, root=None) -> pathlib.Path:
     return _root(root) / "jev-key"
 
 
+def ui_prefs(*, root=None) -> pathlib.Path:
+    """字幕窗的**默认**设置 —— `~/.classlive/ui-prefs.json`（设置窗里改；读写都在 `ui_prefs`）。
+
+    形状 `{"on_top": bool, "translate": "both"|"en"}`。⚠️ 只在设置窗里写：课上点菜单 / 胶囊只管这一节
+    （作者 10-14：「上课时忘了自己藏过 / 关过置顶比多点一下更糟」）。
+    """
+    return _root(root) / "ui-prefs.json"
+
+
 def cloud_asr_config(*, root=None) -> pathlib.Path:
     """云端定稿转写的开关与告知记录 —— `~/.classlive/cloud-asr.json`。
 

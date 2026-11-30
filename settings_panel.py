@@ -3,7 +3,9 @@
 
 ⭐ Owen 2026-11-29 定：「乱七八糟的功能不要全堆在主页面，放到设置页面」。第一批搬进来的五项：
    笔记库 · 翻译引擎（通行码 / key）· 语音模型 · 云端转写 · 测试模式（+ 功能介绍）。
-   盘点见 `docs/reference/AUDIT-settings-inventory-20261129.md`（还有一批散在环境变量 / 隐藏文件里的，下一批再搬）。
+   盘点见 `docs/reference/AUDIT-settings-inventory-20261129.md`。
+⭐ 11-30 第二批：本地草稿识别（原来只能手写 `.draft-engine`）+「字幕窗」组（保持在最前 / 显示中文翻译 ——
+   都是**开课时的默认值**，课上切的只管那一节，见 `ui_prefs` 文件头）。鼠标穿透刻意不放（开课就点不动）。
 
 结构（同 `whatsnew`：画法和逻辑分开，判据盖纯函数那半）：
   · `rows(...)`  —— **纯函数**：现在该显示哪几行、每行的标题 / 说明 / 控件 / 状态
@@ -29,6 +31,9 @@ HEAD_H = 18.0
 WELL_RADIUS = 10.0
 
 TEST_MODE_NOTE = "开着时会录下这节课的音频，下课后上传给作者排查问题"
+DRAFT_NOTE = "实时识别断线时由这台 Mac 接上字幕；关掉更省电"
+ON_TOP_NOTE = "开课时浮在所有窗口上面；课上可从菜单栏临时关"
+SHOW_ZH_NOTE = "关掉后开课只显示英文（已校对）；课上点顶栏胶囊可临时切"
 
 
 def _short_path(p: str | None) -> str:
@@ -40,13 +45,17 @@ def _short_path(p: str | None) -> str:
 
 def rows(*, vault: str | None, engine_text: str, engine_ok: bool, models_text: str,
          models_action: str, cloud_on: bool, cloud_locked: bool, cloud_tip: str,
-         test_on: bool | None, has_tour: bool) -> list[dict]:
+         test_on: bool | None, has_tour: bool, draft_on: bool | None = None,
+         draft_ready: bool = True, on_top: bool | None = None,
+         show_zh: bool | None = None) -> list[dict]:
     """设置窗的内容。**纯函数**。
 
     返回分组列表：`[{"title": 组名, "rows": [行, …]}, …]`；每行
     `{key, title, note, control: "button"|"switch", label?(按钮字), on?(开关), enabled}`。
     `models_action`：`""` = 模型齐了（这一行只有说明、没有按钮）；否则是按钮上的字。
     `test_on=None` = 不出测试模式那一行（上课中从菜单栏开的面板：这节课早在录了，开关没意义）。
+    `draft_on` / `on_top` / `show_zh` 为 `None` = 不出那一行（调用方不支持时）。
+    `draft_ready=False` = 本地识别模型还没装：开关照样能拨（记住偏好），说明写清现在不起作用。
     """
     general = [{"key": "vault", "title": "笔记库", "note": _short_path(vault),
                 "control": "button", "label": "更改…", "enabled": True}]
@@ -60,6 +69,17 @@ def rows(*, vault: str | None, engine_text: str, engine_ok: bool, models_text: s
          "control": "button" if models_action else "none", "label": models_action,
          "enabled": bool(models_action)},
     ]
+    if draft_on is not None:
+        asr.append({"key": "draft", "title": "本地草稿识别",
+                    "note": (DRAFT_NOTE if draft_ready else "识别模型还没装 —— 装好后才起作用"),
+                    "control": "switch", "on": bool(draft_on), "enabled": True})
+    cap = []
+    if on_top is not None:
+        cap.append({"key": "on_top", "title": "保持在最前", "note": ON_TOP_NOTE,
+                    "control": "switch", "on": bool(on_top), "enabled": True})
+    if show_zh is not None:
+        cap.append({"key": "show_zh", "title": "显示中文翻译", "note": SHOW_ZH_NOTE,
+                    "control": "switch", "on": bool(show_zh), "enabled": True})
     adv = [] if test_on is None else [
         {"key": "test", "title": "测试模式", "note": TEST_MODE_NOTE,
          "control": "switch", "on": test_on, "enabled": True}]
@@ -68,6 +88,7 @@ def rows(*, vault: str | None, engine_text: str, engine_ok: bool, models_text: s
                     "control": "button", "label": "打开", "enabled": True})
     groups = [{"title": "通用", "rows": general},
               {"title": "翻译与识别", "rows": asr},
+              {"title": "字幕窗", "rows": cap},
               {"title": "高级", "rows": adv}]
     return [g for g in groups if g["rows"]]
 

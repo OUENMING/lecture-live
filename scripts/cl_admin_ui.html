@@ -1145,8 +1145,14 @@ function classIssues(s){
   else if(st && st.detail && !st.reason) out.push({lv:"", txt:"断过 " + st.detail, why:"断过但已重连续上；只说明过程"});
   else if(!st) out.push({lv:"warn", txt:"没采流"});
   if(st){
-    var fs = +st.failed_sessions || 0, ds = +st.down_s || 0, dr = +st.dropped_s || 0;
-    if(fs > 0) out.push({lv:"warn", txt:"连接失败 " + fs + " 次", why:"共尝试 " + (st.connect_attempts == null ? "未知" : st.connect_attempts) + " 次；失败次数本身不等于丢音"});
+    var fs = st.failed_real == null ? (+st.failed_sessions || 0) : +st.failed_real;
+    var ds = +st.down_s || 0, dr = +st.dropped_s || 0;
+    var benign = +st.failed_benign || 0;
+    // ⭐ 数字用「真故障」：自动重连（stale）与睡着的机器上的失败不算 —— 原来写的是
+    //    failed_sessions 总数，11-26 那份 24 次里 23 次是这两类。老报告没有明细（failed_real 为 null）→ 退回总数。
+    if(fs > 0) out.push({lv:"warn", txt:"连接失败 " + fs + " 次" + (benign ? "（另有 " + benign + " 次自动重连 / 睡眠中）" : ""),
+      why:"真故障（network / timeout / 断开 / 报错）的次数；60 s 没出词的自动重连与机器睡眠期间的不算。共尝试 " + (st.connect_attempts == null ? "未知" : st.connect_attempts) + " 次；失败次数本身不等于丢音"});
+    else if(benign > 0) out.push({lv:"", txt:"自动重连 " + benign + " 次", why:"60 s 没出词主动重连 / 机器睡眠期间的失败 —— 不算故障"});
     if(ds >= 10) out.push({lv: ds >= 60 ? "bad" : "warn", txt:"断线累计 " + fmtDur(ds), why:"实时流断开期间 Soniox 没出词；定稿可能已由本地兜底补上"});
     if(dr >= 5) out.push({lv: dr >= 30 ? "bad" : "warn", txt:"实时丢音 " + fmtDur(dr), why:"本机实时队列丢的音频，不等于转录缺失"});
   }

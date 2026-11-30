@@ -12,8 +12,9 @@
 1. `tests/test_*.py` 每个文件一个子进程并行跑，看退出码（两种测试风格都兼容）。
    退出码 77 = 「跳过：缺本机样本」，单独列出，**不算通过也不算失败**。
 2. 写端隔离：子进程的 `HOME` 指到临时目录、`CLASSLIVE_UPLOAD=0`、`CLASSLIVE_NO_AUTO_UPDATE=1`、`CLASSLIVE_NOTE_MERGE=0`（收尾不联网）。
-3. 写端核对：跑前跑后给 `sessions/`、真 `~/.classlive/`、Obsidian 的 `Lectures/`、`git status`
-   拍快照，有任何变化判红 —— 「测试必须隔离写端」从叮嘱变成判据。
+3. 写端核对：跑前跑后给 `sessions/`、真 `~/.classlive/`、`~/Library/Logs/ClassLive/`（只盯测试会碰的
+   那几个文件）、Obsidian 的 `Lectures/`、`git status` 拍快照，有任何变化判红 ——
+   「测试必须隔离写端」从叮嘱变成判据。
    ⚠️ 正在上课（`cl` 在写 `sessions/`）时跑会误报，看清是哪个文件再说。
 4. 静态检查：`ruff`（规则见 `ruff.toml`）+ `pyright` 只看两条抓过真 bug 的规则
    （`reportUndefinedVariable` / `reportCallIssue`，见 HANDBOOK §4.2），已知误报在
@@ -150,6 +151,25 @@ def snapshot() -> dict:
                 snap[f"根目录/{_rel}"] = {_f.read_text(encoding="utf-8").strip(): 0}
             except OSError:
                 pass
+    # ⚠️⚠️ **`~/Library/Logs/ClassLive`** 也是写端：`update.STATE_DIR` 与 `instance_lock.STATE_DIR`
+    #    都是 **import 那一刻**从 `Path.home()` 算死的常量 —— 子进程的 `HOME` 隔离**护不住它们**。
+    #    2026-11-30 实测：跑一遍 `tests/test_entry_panel.py`，真目录里的 `install-on-exit`（内容
+    #    9.9.9）、`start-click`、`last_check`、`update.log` 四个文件 mtime 全变了（㉕ 的
+    #    `update.defer_to_exit` + `update.check`，⑨ 的 `entry_launch.on_start`）。
+    #    ⚠️ 只盯「测试会碰」的这几个：真 App 可能同时在跑，`app.log` / `xmas.log` 自己会长，
+    #    算进来就是每次都误报。
+    _logs = pathlib.Path.home() / "Library" / "Logs" / "ClassLive"
+    _logs_snap = {}
+    for _n in ("install-on-exit", "start-click", "last_check", "update.log", "instance.lock"):
+        _f = _logs / _n
+        if _f.exists():
+            try:
+                _st = _f.stat()
+            except OSError:
+                continue
+            _logs_snap[_n] = (_st.st_size, _st.st_mtime_ns)
+    if _logs_snap:
+        snap["~/Library/Logs/ClassLive"] = _logs_snap
     return snap
 
 
@@ -339,7 +359,7 @@ def main() -> int:
         for ln in leaked[:20]:
             print("    " + ln)
     else:
-        print("✅ 写端：sessions/、~/.classlive/、Lectures/、git status 都没变")
+        print("✅ 写端：sessions/、~/.classlive/、~/Library/Logs/ClassLive/、Lectures/、git status 都没变")
 
     if a.changed is not None:
         todo = [msg for pats, msg in MANUAL_FOR if _hit(changed, pats)]

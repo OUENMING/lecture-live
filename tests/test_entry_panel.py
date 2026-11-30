@@ -41,6 +41,34 @@ import whatsnew as _whatsnew                                       # noqa: E402
 _SEEN_DIR = tempfile.mkdtemp(prefix="cl-test-seen-")
 _whatsnew.seen_flag_path = lambda: pathlib.Path(_SEEN_DIR) / ".update-seen"
 
+# ⚠️⚠️ **用户状态目录** `~/Library/Logs/ClassLive`（`update.STATE_DIR`）是 **import 那一刻**
+#    定死的常量 —— 后面几节里挪 `HOME`、换 tempdir 都护不住它。2026-11-30 实测跑一遍本文件，
+#    真目录里的 install-on-exit（内容 9.9.9）、start-click、last_check、update.log 四个文件的
+#    mtime 全变了：㉕ 的 `_offer_card` 走 `update.defer_to_exit` + `update.check`（`_log` 写
+#    update.log / last_check），⑨ 的 `entry_launch.on_start` 写 start-click。
+#    → 这里把常量指到本进程的临时目录，跑完还原（**产品代码的默认路径一个字都不动**）。
+import instance_lock as _instance_lock                             # noqa: E402
+import update as _update_mod                                       # noqa: E402
+
+# ⚠️⚠️ 光换常量还不够：⑧ 测试模式那组调 `entry_launch.main()`，面板关掉（CANCELLED）时会
+#    `update.spawn_auto_update()` —— **真起一个 `update.py --auto` 子进程**，用真 HOME 去
+#    `git fetch` 作者的仓库、写真 `last_check` / `update.log`（2026-11-30 追 Popen 抓到的）。
+#    `check.py` 给子进程设了这个变量，直接跑本文件没有 → 这里整进程设上；
+#    要测「没设这个变量」的那组（I7）自己 pop 再还原。
+os.environ["CLASSLIVE_NO_AUTO_UPDATE"] = "1"
+
+_STATE_TMP = tempfile.TemporaryDirectory(prefix="cl-test-statedir-")
+_SAVED_STATE_DIRS = {"update": _update_mod.STATE_DIR,
+                     "instance_lock": _instance_lock.STATE_DIR}
+_update_mod.STATE_DIR = pathlib.Path(_STATE_TMP.name)
+_instance_lock.STATE_DIR = pathlib.Path(_STATE_TMP.name)
+
+
+def _restore_state_dirs() -> None:
+    """把两个模块常量还原成真目录（本进程跑完就该还回去，别在子进程里留下假路径）。"""
+    _update_mod.STATE_DIR = _SAVED_STATE_DIRS["update"]
+    _instance_lock.STATE_DIR = _SAVED_STATE_DIRS["instance_lock"]
+
 RESULTS: list[tuple[str, bool, str]] = []
 
 
@@ -3545,4 +3573,8 @@ def _auto_install_section() -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        _rc = main()
+    finally:
+        _restore_state_dirs()          # 状态目录的替身只在测试期间有效
+    sys.exit(_rc)

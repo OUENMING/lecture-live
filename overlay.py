@@ -7037,6 +7037,45 @@ class Overlay:
     # （精修 2026-10-12 起默认不跑；但收尾仍然跑在 worker 上，这组机制照旧需要），
     # 而收尾跑在 AppKit 主线程上 → 界面冻死、退不掉（实测挂过 4 小时 12 分）。
     # 现在窗口全程留着，✕ 就是退出口，问话与进度都在卡上。
+    def wake_ask(self, away_s: float, timeout: float | None = None):
+        """合盖醒来后的那张卡「还在上课吗？」（策略在 `lid_policy`）。**不阻塞**、主线程调。
+
+        返回把手 `{"tick": fn, "close": fn}`：主循环每轮调 `tick()`，返回 `None`（还在等）/
+        `"continue"` / `"end"`（点了下课或超时）。卡建不起来返回 `None`（调用方按「下课」走）。
+        ⚠️ 不复用 `_wrapup_card`：下课之后收尾那张卡还要用那个槽位。
+        """
+        import lid_policy
+        try:
+            import wrapup as wrapup_mod
+        except Exception:                                 # noqa: BLE001
+            return None
+        timeout = lid_policy.ANSWER_S if timeout is None else float(timeout)
+        card = wrapup_mod.build(title="还在上课吗？")
+        if card is None:
+            return None
+        try:
+            panel.place_beside(self._panel, card["panel"])
+        except Exception:                                 # noqa: BLE001
+            pass
+        ans: dict = {"v": None}
+        card["set_status"](lid_policy.ask_text(away_s))
+        card["set_buttons"]([("继续上课", lambda: ans.__setitem__("v", "continue")),
+                             ("下课", lambda: ans.__setitem__("v", "end"))])
+        deadline = time.monotonic() + timeout
+
+        def tick():
+            if ans["v"] is None:
+                left = deadline - time.monotonic()
+                if left > 0 and not self._closed:
+                    card["set_hint"](lid_policy.hint_text(left))
+                    return None
+                ans["v"] = "end"                          # 超时 / 窗口被关 = 下课
+            card["close"]()
+            return ans["v"]
+
+        card["set_hint"](lid_policy.hint_text(timeout))
+        return {"tick": tick, "close": card["close"], "_card": card, "_ans": ans}
+
     def ask_save(self, n: int, timeout: float = 20.0, where: str = ""):
         """问「这笔笔记存不存」。**自己 pump ** —— 所以这些秒里窗口一直是活的。
 

@@ -739,8 +739,10 @@ class Wiring(unittest.TestCase):
         """⚠️ 变异验证：少接一个（比如漏 `on_view`）→ 对应那条红（那格永远空）。"""
         run = _run_src()
         for kw in ("on_vis=tester.on_vis", "on_wait=tester.add_wait",
-                   "on_view=tester.note_view", "on_power_event=tester.note_event"):
+                   "on_view=tester.note_view", "on_power_event=_on_power"):
             self.assertIn(kw, run, f"`_load_overlay(...)` 没接 {kw}")
+        # ⭐ 2026-11-30：睡眠 / 唤醒先过 `_on_power`（合盖策略 + 暂停 Soniox），再转给测试模式
+        self.assertIn("tester.note_event(name)", run, "`_on_power` 没把事件转给测试模式")
 
     def test_收尾写了energy与capture块(self):
         run = _run_src()

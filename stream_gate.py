@@ -88,6 +88,24 @@ class StreamGate:
         except Exception:                                    # noqa: BLE001
             pass
 
+    def pause(self) -> None:
+        """合盖：Soniox 暂停（不连、不领 key）。没建流 / 已收尾 → 什么都不做。永不抛、不阻塞。"""
+        if self._stream is None or self._stopped:
+            return
+        try:
+            self._stream.pause()
+        except Exception:                                    # noqa: BLE001
+            pass
+
+    def resume(self) -> None:
+        """醒来接着上课：Soniox 恢复（跳到实时）。永不抛、不阻塞。"""
+        if self._stream is None or self._stopped:
+            return
+        try:
+            self._stream.resume()
+        except Exception:                                    # noqa: BLE001
+            pass
+
     def force_local(self) -> str:
         """暗号「菠萝丁」：把这节课切回本地草稿 + 云端定稿（翻译不动）。返回给人看的一行。
 

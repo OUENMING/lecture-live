@@ -272,6 +272,71 @@ def _block(rep, key):
     return x if isinstance(x, dict) else None
 
 
+#: `stream.sessions[].why` 里**算真故障**的取值。`stale`（60 s 没出词主动重连）不在里面 ——
+#: 课后 / 阶梯教室的噪声环境里它是常态，不是故障；睡眠窗口里的那些单独算 benign。
+FAIL_WHY_REAL = ("network", "timeout", "disconnected", "error")
+
+
+def _sleep_windows(rep: dict) -> list:
+    """报告 `events` 里的机器睡眠窗口 → `[(t_sleep, t_wake_or_None)]`。
+
+    ⚠️ `events` 的 `t` 与 `stream.sessions[].at` 是**同一个钟**（单调秒），所以能直接比。
+    没配上的 `system_sleep` 当作「睡到报告结束」（`None` = 正无穷）—— 那时断网是因为机器睡了，
+    不是网络的问题，不能算故障。`screen_sleep` / `screen_wake` 不是机器睡眠，不参与。
+    """
+    ev = rep.get("events") if isinstance(rep.get("events"), list) else []
+    out, open_at = [], None
+    for e in ev:
+        if not isinstance(e, dict):
+            continue
+        k, t = e.get("kind"), _num(e.get("t"))
+        if t is None:
+            continue
+        if k == "system_sleep":
+            if open_at is None:
+                open_at = t
+        elif k == "system_wake" and open_at is not None:
+            out.append((open_at, t))
+            open_at = None
+    if open_at is not None:
+        out.append((open_at, None))
+    return out
+
+
+def _split_failures(st: dict, rep: dict) -> tuple[int | None, int | None]:
+    """`stream.sessions[]` → `(failed_real, failed_benign)`（纯函数，可单测）。
+
+    ⭐ 为什么拆：`failed_sessions` 把「60 s 没出词主动重连」和合盖睡眠中的失败都算进去 ——
+    11-26 owen ECON10790（4971730c）24 次里 15 次 `stale`（醒来后录到环境声）、8 次在睡眠窗口里，
+    真故障只有 1 次；UC Davis 11-25（333be3f3）25 次里真故障也只有 1 次。
+
+    · `stale` → benign（detail 是 `close 1000` 也同样 benign，判据只看 `why`）；
+    · 落在 `system_sleep` … `system_wake` 之间的 → benign（睡着的机器当然连不上）；
+    · `network` / `timeout` / `disconnected` / `error` 且**不在睡眠窗口** → real；
+    · 其余取值不猜 —— 既不算 real 也不算 benign（宁可少报也不给人假数字）。
+    """
+    sess = st.get("sessions") if isinstance(st.get("sessions"), list) else []
+    if not sess:
+        return None, None               # 老报告没有明细：拆不了 → 页面退回显示 failed_sessions
+    wins = _sleep_windows(rep)
+    real = benign = 0
+    for s in sess:
+        if not isinstance(s, dict):
+            continue
+        why = str(s.get("why") or "").strip().lower()
+        if why == "stale":
+            benign += 1
+            continue
+        if why not in FAIL_WHY_REAL:
+            continue
+        at = _num(s.get("at"))
+        if at is not None and any(a <= at and (b is None or at <= b) for a, b in wins):
+            benign += 1
+            continue
+        real += 1
+    return real, benign
+
+
 def _report_summary(rep: dict, sid: str, name: str, updated: str, files: list,
                     report_at: str = "") -> dict:
     """一份上传的 `report.json` → **只含数字与枚举**的摘要（纯函数，可单测）。
@@ -290,6 +355,7 @@ def _report_summary(rep: dict, sid: str, name: str, updated: str, files: list,
 
     st = _block(rep, "stream") or None
     if st is not None:
+        _real, _benign = _split_failures(st, rep)
         sl = st.get("seal_latency_s") if isinstance(st.get("seal_latency_s"), dict) else {}
         # ⭐ 3.11：`fallback_detail` 已改名 `last_close_detail`（它记的是**最近一次断线**，
         # 不是「已退回」的证据）。老报告只有旧名 —— 双读。
@@ -311,6 +377,10 @@ def _report_summary(rep: dict, sid: str, name: str, updated: str, files: list,
               "connect_attempts": _num(st.get("connect_attempts")),
               "connections": _num(st.get("connections")),
               "failed_sessions": _num(st.get("failed_sessions")),
+              # ⭐ 2026-11-30：把「正常重连」从「失败」里拆出去（stale + 睡眠窗口内的失败）。
+              #    面板上显示的是 failed_real；failed_benign 放括号 / tooltip。
+              #    老报告没有 `sessions[]` → 两个都是 None，页面退回 failed_sessions。
+              "failed_real": _real, "failed_benign": _benign,
               "final_why": _enum(_fs.get("why"), 24),
               "down_s": _down, "skipped_s": _num(st.get("skipped_s")),
               "dropped_s": _num(st.get("dropped_s")),

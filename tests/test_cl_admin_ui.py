@@ -1186,7 +1186,8 @@ class ReportSummary(unittest.TestCase):
                                        "sealed_n": 12, "p50": 0.9, "p90": 1.7, "lat_n": 12,
                                        "terms_n": 5, "terms_dropped": 2,
                                        "reconnects": 6, "connect_attempts": 7, "connections": 7,
-                                       "failed_sessions": 6, "final_why": "stale",
+                                       "failed_sessions": 6, "failed_real": None, "failed_benign": None,
+                                       "final_why": "stale",
                                        "down_s": 12.5, "skipped_s": 36.7, "dropped_s": 0.0,
                                        "msg_gap_max_s": 5.2, "drain_gap_max_s": 0.4,
                                        "backlog_max_s": 3.1, "model": "stt-rt-v6",
@@ -1245,6 +1246,49 @@ class ReportSummary(unittest.TestCase):
         self.assertEqual(r["stream"]["reason"], "")
         self.assertIsNone(r["duty"], "没采到的块是 None，不是空 dict")
         self.assertEqual(U._report_summary([], "s", "", "", [])["id"], "s", "非 dict 输入不许炸")
+
+    def test_stale_不算真故障(self):
+        """⭐ 判据：24 次里 15 次是 `stale` / `close 1000`（60 s 没出词主动重连）—— 那些不算故障。
+
+        它真的红得起来：去掉 `why == "stale"` 那一支 → failed_real 变 17 → 这条挂。
+        """
+        import cl_admin_ui as U
+        rep = {"blocks": {"stream": {"failed_sessions": 17, "sessions": [
+            {"at": 10.0, "why": "stale", "detail": "close 1000"},
+            {"at": 70.0, "why": "stale", "detail": "close 1000"},
+            {"at": 140.0, "why": "network", "detail": "ConnectError: Errno 8"},
+            {"at": 200.0, "why": "timeout", "detail": "close 1006"}]}}}
+        r = U._report_summary(rep, "s", "", "", [])
+        self.assertEqual(r["stream"]["failed_real"], 2, "只有 network / timeout 算真故障")
+        self.assertEqual(r["stream"]["failed_benign"], 2, "两条 stale 进 benign")
+        self.assertEqual(r["stream"]["failed_sessions"], 17, "原始总数照样留着，不丢信息")
+
+    def test_睡眠窗口内的失败不算真故障(self):
+        """⭐ 判据：机器睡着时的 network / timeout 是「睡出来的」，不是网络坏了。
+
+        `events.t` 与 `sessions[].at` 同一个钟（单调秒）。
+        去掉 `_sleep_windows` 那一段 → failed_real 变 3 → 这条挂。
+        """
+        import cl_admin_ui as U
+        # ⚠️ `events` 是**报告顶层**的，不在 `blocks` 里 —— 缩进看花眼就会写成 `blocks.events`，
+        #    那时 `_sleep_windows` 一个窗口也读不到，判据永远绿（第一版就这么写错过）。
+        rep = {"blocks": {"stream": {"failed_sessions": 3, "sessions": [
+            {"at": 5.0, "why": "network", "detail": "ConnectError: Errno 51"},
+            {"at": 40.0, "why": "network", "detail": "ConnectError: Errno 8"},   # 睡眠中
+            {"at": 60.0, "why": "timeout", "detail": "close 1006"}]}},          # 睡眠中
+               "events": [{"t": 0.5, "kind": "feature.recap.shown"},
+                          {"t": 30.0, "kind": "system_sleep"},
+                          {"t": 31.0, "kind": "screen_sleep"},
+                          {"t": 90.0, "kind": "screen_wake"},
+                          {"t": 91.0, "kind": "system_wake"}]}
+        r = U._report_summary(rep, "s", "", "", [])
+        self.assertEqual(r["stream"]["failed_real"], 1, "窗口外的 network 才算")
+        self.assertEqual(r["stream"]["failed_benign"], 2, "睡眠里的两条进 benign")
+        # 边界：`screen_sleep` / `screen_wake` 不是机器睡眠 —— 它俩之间不算睡眠窗口。
+        rep2 = {"blocks": {"stream": {"sessions": [{"at": 50.0, "why": "network"}]}},
+                "events": [{"t": 31.0, "kind": "screen_sleep"},
+                           {"t": 90.0, "kind": "screen_wake"}]}
+        self.assertEqual(U._report_summary(rep2, "s", "", "", [])["stream"]["failed_real"], 1)
 
     def test_老报告缺新字段为_None_且双读旧名(self):
         """⭐ 3.11：新旧并存一个版本 —— 老报告缺的格子是 None；`fallback_detail` 兜底。"""
@@ -1551,18 +1595,26 @@ class PillCase(unittest.TestCase):
 const mk = (st) => ({stream: st});
 const txt = (s) => classIssues(s).map(x => x.txt);
 process.stdout.write(JSON.stringify({
-  fail: txt(mk({failed_sessions: 6, connect_attempts: 7})),
+  fail: txt(mk({failed_real: 6, failed_benign: 3, connect_attempts: 7})),
+  onlyBenign: txt(mk({failed_real: 0, failed_benign: 15, connect_attempts: 16})),
+  oldReport: txt(mk({failed_sessions: 6, connect_attempts: 7})),
   down: txt(mk({down_s: 67})),
   downSmall: txt(mk({down_s: 8})),
   drop: txt(mk({dropped_s: 58.5})),
   dropSmall: txt(mk({dropped_s: 2})),
-  clean: txt(mk({failed_sessions: 0, down_s: 0, dropped_s: 0})),
+  clean: txt(mk({failed_real: 0, failed_benign: 0, down_s: 0, dropped_s: 0})),
   noStream: txt({}),
 }));""")
         p = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 0, f"node 报错：{p.stderr[:400]}")
         g = json.loads(p.stdout)
-        self.assertIn("连接失败 6 次", g["fail"])
+        # ⭐ 2026-11-30：面板上那个数字是 `failed_real`（真故障），不是 `failed_sessions` 总数。
+        #    老报告没有 `sessions[]`（failed_real 为 null）→ 退回 failed_sessions 总数。
+        self.assertTrue(any(t.startswith("连接失败 6 次") for t in g["fail"]), g["fail"])
+        self.assertTrue(any("3" in t and "自动重连" in t for t in g["fail"]), g["fail"])
+        self.assertTrue(any(t == "自动重连 15 次" for t in g["onlyBenign"]), g["onlyBenign"])
+        self.assertFalse(any("连接失败" in t for t in g["onlyBenign"]), "全是正常重连时不许说「失败」")
+        self.assertTrue(any(t.startswith("连接失败 6 次") for t in g["oldReport"]), "老报告没有明细 → 退回总数")
         self.assertTrue(any("断线累计" in t and ("67" in t or "1m" in t) for t in g["down"]), g["down"])
         self.assertTrue(any("实时丢音" in t and ("58" in t or "59" in t or "1m" in t) for t in g["drop"]), g["drop"])
         for k in ("downSmall", "dropSmall", "clean"):

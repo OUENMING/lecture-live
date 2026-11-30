@@ -3093,6 +3093,26 @@ def run(args) -> None:
     def _on_translate_mode(mode):
         trans.update(mode=mode, ever_off=trans.get("ever_off") or mode != "both")
 
+    # ⭐ 2026-11-30 合盖策略（`lid_policy`）：overlay 转来的 sleep / wake 在这里记，
+    #    主循环里醒来睡够 90 s 就弹「还在上课吗？」，60 s 不答 = 下课。
+    import lid_policy
+    lid = lid_policy.LidWatch()
+    _lid_ask: dict = {"h": None, "away": 0.0}
+
+    def _on_power(name: str) -> None:
+        lid.note(name)
+        # ⭐ 合盖就暂停 Soniox（不连、不领 key = 不花钱）；醒来睡得短直接恢复，
+        #    睡够 90 s 等卡上的答案（`_lid_answer`：继续 → 恢复；下课 → 收尾，一秒都不再连）。
+        try:
+            if name == "system_sleep":
+                gate.pause()
+            elif name == "system_wake" and not lid.pending():
+                gate.resume()
+        except NameError:                                 # `gate` 还没建（开课前的残余通知）
+            pass
+        if tester is not None:
+            tester.note_event(name)
+
     ui = TerminalUI() if args.ui == "terminal" else _load_overlay(
         on_quit=stopping.set,
         # ❓ 要的是**按下那一刻** —— 所以它不设标志位, 直接落盘一个时间戳。
@@ -3127,7 +3147,7 @@ def run(args) -> None:
         on_vis=(tester.on_vis if tester is not None else None),
         on_wait=(tester.add_wait if tester is not None else None),
         on_view=(tester.note_view if tester is not None else None),
-        on_power_event=(tester.note_event if tester is not None else None),
+        on_power_event=_on_power,
     )
     # ⭐ 3.9.7 省电：新数据到达要**立刻**叫醒主循环（它在空闲档让步 0.1 s、不可见档 0.25 s）。
     #    终端 UI 的 `wake()` 是空实现 —— 装了也只是一次空调用，零行为、零开销。
@@ -4683,6 +4703,8 @@ def run(args) -> None:
                 _l3 = _tm()
             if src.is_done():
                 break
+            _lid_tick(lid, _lid_ask, ui, stopping, tester,
+                      lambda m, warn=False: notify(m, warn, src=""), on_continue=gate.resume)
             if time.monotonic() >= _dev["next"]:
                 _dev["next"] = time.monotonic() + DEVICE_CHECK_S
                 check_clock_and_device(src, args.source,
@@ -5514,6 +5536,61 @@ def _fmt_gap_s(s: float) -> str:
         return f"{m} 分 {sec} 秒" if sec else f"{m} 分"
     h, mn = divmod(m, 60)
     return f"{h} 小时 {mn} 分" if mn else f"{h} 小时"
+
+
+def _lid_tick(lid, slot: dict, ui, stopping, tester, notify, on_continue=None) -> None:
+    """主循环每轮调一次：合盖醒来该问就弹卡、卡在等就推一下、有答案就照办。**主线程，绝不抛**。
+
+    卡起不来（终端 UI / 构造失败）→ 直接按「下课」走：合盖 ≥ 90 s 回来、又问不了人，
+    继续录下去录到的多半不是课（11-26 实测醒来后多录了 28 分钟环境声）。
+    """
+    try:
+        if stopping.is_set():
+            h = slot.get("h")
+            if h is not None:
+                slot["h"] = None
+                h["close"]()
+            return
+        h = slot.get("h")
+        if h is None:
+            away = lid.take()
+            if away is None:
+                return
+            slot["away"] = away
+            ask = getattr(ui, "wake_ask", None)
+            h = ask(away) if callable(ask) and getattr(ui, "drives_appkit", False) else None
+            if h is None:
+                _lid_answer("end", away, tester, stopping, notify, asked=False, on_continue=on_continue)
+                return
+            slot["h"] = h
+            return
+        ans = h["tick"]()
+        if ans is not None:
+            slot["h"] = None
+            _lid_answer(ans, slot.get("away", 0.0), tester, stopping, notify, asked=True,
+                        on_continue=on_continue)
+    except Exception:                                     # noqa: BLE001  主循环不能被它打死
+        pass
+
+
+def _lid_answer(ans: str, away: float, tester, stopping, notify, *, asked: bool,
+                on_continue=None) -> None:
+    import lid_policy
+    if tester is not None:
+        try:
+            tester.note_event("lid_ask", ans, {"away_s": round(away, 1), "asked": asked})
+        except Exception:                                 # noqa: BLE001
+            pass
+    if ans == "continue":
+        if on_continue is not None:
+            try:
+                on_continue()                             # Soniox 恢复（合盖时暂停的）
+            except Exception:                             # noqa: BLE001
+                pass
+        notify(f"合盖 {lid_policy.away_text(away)}后继续上课", False)
+        return
+    notify(f"合盖 {lid_policy.away_text(away)}，按下课处理 —— 正在生成笔记", False)
+    stopping.set()
 
 
 def check_clock_and_device(src, source_name: str, notify, state: dict, on_wake=None) -> None:

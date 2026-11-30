@@ -70,6 +70,8 @@ import asr_endpoint
 import final_asr
 
 SR = 16000
+#: 音频块比「零点 + 已收音频」晚到这么多秒 = 中间断过，封口延迟的零点跟着挪（见 `feed`）。
+REANCHOR_S = 3.0
 #: 推音频的块长（官方节奏规则：实时 / 近实时，100–120 ms 一块）。
 CHUNK_S = 0.12
 #: 音频队列上限（秒）。满了丢最旧 —— 音频回调**绝不阻塞**（仓库雷区）。
@@ -1024,6 +1026,9 @@ class StreamASR:
         self._down_since: float | None = None
         self._down_s = 0.0
         self._manual = False                        # `force_local()` 关的（退回原因记 manual）
+        #: ⭐ 2026-11-30 合盖暂停（`pause` / `resume`）：暂停期间不连 Soniox、不领 key —— 不花钱。
+        self._paused = False
+        self._pauses = 0
         self._pending = ""                          # 上次会话的死因（重连时先清、判死时先看）
         self._thread = threading.Thread(target=self._run, name="stream-asr", daemon=True)
         self._thread.start()
@@ -1088,6 +1093,7 @@ class StreamASR:
             reason = self._reason
             detail = self._detail
             reconnects = self._reconnects
+            pauses = self._pauses
             skipped_s = self._skipped_s
             backlog_max_s = self._backlog_max_s
             msg_gap_max_s = self._msg_gap_max
@@ -1141,6 +1147,8 @@ class StreamASR:
                 "connect_attempts": int(connect_attempts),
                 "connections": int(connections),
                 "failed_sessions": int(failed_sessions),
+                #: ⭐ 2026-11-30：合盖暂停了几次（暂停结束的会话 `why="paused"`，不算失败）。
+                "pauses": int(pauses),
                 #: 最近一条会话记录（`why` = 怎么结束的）。`SESS_LOG_MAX` 只截 `sessions[]`，
                 #: 截断后仍要知道**最后一节**是怎么死的。
                 "final_session": last_sess or None,
@@ -1191,8 +1199,16 @@ class StreamASR:
             with self._lock:
                 start = self._samples
                 self._samples += n
+                now = self._clock()
                 if self._audio_t0 is None:
-                    self._audio_t0 = self._clock()   # ⭐ 3.10：封口延迟的零点（只写一次）
+                    self._audio_t0 = now             # ⭐ 3.10：封口延迟的零点
+                else:
+                    # ⭐ 2026-11-30：音频断过（合盖后 dark wake 进程在跑、麦克风没送块；设备切换）→
+                    #    墙钟比音频多走的那段会**永久**加到之后每一句的封口延迟上（11-26 实测 p90 247 s，
+                    #    p50 0.6 s）。块本该按实时到达，晚到超过 REANCHOR_S 就把零点挪过去。
+                    late = now - (self._audio_t0 + start / SR)
+                    if late > REANCHOR_S:
+                        self._audio_t0 += late
             item = (start, pcm)
             try:
                 self._audio.put_nowait(item)
@@ -1329,6 +1345,42 @@ class StreamASR:
             self._manual = True
         self.stop()
 
+    def pause(self) -> None:
+        """合盖（`system_sleep`）：收掉当前会话、**不再重连**，直到 `resume()`。**不阻塞**、可重复调。
+
+        ⭐ 2026-11-30：从前睡眠期间系统短暂醒来（dark wake）就去领 key、重连 Soniox（11-25 那节
+        睡 4.3 h 连了 6 次），醒来没人说话又每 66 s 一次 stale 重连。暂停 = 这些一概不发生。
+        关连接的活由控制线程做（发收尾空帧、等最后的 final —— 半句话照样封出去）。
+        音频照收进有界队列；`resume()` 时**跳到实时**（同 stale 之后的重连：积压的那段交给定稿）。
+        """
+        with self._lock:
+            if self._stopped or self._finished or self._paused:
+                return
+            self._paused = True
+            self._pauses += 1
+
+    def resume(self) -> None:
+        """`pause()` 的反面：下一圈立刻重连（不等退避）。没暂停过就什么都不做。"""
+        with self._lock:
+            if not self._paused:
+                return
+            self._paused = False
+            self._skip_next = True
+
+    def paused(self) -> bool:
+        with self._lock:
+            return self._paused
+
+    def _wait_unpaused(self) -> bool:
+        """暂停中就等着；`stop()` 打断返回 False，没暂停 / 已恢复返回 True。"""
+        while True:
+            with self._lock:
+                if self._stopped:
+                    return False
+                if not self._paused:
+                    return True
+            time.sleep(0.1)
+
     # ---- 控制线程
 
     def _run(self) -> None:
@@ -1365,15 +1417,21 @@ class StreamASR:
         """
         fails = 0
         while True:
+            if not self._wait_unpaused():
+                return ""
             t0 = time.monotonic()
             err = self._session()
             ran = time.monotonic() - t0
             retry_v5 = False
             terminal = ""
+            paused = False
             with self._lock:
                 why = err
                 detail = self._detail
-                if self._stopped:
+                if self._paused and not self._stopped and not self._fatal:
+                    # 合盖暂停收掉的会话：照常记一条（`why="paused"`），**不算失败**、不进掉线时长。
+                    why, detail, paused = "paused", "", True
+                elif self._stopped:
                     # ⭐ 3.11：正常收尾也记一条（`why=""`）—— 否则 `final_session`
                     #    永远是「最后一次**失败**」，把已自愈的旧故障当成下课原因。
                     # ⭐ 断线探针：记录**就是** `_sp` 这个对象（探针晚到的结果也落进来）。
@@ -1382,7 +1440,7 @@ class StreamASR:
                                "ran_s": round(ran, 1), "why": "", "detail": ""})
                     self._last_sess = sp
                     return ""
-                if self._fatal:
+                elif self._fatal:
                     # ⭐ 3.11：v6 在这个区没上线 → 换 v5 重连一次（课程不因此退回本地）。
                     #    v5 也失败（或本来就是别的致命类）→ 照旧退回。
                     if self._force_v5 and not self._v5_tried:
@@ -1408,11 +1466,14 @@ class StreamASR:
                 # ⭐ 3.11：`_last_sess` 不受 `SESS_LOG_MAX` 截断 —— 长课 30 节以后
                 #    `sessions[]` 不再追加，但「最后一节怎么死的」仍然要答得出。
                 self._last_sess = entry
-                if why:
+                if why and not paused:
                     self._failed_sessions += 1
                 if len(self._sess_log) < SESS_LOG_MAX:
                     self._sess_log.append(entry)
                 n_sess = len(self._sess_log)
+            if paused:
+                fails = 0                           # 暂停不是故障：退避预算还原
+                continue                            # 下一圈开头等 `resume()`
             if retry_v5:
                 continue                            # 下一圈 `_config()` 会用 v5
             if terminal:
@@ -1455,6 +1516,8 @@ class StreamASR:
             with self._lock:
                 if self._stopped:
                     return False
+                if self._paused:
+                    return True                     # 退避中合盖：别等完再连，去循环开头等恢复
             time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
         with self._lock:
             return not self._stopped
@@ -1766,8 +1829,8 @@ class StreamASR:
         carry = np.empty(0, dtype="<i2")
         while True:
             with self._lock:
-                if self._stopped:
-                    break
+                if self._stopped or self._paused:
+                    break                           # 暂停也走正常收尾：空帧 → 等 final → 半句封出去
                 if self._fatal:
                     return "error"
             got, fatal, dead = self._drain_events(got, dead)

@@ -479,6 +479,77 @@ def t_seal_latency_pure() -> None:
     assert f(60.0, None, 1.0) is None
 
 
+def t_seal_latency_reanchor_after_gap() -> None:
+    """⭐ 2026-11-30：音频断了一大段（合盖 dark wake：进程在跑、麦克风不送块）之后，
+    封口延迟的零点要跟着挪 —— 否则这段空白永久加在后面每一句上（11-26 实测 p90 247 s）。"""
+    son = FakeSoniox()
+    wk = FakeWorker(son.url)
+    clk = {"t": 100.0}
+    got: "queue.Queue[Sealed]" = queue.Queue()
+    s = make_asr(wk, son, on_sealed=got.put, clock=lambda: clk["t"])
+    try:
+        assert wait_until(s.alive)
+        s.feed(silence(SR // 10))                 # 零点 100.0，音频 0–0.1 s
+        clk["t"] = 400.0                          # 300 s 没有块（dark wake）
+        s.feed(silence(SR // 10))                 # 这块音频从 0.1 s 起 → 零点挪到 399.9
+        clk["t"] = 401.0
+        son.to_send.put({"tokens": [tok("Hi", 0, 300, True), tok(".", 300, 500, True)]})
+        assert wait_until(lambda: not got.empty()), "final 句号该立刻封口"
+        lat = s.metrics()["seal_latency_s"]
+        assert lat and abs(lat["p50"] - 0.6) < 0.06, lat     # (401 − 399.9) − 0.5；不挪是 300.5
+        clk["t"] = 401.5                          # 正常实时到达（晚 < 3 s）→ 不挪
+        s.feed(silence(SR // 10))
+        clk["t"] = 402.0
+        son.to_send.put({"tokens": [tok(" Bye", 500, 800, True), tok(".", 800, 900, True)]})
+        assert wait_until(lambda: s.metrics()["sealed_n"] == 2)
+        lat = s.metrics()["seal_latency_s"]
+        assert lat["n"] == 2 and abs(lat["p90"] - 1.2) < 0.15, lat   # (402 − 399.9) − 0.9 = 1.2
+    finally:
+        s.stop()
+        son.close()
+        wk.close()
+
+
+def t_pause_resume_no_reconnect_while_paused() -> None:
+    """⭐ 2026-11-30 合盖暂停：暂停后**不领 key、不连 Soniox**（不花钱），半句照样封出去；
+    恢复后立刻重连；暂停收掉的会话记 `why="paused"`、不算失败；暂停中下课也能马上停。"""
+    son = FakeSoniox()
+    wk = FakeWorker(son.url)
+    got: "queue.Queue[Sealed]" = queue.Queue()
+    s = make_asr(wk, son, on_sealed=got.put)
+    try:
+        assert wait_until(s.alive)
+        s.feed(silence(SR // 10))
+        son.to_send.put({"tokens": [tok("Half", 0, 300)]})          # 没封口的半句
+        assert wait_until(lambda: "Half" in s.draft_text()), s.draft_text()
+        keys0, conns0 = len(wk.requests), len(son.connections)
+        s.pause()
+        assert wait_until(lambda: not s.alive()), "暂停要收掉当前会话"
+        assert wait_until(lambda: not got.empty()), "暂停时半句要封出去，不能丢"
+        assert got.get_nowait().text.strip().startswith("Half")
+        time.sleep(2.5)                                            # > response_timeout 1.5 s + 退避
+        for _ in range(5):
+            s.feed(silence(SR // 10))                              # 暂停中音频照收（dark wake）
+        assert len(wk.requests) == keys0 and len(son.connections) == conns0, \
+            (len(wk.requests), keys0, len(son.connections), conns0)
+        m = s.metrics()
+        assert m["failed_sessions"] == 0 and m["pauses"] == 1, m
+        assert m["final_session"]["why"] == "paused", m["final_session"]
+        assert s.reason() == "", "暂停不是退回本地"
+        s.resume()
+        assert wait_until(s.alive), "恢复后要重连"
+        assert len(wk.requests) == keys0 + 1, len(wk.requests)
+        s.pause()
+        assert wait_until(lambda: not s.alive())
+        t0 = time.monotonic()
+        s.stop()
+        assert time.monotonic() - t0 < 1.5, "暂停中下课不能卡住"
+    finally:
+        s.stop()
+        son.close()
+        wk.close()
+
+
 def t_classify_and_notice() -> None:
     assert classify_error("organization_balance_exhausted") == "fatal"
     assert classify_error("unauthenticated") == "fatal"
@@ -2180,6 +2251,8 @@ def main() -> int:
         ("config: text 与 terms 同一预算", t_context_text_shares_the_budget),
         ("config: general 官方形状", t_general_official_shape),
         ("量具: seal_latency 纯函数", t_seal_latency_pure),
+        ("量具: 音频断档后封口延迟零点跟着挪", t_seal_latency_reanchor_after_gap),
+        ("合盖暂停: 不重连不领 key、半句封出、恢复即连", t_pause_resume_no_reconnect_while_paused),
         ("量具: 封口数 + 上移延迟（metrics）", t_metrics_seal_counts_and_latency),
         ("classify_error / notice_for", t_classify_and_notice),
         ("transport: 正常出两句 + config", t_transport_happy_path),

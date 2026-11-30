@@ -20,6 +20,7 @@
 
     PROBE_BATCH=1       一上来就跑批量归档（13 份假课件）
     PROBE_SEARCH=<词>    直接全库搜（只读）
+    PROBE_SETTINGS=1    一上来就打开「设置」窗
     PROBE_ADD=<课号>     走新增课程那条路；**留空**（`PROBE_ADD=`）= 只打开那一行
     PROBE_ABORT=1       隔离地看「没跑完 + 逐文件失败」两行长什么样
     PROBE_ZERO=1        零课程那一档（造几个假课件直接走批量那条路）；
@@ -381,6 +382,11 @@ def main() -> int:
         AppHelper.callAfter(h.start_batch, [f"/tmp/假课件/样本{i}.pdf" for i in range(13)])
         if os.environ.get("PROBE_DUMP"):
             _schedule_dump(h, 5.0)
+
+    # `PROBE_SETTINGS=1` —— 直接打开「设置」窗（开关会写隔离根里的文件，不碰真身）。
+    if os.environ.get("PROBE_SETTINGS"):
+        print("\nPROBE_SETTINGS=1 —— 打开设置窗")
+        AppHelper.callLater(1.0, h.open_settings)
 
     # `PROBE_SEARCH=<词>` —— 直接跑一遍全库搜索（**只读**，不改任何东西）。
     if os.environ.get("PROBE_SEARCH"):

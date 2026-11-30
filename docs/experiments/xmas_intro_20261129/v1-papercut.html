@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pineapple 圣诞开场 · 原型</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, "PingFang SC", system-ui, sans-serif; }
+  /* 原型用的假壁纸；装进软件时整页背景是透明的 */
+  body[data-bg="dark"]  { background: radial-gradient(120% 90% at 30% 10%, #3a4a7a 0%, #1d2440 45%, #0e1222 100%); }
+  body[data-bg="light"] { background: linear-gradient(180deg, #cfe0f2 0%, #eef3f8 55%, #f6efe6 100%); }
+  body[data-bg="grid"]  { background: repeating-conic-gradient(#8a8f99 0% 25%, #a9adb5 0% 50%) 0 0 / 28px 28px; }
+
+  #snow { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+  #tree { position: fixed; pointer-events: none; overflow: visible;
+          filter: drop-shadow(0 10px 22px rgba(8, 14, 28, .28)); }
+  body[data-pos="corner"] #tree { height: 48vh; right: 5vw; bottom: 8vh; }
+  body[data-pos="center"] #tree { height: 62vh; left: 50%; bottom: 7vh; transform: translateX(-50%); }
+
+  /* 原型控制条（不属于动画本身） */
+  #bar { position: fixed; left: 16px; bottom: 16px; display: flex; gap: 6px; align-items: center;
+         padding: 6px; border-radius: 12px; background: rgba(20, 22, 30, .55); backdrop-filter: blur(14px);
+         -webkit-backdrop-filter: blur(14px); color: #eef0f4; font-size: 12px; z-index: 5; }
+  #bar button { all: unset; cursor: pointer; padding: 5px 10px; border-radius: 8px; color: #eef0f4; }
+  #bar button:hover { background: rgba(255,255,255,.1); }
+  #bar button[aria-pressed="true"] { background: rgba(255,255,255,.2); }
+  #bar .sep { width: 1px; height: 16px; background: rgba(255,255,255,.18); margin: 0 2px; }
+  #tc { font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; opacity: .75; padding: 0 6px; }
+</style>
+</head>
+<body data-bg="dark" data-pos="corner">
+<canvas id="snow"></canvas>
+
+<svg id="tree" viewBox="0 0 400 570" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <!-- 纸纹：噪声乘到图形上，只在图形内部生效 -->
+    <filter id="paper" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="t"/>
+      <feColorMatrix in="t" type="saturate" values="0" result="g"/>
+      <feComponentTransfer in="g" result="g2">
+        <feFuncR type="linear" slope="0.32" intercept="0.78"/>
+        <feFuncG type="linear" slope="0.32" intercept="0.78"/>
+        <feFuncB type="linear" slope="0.32" intercept="0.78"/>
+        <feFuncA type="linear" slope="0" intercept="1"/>
+      </feComponentTransfer>
+      <feComposite in="g2" in2="SourceGraphic" operator="in" result="m"/>
+      <feBlend in="SourceGraphic" in2="m" mode="multiply"/>
+    </filter>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#FFD9A0" stop-opacity=".95"/>
+      <stop offset=".35" stop-color="#FFC877" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#FFB45C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="baubleR" cx=".35" cy=".3" r=".8">
+      <stop offset="0" stop-color="#B8475A"/><stop offset=".55" stop-color="#7A1F2B"/><stop offset="1" stop-color="#4E1119"/>
+    </radialGradient>
+    <radialGradient id="baubleC" cx=".35" cy=".3" r=".8">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset=".6" stop-color="#EDE9E1"/><stop offset="1" stop-color="#C9C2B4"/>
+    </radialGradient>
+    <linearGradient id="pear" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#C9D8B4"/><stop offset=".6" stop-color="#93AD84"/><stop offset="1" stop-color="#6E8C63"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F3DB97"/><stop offset=".55" stop-color="#D9B45A"/><stop offset="1" stop-color="#A9822F"/>
+    </linearGradient>
+    <clipPath id="leftHalf"><rect x="-20" y="0" width="220" height="600"/></clipPath>
+    <clipPath id="tailClip"><rect x="250" y="306" width="120" height="140"/></clipPath>
+  </defs>
+  <g id="all"></g>
+</svg>
+
+<div id="bar">
+  <button id="replay">重播</button>
+  <span class="sep"></span>
+  <button data-bg="dark" aria-pressed="true">深色壁纸</button>
+  <button data-bg="light">浅色壁纸</button>
+  <button data-bg="grid">透明格</button>
+  <span class="sep"></span>
+  <button data-pos="corner" aria-pressed="true">右下</button>
+  <button data-pos="center">居中</button>
+  <span id="tc">0.0s</span>
+</div>
+
+<script>
+"use strict";
+/* ───────── 小工具 ───────── */
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs = {}, parent) => {
+  const n = document.createElementNS(NS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+};
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, start, dur) => clamp((t - start) / dur);
+const easeOut = p => 1 - Math.pow(1 - p, 3);
+const easeIn = p => p * p * p;
+const easeInOut = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+const easeBack = p => { const c = 1.6; return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2); };
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+const DURATION = 9.0;
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ───────── 树：五层剪纸 ───────── */
+const CX = 200;
+const TIERS = [
+  { top: 70,  bottom: 168, w: 66,  fill: "#2F6B4C", n: 4 },
+  { top: 118, bottom: 238, w: 98,  fill: "#285E43", n: 5 },
+  { top: 176, bottom: 318, w: 130, fill: "#2C6447", n: 6 },
+  { top: 246, bottom: 398, w: 160, fill: "#24573D", n: 7 },
+  { top: 316, bottom: 480, w: 190, fill: "#2A6246", n: 8 },
+];
+// 每层在高度 y 处的半宽（侧边略内凹）
+function halfW(T, y) { const p = clamp((y - T.top) / (T.bottom - T.top)); return T.w * Math.pow(p, 1.12); }
+
+function tierPath(T) {
+  const tipY = T.bottom - 8, L = CX - T.w, R = CX + T.w, h = T.bottom - T.top;
+  let d = `M${CX} ${T.top} Q${CX - T.w * .36} ${T.top + h * .62} ${L} ${tipY}`;
+  const step = (R - L) / T.n;
+  for (let k = 0; k < T.n; k++) {
+    const x0 = L + k * step, x1 = x0 + step, depth = 13 + (k % 2) * 3;
+    d += ` Q${x0 + step / 2} ${T.bottom + depth} ${x1} ${k === T.n - 1 ? tipY : T.bottom}`;
+  }
+  d += ` Q${CX + T.w * .36} ${T.top + h * .62} ${CX} ${T.top} Z`;
+  return d;
+}
+
+const root = document.getElementById("all");
+const tree = el("g", {}, root);
+const A = {}; // 要动的元素
+
+// 树干 + 花盆（民俗锯齿纹）
+A.pot = el("g", {}, tree);
+el("rect", { x: 186, y: 470, width: 28, height: 34, rx: 3, fill: "#5B3B2B" }, A.pot);
+el("path", { d: "M156 500 L244 500 L232 552 Q200 558 168 552 Z", fill: "#7A1F2B", filter: "url(#paper)" }, A.pot);
+el("rect", { x: 152, y: 496, width: 96, height: 12, rx: 4, fill: "#651826" }, A.pot);
+let zz = "M162 526"; for (let i = 0; i < 12; i++) zz += ` L${166 + i * 6.3} ${i % 2 ? 526 : 520}`;
+el("path", { d: zz, fill: "none", stroke: "#F0EEE9", "stroke-width": 1.6, "stroke-linejoin": "round", opacity: .9 }, A.pot);
+el("circle", { cx: 200, cy: 540, r: 2.2, fill: "#D9B45A" }, A.pot);
+
+// 小猫的层：在第 3 层（index 3）之上、第 2 层（index 2）之下 → 从树枝后面探出来
+A.tiers = [];
+for (let i = TIERS.length - 1; i >= 0; i--) {
+  const T = TIERS[i];
+  const g = el("g", {}, tree);
+  const d = tierPath(T);
+  el("path", { d, fill: "#173A2A", transform: "translate(0 7)" }, g);           // 纸张下层的阴影
+  el("path", { d, fill: T.fill, filter: "url(#paper)" }, g);                      // 主体纸
+  el("path", { d, fill: "none", stroke: "#F0EEE9", "stroke-opacity": .16, "stroke-width": 1.2 }, g);
+  // 光从左上来：左半边提亮一层
+  el("path", { d, fill: "#FFFFFF", opacity: .06, "clip-path": "url(#leftHalf)" }, g);
+  // 民俗剪纸点纹：一排小菱形和圆点
+  const py = T.bottom - (T.bottom - T.top) * .2, hw = halfW(T, py) * .78, cnt = 5 + i * 2;
+  for (let k = 0; k < cnt; k++) {
+    const x = CX - hw + (2 * hw) * (k + .5) / cnt, y = py + Math.sin(k * 1.3) * 1.2;
+    if (k % 2) el("circle", { cx: x, cy: y, r: 1.5, fill: "#F0EEE9", opacity: .78 }, g);
+    else el("path", { d: `M${x} ${y - 3} L${x + 2.4} ${y} L${x} ${y + 3} L${x - 2.4} ${y} Z`, fill: "#F0EEE9", opacity: .78 }, g);
+  }
+  // 积雪：两个枝尖 + 顶尖，后面慢慢长出来
+  const snow = el("g", { opacity: 0 }, g);
+  for (const sgn of [-1, 1]) {
+    const tx = CX + sgn * (T.w - 7), ty = T.bottom - 10 - (T.w - 7 > 0 ? 2 : 0);
+    el("path", { d: `M${tx - 9} ${ty + 2} Q${tx - 6} ${ty - 5} ${tx} ${ty - 5} Q${tx + 7} ${ty - 5} ${tx + 9} ${ty + 2} Q${tx} ${ty + 4} ${tx - 9} ${ty + 2} Z`, fill: "#FBFBF8" }, snow);
+  }
+  if (i > 0) el("path", { d: `M${CX - 8} ${T.top + 9} Q${CX} ${T.top - 1} ${CX + 8} ${T.top + 9} Q${CX} ${T.top + 11} ${CX - 8} ${T.top + 9} Z`, fill: "#FBFBF8" }, snow);
+  A.tiers[i] = { g, snow, T, lights: el("g", {}, g) };
+  if (i === 3) A.catLayer = el("g", {}, tree);
+}
+
+/* ───────── 灯串（暖白 2700K 左右） ───────── */
+A.bulbs = [];
+A.wires = [];
+[1, 2, 3, 4].forEach((ti, si) => {
+  const lightsG = A.tiers[ti].lights;
+  const T = TIERS[ti], h = T.bottom - T.top;
+  const yL = T.top + h * .42, yR = yL + 16;
+  const xL = CX - halfW(T, yL) * .92, xR = CX + halfW(T, yR) * (ti === 2 ? .5 : .92), sag = 16 + ti * 2; // 第 2 层右边留给小猫
+  const mx = (xL + xR) / 2, my = (yL + yR) / 2 + sag * 2;
+  A.wires.push({ w: el("path", { d: `M${xL} ${yL} Q${mx} ${my} ${xR} ${yR}`, fill: "none", stroke: "#2A1D12", "stroke-width": .9, opacity: 0 }, lightsG), order: (3 - si) * 10 });
+  const n = ti === 2 ? 5 : 5 + ti;
+  for (let k = 0; k < n; k++) {
+    const u = (k + .5) / n, x = (1 - u) * (1 - u) * xL + 2 * u * (1 - u) * mx + u * u * xR,
+          y = (1 - u) * (1 - u) * yL + 2 * u * (1 - u) * my + u * u * yR;
+    const b = el("g", { opacity: 0 }, lightsG);
+    el("circle", { cx: x, cy: y + 1.5, r: 10, fill: "url(#glow)" }, b);
+    el("circle", { cx: x, cy: y + 1.5, r: 2.4, fill: "#FFF1D6" }, b);
+    A.bulbs.push({ b, order: (3 - si) * 10 + k, phase: k * 2.1 + si, speed: 1.6 + ((k * 7 + si * 3) % 5) * .35 });
+  }
+});
+
+/* ───────── 挂饰：酒红球 / 霜糖梨 / 奶白条纹球 ───────── */
+A.orns = [];
+const ornG = el("g", {}, tree);
+const ORN = [
+  [188, 140, "red"], [232, 200, "pear"], [160, 214, "cream"], [146, 286, "red"],
+  [214, 300, "pear"], [252, 372, "red"], [128, 368, "pear"],
+  [176, 448, "cream"], [272, 452, "red"], [92, 460, "red"], [330, 462, "pear"],
+];
+ORN.forEach(([x, y, kind], i) => {
+  const g = el("g", {}, ornG), inner = el("g", {}, g);
+  el("line", { x1: x, y1: y - 12, x2: x, y2: y - 6, stroke: "#D9B45A", "stroke-width": .9 }, inner);
+  if (kind === "pear") {
+    el("path", { d: `M${x} ${y - 6} C${x + 4} ${y - 4} ${x + 3} ${y} ${x + 6} ${y + 4} C${x + 9} ${y + 10} ${x + 4} ${y + 13} ${x} ${y + 13}
+                     C${x - 4} ${y + 13} ${x - 9} ${y + 10} ${x - 6} ${y + 4} C${x - 3} ${y} ${x - 4} ${y - 4} ${x} ${y - 6} Z`, fill: "url(#pear)" }, inner);
+    for (let k = 0; k < 6; k++) el("circle", { cx: x - 4 + (k * 37 % 9), cy: y + 1 + (k * 23 % 10), r: .7, fill: "#FFFFFF", opacity: .85 }, inner);
+    el("path", { d: `M${x} ${y - 6} q2 -3 5 -3`, stroke: "#5B3B2B", "stroke-width": 1, fill: "none" }, inner);
+  } else {
+    el("rect", { x: x - 2.2, y: y - 8, width: 4.4, height: 3, rx: .8, fill: "url(#gold)" }, inner);
+    el("circle", { cx: x, cy: y + 2, r: 7.5, fill: kind === "red" ? "url(#baubleR)" : "url(#baubleC)" }, inner);
+    if (kind === "cream") el("path", { d: `M${x - 7} ${y + 2} h14`, stroke: "#7A1F2B", "stroke-width": 1.6 }, inner);
+    el("ellipse", { cx: x - 2.6, cy: y - .8, rx: 1.8, ry: 1.1, fill: "#FFFFFF", opacity: .55 }, inner);
+  }
+  A.orns.push({ g, inner, x, y: y - 12, at: 2.55 + i * .07 });
+});
+
+/* ───────── 顶星：北欧叠层纸星 ───────── */
+function starPath(cx, cy, R, r, pts, rot) {
+  let d = "";
+  for (let i = 0; i < pts * 2; i++) {
+    const a = rot + i * Math.PI / pts, rad = i % 2 ? r : R;
+    d += (i ? "L" : "M") + (cx + Math.cos(a) * rad).toFixed(2) + " " + (cy + Math.sin(a) * rad).toFixed(2);
+  }
+  return d + "Z";
+}
+A.star = el("g", {}, tree);
+A.starInner = el("g", {}, A.star);
+A.rays = el("g", { opacity: 0 }, A.starInner);
+for (let i = 0; i < 8; i++) {
+  const a = i * Math.PI / 4 + Math.PI / 8;
+  el("line", { x1: 200 + Math.cos(a) * 24, y1: 58 + Math.sin(a) * 24, x2: 200 + Math.cos(a) * 40, y2: 58 + Math.sin(a) * 40,
+               stroke: "#FFE7B0", "stroke-width": 1.4, "stroke-linecap": "round" }, A.rays);
+}
+el("path", { d: starPath(200, 60, 24, 9, 8, -Math.PI / 2), fill: "#173A2A", opacity: .35 }, A.starInner);
+el("path", { d: starPath(200, 58, 24, 9, 8, -Math.PI / 2 + Math.PI / 8), fill: "#F0EEE9", filter: "url(#paper)" }, A.starInner);
+el("path", { d: starPath(200, 58, 18, 7, 8, -Math.PI / 2), fill: "url(#gold)", filter: "url(#paper)" }, A.starInner);
+el("circle", { cx: 200, cy: 58, r: 3.2, fill: "#7A1F2B" }, A.starInner);
+
+/* ───────── 小猫：橘猫，先垂尾巴，再探头 ───────── */
+const cat = A.catLayer;
+A.tailWrap = el("g", { "clip-path": "url(#tailClip)" }, cat);
+A.tail = el("g", {}, A.tailWrap);
+el("path", { d: "M0 0 C5 22 -7 40 2 58 C6 67 1 76 -5 79", fill: "none", stroke: "#E8964A", "stroke-width": 9, "stroke-linecap": "round" }, A.tail);
+el("path", { d: "M-1 18 l8 1 M-3 34 l9 0 M1 50 l8 -2", stroke: "#B9652A", "stroke-width": 2.4, "stroke-linecap": "round" }, A.tail);
+el("path", { d: "M3 66 C5 72 1 77 -5 79", fill: "none", stroke: "#F5E6D3", "stroke-width": 9, "stroke-linecap": "round" }, A.tail);
+
+A.head = el("g", {}, cat);
+const H = A.head;
+A.earL = el("path", { d: "M-17 -9 L-14 -30 L-2 -17 Z", fill: "#E8964A" }, H);
+A.earR = el("g", {}, H);
+el("path", { d: "M17 -9 L14 -30 L2 -17 Z", fill: "#E8964A" }, A.earR);
+el("path", { d: "M-13.5 -12 L-12.5 -24 L-5.5 -16.5 Z", fill: "#F2B7A8" }, H);
+el("path", { d: "M13.5 -12 L12.5 -24 L5.5 -16.5 Z", fill: "#F2B7A8" }, A.earR);
+el("ellipse", { cx: 0, cy: 0, rx: 21, ry: 18, fill: "#E8964A", filter: "url(#paper)" }, H);
+el("path", { d: "M-5 -16 l1.5 6 M0 -17 l0 6.5 M5 -16 l-1.5 6", stroke: "#B9652A", "stroke-width": 2, "stroke-linecap": "round" }, H);
+el("ellipse", { cx: 0, cy: 8, rx: 9.5, ry: 6.5, fill: "#F5E6D3" }, H);
+A.eyes = el("g", {}, H);
+for (const ex of [-7.5, 7.5]) {
+  const e = el("g", {}, A.eyes);
+  el("ellipse", { cx: ex, cy: -1, rx: 3.1, ry: 3.8, fill: "#22180F" }, e);
+  el("circle", { cx: ex + 1, cy: -2.4, r: 1.1, fill: "#FFFFFF" }, e);
+}
+el("path", { d: "M-1.8 4.6 L1.8 4.6 L0 6.6 Z", fill: "#D9727A" }, H);
+el("path", { d: "M0 6.6 q-2 3 -4.5 1.6 M0 6.6 q2 3 4.5 1.6", stroke: "#8A5A3C", "stroke-width": 1, fill: "none", "stroke-linecap": "round" }, H);
+el("path", { d: "M-9 6 l-11 -2 M-9 8.5 l-11 2 M9 6 l11 -2 M9 8.5 l11 2", stroke: "#F0EEE9", "stroke-width": .8, opacity: .8 }, H);
+el("ellipse", { cx: -12.5, cy: 5, rx: 3, ry: 1.8, fill: "#F2B7A8", opacity: .55 }, H);
+el("ellipse", { cx: 12.5, cy: 5, rx: 3, ry: 1.8, fill: "#F2B7A8", opacity: .55 }, H);
+
+/* ───────── 树的时间轴 ───────── */
+const TIER_AT = [1.62, 1.36, 1.10, 0.84, 0.58];
+function renderTree(t) {
+  if (reduceMotion && t < 4.2) t = 4.2; // 减少动态：直接出完整的树，只淡出
+
+  // 退场：6.8 → 7.9
+  const out = easeInOut(prog(t, 6.8, 1.1));
+  tree.setAttribute("opacity", (1 - out).toFixed(3));
+  tree.setAttribute("transform", `translate(${CX * out * .03} ${10 * out}) scale(${1 - .03 * out})`);
+
+  // 花盆
+  const pp = easeBack(prog(t, .4, .5));
+  A.pot.setAttribute("transform", `translate(200 552) scale(${.6 + .4 * pp}) translate(-200 -552)`);
+  A.pot.setAttribute("opacity", prog(t, .4, .2).toFixed(3));
+
+  // 各层：从下往上弹出（以层底中心为锚点）
+  A.tiers.forEach((o, i) => {
+    const p = prog(t, TIER_AT[i], .55), e = easeBack(p);
+    const sx = .72 + .28 * e, sy = .25 + .75 * e;
+    o.g.setAttribute("transform", `translate(${CX} ${o.T.bottom}) scale(${sx} ${sy}) translate(${-CX} ${-o.T.bottom})`);
+    o.g.setAttribute("opacity", clamp(p * 3).toFixed(3));
+    o.snow.setAttribute("opacity", (easeOut(prog(t, 4.0 + i * .35, 2.2)) * .95).toFixed(3));
+  });
+
+  // 挂饰：弹出 + 挂钩处轻晃、慢慢停
+  A.orns.forEach(o => {
+    const p = prog(t, o.at, .4), e = easeBack(p);
+    o.g.setAttribute("opacity", clamp(p * 2.5).toFixed(3));
+    const dt = Math.max(0, t - o.at), sway = 9 * Math.sin(dt * 5.2) * Math.exp(-dt * 1.4);
+    o.g.setAttribute("transform", `translate(${o.x} ${o.y}) scale(${e}) rotate(${sway.toFixed(2)}) translate(${-o.x} ${-o.y})`);
+  });
+
+  // 灯：2.85 起由下往上依次亮，亮时闪一下，之后各自轻微呼吸
+  A.wires.forEach(w => w.w.setAttribute("opacity", (.5 * prog(t, 2.7 + w.order * .022, .3)).toFixed(3)));
+  A.bulbs.forEach(L => {
+    const on = 2.85 + L.order * .022, p = prog(t, on, .18);
+    const flash = p > 0 && p < 1 ? 1.25 : 1;
+    const breathe = .78 + .22 * Math.sin(t * L.speed + L.phase);
+    L.b.setAttribute("opacity", (p * flash * (p >= 1 ? breathe : 1)).toFixed(3));
+  });
+
+  // 星：3.35 从上方落下、带回弹，3.75 闪一圈光芒
+  const sp = prog(t, 3.35, .6), se = easeBack(sp);
+  A.star.setAttribute("opacity", clamp(sp * 3).toFixed(3));
+  A.star.setAttribute("transform", `translate(0 ${(-70 * (1 - se)).toFixed(2)})`);
+  A.starInner.setAttribute("transform", `rotate(${(-35 * (1 - se) + 2 * Math.sin(t * 1.3)).toFixed(2)} 200 58)`);
+  const rp = prog(t, 3.75, .7);
+  A.rays.setAttribute("opacity", (rp > 0 && rp < 1 ? Math.sin(rp * Math.PI) : 0).toFixed(3));
+  A.rays.setAttribute("transform", `translate(200 58) scale(${.6 + .7 * easeOut(rp)}) translate(-200 -58)`);
+
+  renderCat(t);
+}
+
+function renderCat(t) {
+  // 尾巴：3.9 从树枝后面垂下来，晃两下慢慢停，5.6 再甩一下，6.35 收回
+  const down = easeOut(prog(t, 3.9, .5)) - easeIn(prog(t, 6.35, .35));
+  const s1 = t > 4.3 ? 16 * Math.sin((t - 4.3) * 5.4) * Math.exp(-(t - 4.3) * .9) : 0;
+  const s2 = t > 5.6 ? 12 * Math.sin((t - 5.6) * 9) * Math.exp(-(t - 5.6) * 2.2) : 0;
+  A.tail.setAttribute("transform", `translate(302 ${(312 - 80 * (1 - down)).toFixed(2)}) rotate(${(s1 + s2).toFixed(2)})`);
+
+  // 头：4.7 先往回缩一点（预备），4.8 探出来歪头；5.45 眨眼；5.9 右耳抖；6.3 缩回
+  const back = Math.sin(prog(t, 4.68, .14) * Math.PI) * 4;
+  const peek = easeOut(prog(t, 4.82, .5)) - easeIn(prog(t, 6.3, .35));
+  const x = 230 + (286 - 230) * peek - back, y = 288 - 14 * peek;
+  const tilt = -14 * peek + 3 * Math.sin(Math.max(0, t - 5.3) * 2.2) * peek;
+  H.setAttribute("transform", `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${tilt.toFixed(2)}) scale(1.28)`);
+  const blink = (a) => { const p = prog(t, a, .2); return p > 0 && p < 1 ? Math.abs(Math.cos(p * Math.PI)) : 1; };
+  const eyeY = Math.max(.08, Math.min(blink(5.45), blink(6.0)));
+  A.eyes.setAttribute("transform", `translate(0 -1) scale(1 ${eyeY.toFixed(3)}) translate(0 1)`);
+  const tw = prog(t, 5.85, .3), ear = tw > 0 && tw < 1 ? -20 * Math.sin(tw * Math.PI * 2) * (1 - tw) : 0;
+  A.earR.setAttribute("transform", `rotate(${ear.toFixed(2)} 9 -12)`);
+}
+
+/* ───────── 雪：三层景深 + 少量晶体雪片 ───────── */
+const cv = document.getElementById("snow"), cx2 = cv.getContext("2d");
+let W = 0, Hh = 0, DPR = 1;
+const LAYERS = [ // 远 / 中 / 近：越近越大、越亮、越快、摆得越开
+  { name: "far",  density: 120, r: [0.8, 1.6], a: [.32, .52], v: [26, 40],   sway: [3, 7],   depth: .45 },
+  { name: "mid",  density: 52,  r: [1.7, 2.8], a: [.55, .8],  v: [48, 72],   sway: [7, 14],  depth: .8 },
+  { name: "near", density: 9,   r: [4.5, 7.5], a: [.55, .8],  v: [92, 128],  sway: [16, 26], depth: 1.25, soft: true },
+];
+const sprites = {};
+function sprite(r, soft) { // 预渲染：柔边圆点 + 浅色壁纸上也看得见的一圈淡阴影
+  const key = (soft ? "s" : "h") + Math.round(r * 4);
+  if (sprites[key]) return sprites[key];
+  const R = Math.ceil((r + 3) * DPR), c = document.createElement("canvas"); c.width = c.height = R * 2;
+  const g = c.getContext("2d"), rr = r * DPR;
+  const sh = g.createRadialGradient(R, R, 0, R, R, rr + 2.5 * DPR);
+  sh.addColorStop(0, "rgba(30,40,60,.30)"); sh.addColorStop(1, "rgba(30,40,60,0)");
+  g.fillStyle = sh; g.beginPath(); g.arc(R, R, rr + 2.5 * DPR, 0, Math.PI * 2); g.fill();
+  const gr = g.createRadialGradient(R, R, 0, R, R, rr);
+  gr.addColorStop(0, "rgba(255,255,255,1)");
+  gr.addColorStop(soft ? .25 : .55, "rgba(255,255,255,.85)");
+  gr.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = gr; g.beginPath(); g.arc(R, R, rr, 0, Math.PI * 2); g.fill();
+  return (sprites[key] = c);
+}
+function drawCrystal(f, alpha) { // 六臂枝状雪花，慢慢转
+  cx2.save(); cx2.translate(f.x * DPR, f.y * DPR); cx2.rotate(f.rot);
+  cx2.globalAlpha = alpha; cx2.lineCap = "round";
+  const s = f.r * DPR;
+  for (const [col, lw] of [["rgba(30,40,60,.22)", 2.6], ["rgba(255,255,255,.95)", 1.2]]) {
+    cx2.strokeStyle = col; cx2.lineWidth = lw * DPR; cx2.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3, ux = Math.cos(a), uy = Math.sin(a);
+      cx2.moveTo(0, 0); cx2.lineTo(ux * s, uy * s);
+      for (const [d, l] of [[.45, .3], [.72, .22]]) {
+        const bx = ux * s * d, by = uy * s * d;
+        for (const sg of [-1, 1]) {
+          const b = a + sg * Math.PI / 3;
+          cx2.moveTo(bx, by); cx2.lineTo(bx + Math.cos(b) * s * l, by + Math.sin(b) * s * l);
+        }
+      }
+    }
+    cx2.stroke();
+  }
+  cx2.restore();
+}
+
+let flakes = [], R = rng(20261129);
+const rr = (a) => a[0] + (a[1] - a[0]) * R();
+function makeFlake(L, li, anywhere) {
+  return { L, li, x: R() * (W + 120) - 60, y: anywhere ? R() * Hh : -12 - R() * 40, r: rr(L.r), a: rr(L.a),
+           v: rr(L.v), amp: rr(L.sway), ph: R() * 6.283, w: .6 + R() * .9, born: null, rot: R() * 6.283, spin: (R() - .5) * .8 };
+}
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; Hh = innerHeight;
+  cv.width = W * DPR; cv.height = Hh * DPR; for (const k in sprites) delete sprites[k];
+}
+// 风：底风 + 两个慢阵风
+const wind = t => 12 + 9 * Math.sin(t * .7) + 5 * Math.sin(t * 1.9 + 1);
+// 下雪强度包络：0–1.2 s 渐起，6.6 s 后渐收；7.4–9 s 全局淡出
+const envelope = t => easeOut(prog(t, 0, 1.2)) * (1 - easeInOut(prog(t, 6.6, 1.0)));
+const globalFade = t => 1 - easeInOut(prog(t, 7.4, 1.6));
+
+function stepSnow(t, dt) {
+  const area = (W * Hh) / (1440 * 900), env = envelope(t);
+  LAYERS.forEach((L, li) => {
+    const target = Math.round(L.density * area * env);
+    let have = 0; for (const f of flakes) if (f.li === li && !f.dead) have++;
+    for (; have < target; have++) { const f = makeFlake(L, li, t < 1.4); f.born = t; flakes.push(f); }
+  });
+  // 晶体雪片：只有 5 片，偶尔飘过
+  if (t > .9 && t < 6.2) {
+    let cr = 0; for (const f of flakes) if (f.crystal && !f.dead) cr++;
+    if (cr < Math.round(2.5 * Math.max(.6, area)) && R() < dt * 1.1) {
+      const f = makeFlake(LAYERS[1], 9, false); f.crystal = true; f.r = 6 + R() * 4; f.v = 55 + R() * 20;
+      f.amp = 14 + R() * 8; f.a = .72; f.born = t; flakes.push(f);
+    }
+  }
+  const wv = wind(t);
+  for (const f of flakes) {
+    if (f.dead) continue;
+    f.y += f.v * dt;
+    f.x += wv * (f.crystal ? 1 : f.L.depth) * dt;
+    f.rot += f.spin * dt;
+    if (f.y > Hh + 16 || f.x > W + 70) f.dead = true;
+  }
+  if (flakes.length > 900) flakes = flakes.filter(f => !f.dead);
+}
+function drawSnow(t) {
+  cx2.clearRect(0, 0, cv.width, cv.height);
+  const gf = globalFade(t);
+  for (const f of flakes) {
+    if (f.dead) continue;
+    const fadeIn = clamp((t - f.born) / .8), alpha = f.a * fadeIn * gf;
+    if (alpha <= .01) continue;
+    const sx = f.x + f.amp * Math.sin(f.ph + f.w * t);
+    if (f.crystal) { drawCrystal({ ...f, x: sx }, alpha); continue; }
+    const s = sprite(f.r, f.L.soft);
+    cx2.globalAlpha = alpha;
+    cx2.drawImage(s, sx * DPR - s.width / 2, f.y * DPR - s.height / 2);
+  }
+  cx2.globalAlpha = 1;
+}
+
+/* ───────── 主循环 ───────── */
+const tc = document.getElementById("tc");
+let start = null, raf = 0, last = 0;
+function frame(now) {
+  if (start === null) { start = now; last = now; }
+  const t = (now - start) / 1000, dt = Math.min(.05, (now - last) / 1000); last = now;
+  renderTree(t);
+  if (!reduceMotion) { stepSnow(t, dt); drawSnow(t); }
+  tc.textContent = Math.min(t, DURATION).toFixed(1) + "s";
+  if (t < DURATION) raf = requestAnimationFrame(frame);
+  else cx2.clearRect(0, 0, cv.width, cv.height); // 9 s：全部清空；软件里这时关窗
+}
+function play() {
+  cancelAnimationFrame(raf); start = null; flakes = []; R = rng(20261129);
+  raf = requestAnimationFrame(frame);
+}
+// ?t=5.6 → 定格在某一刻（截图核对用）：按 1/60 s 步进模拟到那一刻
+function freezeAt(T) {
+  flakes = []; R = rng(20261129);
+  for (let t = 0; t <= T; t += 1 / 60) stepSnow(t, 1 / 60);
+  renderTree(T); drawSnow(T); tc.textContent = T.toFixed(1) + "s";
+}
+
+/* ───────── 原型控制条 ───────── */
+document.querySelectorAll("#bar [data-bg]").forEach(b => b.onclick = () => {
+  document.body.dataset.bg = b.dataset.bg;
+  document.querySelectorAll("#bar [data-bg]").forEach(x => x.setAttribute("aria-pressed", x === b));
+});
+document.querySelectorAll("#bar [data-pos]").forEach(b => b.onclick = () => {
+  document.body.dataset.pos = b.dataset.pos;
+  document.querySelectorAll("#bar [data-pos]").forEach(x => x.setAttribute("aria-pressed", x === b));
+});
+document.getElementById("replay").onclick = play;
+addEventListener("resize", resize);
+resize();
+
+const q = new URLSearchParams(location.search);
+if (q.get("bg")) document.querySelector(`#bar [data-bg="${q.get("bg")}"]`)?.click();
+if (q.get("pos")) document.querySelector(`#bar [data-pos="${q.get("pos")}"]`)?.click();
+if (q.get("hidebar")) document.getElementById("bar").style.display = "none";
+if (q.has("t")) freezeAt(parseFloat(q.get("t"))); else play();
+</script>
+</body>
+</html>

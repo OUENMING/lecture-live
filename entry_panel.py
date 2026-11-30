@@ -526,6 +526,8 @@ class Handles(typing.NamedTuple):
     #: `textDidEndEditing_`）；这一拍管钩子没来的漏网（面板失 key、程序化
     #: `makeFirstResponder_(None)`、框被藏起来等）。
     focus_fields: tuple
+    #: 「设置…」窗的程序化入口（跑器里点不到品牌菜单）。⚠️ 生产路径走菜单。
+    open_settings: typing.Callable[[], None] = lambda: None
 
 
 S = {                              # 同进程只允许一个面板（菜单栏/双击两条入口可能都来）
@@ -3413,34 +3415,70 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
                 keep.append(tg)
             menu.addItem_(mi)
         menu.addItem_(NSMenuItem.separatorItem())
-        # ⭐ 两个勾选项（行为与改前那两颗开关**完全相同**：写失败都不翻、锁定时点不动）
-        if on_cloud_asr is not None:
-            spec = cloud_item(cloud_on=ca_on[0], locked=cloud_asr_locked)
-            ci = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                spec["title"], "act:", "")
-            ci.setState_(1 if spec["checked"] else 0)
-            ci.setEnabled_(spec["enabled"])
-            ci.setToolTip_(CLOUD_ASR_TIP)
-            tg = _target(_toggle_cloud_asr)
-            ci.setTarget_(tg)
-            keep.append(tg)
-            menu.addItem_(ci)
-        if on_test_mode is not None:
-            ti = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                test_mode_title(tm_on[0]), "act:", "")
-            ti.setState_(1 if tm_on[0] else 0)
-            tg = _target(toggle_test_mode)
-            ti.setTarget_(tg)
-            keep.append(tg)
-            menu.addItem_(ti)
-        _tt = S.get("tour_target")
-        if _tt is not None:
-            menu.addItem_(NSMenuItem.separatorItem())
-            tri = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("功能介绍", "act:", "")
-            tri.setTarget_(_tt)
-            menu.addItem_(tri)
+        # ⭐ 2026-11-29 Owen：云端转写 / 测试模式 / 功能介绍搬进「设置」窗（`settings_panel`），
+        #    菜单只留「要处理的项」+ 一条「设置…」入口（⌘, 是 Mac 上设置的惯例快捷键）
+        si = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("设置…", "act:", ",")
+        tg = _target(_open_settings)
+        si.setTarget_(tg)
+        keep.append(tg)
+        menu.addItem_(si)
         S["chip_menu_targets"] = keep      # ⚠️ 弱引用：得活到菜单关掉之后
         popup_menu(menu, b)
+
+    def _open_settings() -> None:
+        """「设置…」：全局开关和配置集中的那个窗（`settings_panel`）。**主线程**。
+
+        开关的回调要回答「存下来没有」（False → 设置窗里的开关弹回去）：复用菜单原来那两条路，
+        它们自己会写盘、写状态行、失败不翻。按钮类（选文件夹 / 填 key / 下载）原样复用。
+        """
+        import settings_panel
+        old = S.pop("settings_card", None)
+        if old:
+            try:
+                old["close"]()
+            except Exception:                              # noqa: BLE001
+                pass
+
+        def set_cloud(on: bool) -> bool:
+            if on != ca_on[0]:
+                _toggle_cloud_asr()
+            return ca_on[0] == on
+
+        def set_test(on: bool) -> bool:
+            if on_test_mode is None:
+                return False
+            if on != tm_on[0]:
+                toggle_test_mode()
+            return tm_on[0] == on
+
+        def models_fix() -> None:
+            on_ready_click("models")
+
+        eng = ready_by_key.get("engine") or {}
+        mod = ready_by_key.get("models") or {}
+        if mod.get("state") == "todo":
+            m_act = "下载"
+        elif mod.get("offer_draft") and mod.get("state") != "busy":
+            m_act = "下载识别模型"
+        else:
+            m_act = ""
+        groups = settings_panel.rows(
+            vault=_vault_now(state_root),
+            engine_text=("已配好 · 云端翻译" if eng.get("state") == "ok"
+                         else "还没填通行码 / key —— 不填只有英文字幕"),
+            engine_ok=eng.get("state") == "ok",
+            models_text=(ready_short(mod) or "已就绪") if mod else "—",
+            models_action=m_act,
+            cloud_on=ca_on[0], cloud_locked=bool(cloud_asr_locked) or on_cloud_asr is None,
+            cloud_tip="定稿英文送云端识别，更准；关掉后音频不出这台 Mac",
+            test_on=tm_on[0] if on_test_mode is not None else None, has_tour=True)
+        card = settings_panel.build(groups, {
+            "vault": _open_vault_picker, "engine": _open_key_entry, "models": models_fix,
+            "cloud": set_cloud, "test": set_test if on_test_mode is not None else None,
+            "tour": lambda: show_tour(root=state_root),
+        }, over=win)
+        if card:
+            S["settings_card"] = card
 
     def on_chip_click() -> None:
         """点标题行那颗胶囊。**主线程**。
@@ -3550,6 +3588,12 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
     #    ⭐ 2026-10-14 作者定：三张卡同一个画法（`whatsnew.build`），**一次只出一张**，排队；
     #       关掉一张再出下一张。开课 / 关面板时整队收掉（`_close_offer`）。
     def _close_offer() -> None:
+        sc = S.pop("settings_card", None)                  # 开课 / 关面板时设置窗一起收
+        if sc:
+            try:
+                sc["close"]()
+            except Exception:                              # noqa: BLE001
+                pass
         S.pop("card_queue", None)
         S.pop("card_trash", None)
         S.pop("offer_kind", None)
@@ -3603,6 +3647,7 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
                 q.insert(1, (pk, pm))
         else:
             q.append((kind, make))
+        q.sort(key=lambda it: it[0] == "xmas")            # 圣诞动画永远最后（稳定排序，其余顺序不变）
         _pump_cards()
 
     def _updated_card() -> None:
@@ -3723,12 +3768,58 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         ready_by_key["update"] = it
         _refresh_chip()
 
+    def _queue_xmas(gen) -> None:
+        """圣诞开场动画（`xmas/`，2026-11-30～12-10，每天第一次）：排在所有小卡后面，前面的卡关掉才播。
+
+        ⭐ Owen 2026-11-29：单独进程播（`xmas.launch`），这里只占卡位、等进程退出再放行下一张。
+           开课 / 关面板时 `_close_offer` 调 `close` = 杀掉播放进程。节日过了删这个函数和两处调用。
+        """
+        if _stale(gen, "card_gen") or S.get("started") or S.get("xmas_queued"):
+            return
+        S["xmas_queued"] = True
+
+        def make():
+            import threading
+            import xmas
+            proc = xmas.launch(flag=paths.xmas_played(root=state_root))   # ⚠️ 跟面板同一个根（跑器隔离）
+            if proc is None:
+                return None
+            card: dict = {}
+
+            def close() -> None:
+                try:
+                    proc.kill()
+                except Exception:                          # noqa: BLE001
+                    pass
+            card["close"] = close
+
+            def gone() -> None:                            # 主线程：进程退出了，让出卡位
+                if S.get("offer_card") is card:
+                    S.pop("offer_card", None)
+                    S.pop("offer_kind", None)
+                    S.pop("offer_make", None)
+                    _pump_cards()
+            threading.Thread(target=lambda: (proc.wait(), _later(gone)), daemon=True,
+                             name="xmas-wait").start()
+            return card
+        _queue_card("xmas", make)
+
     if on_start is not None:
         # 「已更新到 X」/「识别模型还没装（推荐）」：
         # 本地就能判断，面板一出来就排上（下一轮 runloop，面板先上屏）
         card_gen = S["card_gen"] = object()
         _later(lambda: None if _stale(card_gen, "card_gen") else _updated_card())
         _later(lambda: None if _stale(card_gen, "card_gen") else _draft_card())
+        # 圣诞动画：等查更新那边先出卡（「有新版本」要排在它前面），最多等 4 s；没有查更新就直接排
+        S.pop("xmas_queued", None)
+        if ready_items:
+            try:
+                from PyObjCTools import AppHelper
+                AppHelper.callLater(4.0, _queue_xmas, card_gen)
+            except Exception:                              # noqa: BLE001
+                pass
+        else:
+            _later(_queue_xmas, card_gen)
 
     if on_start is not None and ready_items:
         # ⚠️ 只在**开课前**的面板上查（上课中从菜单栏打开的那档 `on_start=None` 不查：课在录，不该更新）。
@@ -3740,7 +3831,10 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
                 import update as update_mod
                 offer = update_mod.offer()
             except Exception:                              # noqa: BLE001
+                _later(_queue_xmas, card_gen)
                 return
+            if offer.get("kind") != "available":
+                _later(_queue_xmas, card_gen)              # 没有「有新版本」卡 → 圣诞动画不用再等
             if offer.get("kind", "none") != "none":
                 _later(_show_update, offer, upd_gen)      # 就绪条末尾那一格（先接上：卡片的「现在更新」要用它）
             if offer.get("kind") != "available":
@@ -5636,6 +5730,7 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         delete_course=lambda c, keep=False: delete_course(c, keep, ask=False),
         start_classify=_start_classify,
         focus_fields=(search_field, add_field),
+        open_settings=_open_settings,
     )
 
 

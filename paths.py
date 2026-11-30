@@ -237,6 +237,14 @@ def tour_seen(*, root=None) -> pathlib.Path:
     return _root(root) / "tour-seen"
 
 
+def xmas_played(*, root=None) -> pathlib.Path:
+    """圣诞开场动画今天播过没有（`xmas-played`，内容是播放那天的 ISO 日期；`xmas.should_play` 读）。
+
+    住 `~/.classlive/` 的理由同 `tour_seen`。节日功能下线时连这个函数一起删。
+    """
+    return _root(root) / "xmas-played"
+
+
 def models_stamp(*, root=None) -> pathlib.Path:
     """各模型**装的是哪个版本**（`models.json`）—— `{路径: {"src":…, "rev":…, "at":…}}`。
 

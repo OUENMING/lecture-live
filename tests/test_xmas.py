@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""圣诞开场动画的判据：播放窗口、每天一次、标记先写再起进程、页面和图片跟着代码走。
+
+    ClassLive.app/Contents/MacOS/python tests/test_xmas.py
+
+⚠️ 不起真进程（`subprocess.Popen` 换成桩）；标记文件写在 TemporaryDirectory 里。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+import xmas  # noqa: E402
+
+RESULTS: list[tuple[str, bool]] = []
+
+
+def check(name: str, ok: bool) -> None:
+    RESULTS.append((name, bool(ok)))
+    print(("✅ " if ok else "❌ ") + name)
+
+
+def main() -> int:
+    D = dt.date
+    check("窗口首日 11-30 播", xmas.should_play(D(2026, 11, 30), None))
+    check("窗口末日 12-10 播", xmas.should_play(D(2026, 12, 10), None))
+    check("11-29 不播", not xmas.should_play(D(2026, 11, 29), None))
+    check("12-11 不播", not xmas.should_play(D(2026, 12, 11), None))
+    check("今天播过（带换行）不再播", not xmas.should_play(D(2026, 12, 3), "2026-12-03\n"))
+    check("昨天播过今天照播", xmas.should_play(D(2026, 12, 3), "2026-12-02"))
+
+    calls: list = []
+    real = subprocess.Popen
+    subprocess.Popen = lambda *a, **k: calls.append(a) or "proc"   # type: ignore[assignment]
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            flag = tmp / "xmas-played"
+            check("该播 → 起进程", xmas.launch(today=D(2026, 12, 1), flag=flag) == "proc")
+            check("标记写成当天", flag.read_text() == "2026-12-01")
+            check("同一天第二次不起",
+                  xmas.launch(today=D(2026, 12, 1), flag=flag) is None and len(calls) == 1)
+            check("窗口外不起",
+                  xmas.launch(today=D(2026, 12, 20), flag=tmp / "x") is None and len(calls) == 1)
+    finally:
+        subprocess.Popen = real                                    # type: ignore[assignment]
+
+    page = xmas.HERE / "page"
+    check("player.py 在", (xmas.HERE / "player.py").is_file())
+    check("page/index.html 在", (page / "index.html").is_file())
+    check("五张猫图都在", all((page / "assets" / f"cat_{k}.png").is_file()
+                            for k in ("body", "tail", "ear", "lidL", "lidR")))
+    html = (page / "index.html").read_text(encoding="utf-8")
+    check("页面会通知软件 start / fadeout / end",
+          all(f'notify("{m}")' in html for m in ("start", "fadeout", "end")))
+    check("页面给原生留了跳过入口 clSkip", "window.clSkip" in html)
+
+    bad = [n for n, ok in RESULTS if not ok]
+    print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} 通过")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

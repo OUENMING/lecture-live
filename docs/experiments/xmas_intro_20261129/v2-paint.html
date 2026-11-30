@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pineapple 圣诞开场 · 原型 v2（笔触 + 光带）</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, "PingFang SC", system-ui, sans-serif; }
+  /* 原型用的假壁纸；装进软件时整页背景是透明的 */
+  body[data-bg="dark"]  { background: radial-gradient(120% 90% at 30% 10%, #3a4a7a 0%, #1d2440 45%, #0e1222 100%); }
+  body[data-bg="light"] { background: linear-gradient(180deg, #cfe0f2 0%, #eef3f8 55%, #f6efe6 100%); }
+  body[data-bg="grid"]  { background: repeating-conic-gradient(#8a8f99 0% 25%, #a9adb5 0% 50%) 0 0 / 28px 28px; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+  #bar { position: fixed; left: 16px; bottom: 16px; display: flex; gap: 6px; align-items: center; padding: 6px;
+         border-radius: 12px; background: rgba(20, 22, 30, .55); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+         color: #eef0f4; font-size: 12px; z-index: 5; }
+  #bar button { all: unset; cursor: pointer; padding: 5px 10px; border-radius: 8px; color: #eef0f4; }
+  #bar button:hover { background: rgba(255,255,255,.1); }
+  #bar button[aria-pressed="true"] { background: rgba(255,255,255,.2); }
+  #bar .sep { width: 1px; height: 16px; background: rgba(255,255,255,.18); margin: 0 2px; }
+  #tc { font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; opacity: .75; padding: 0 6px; }
+</style>
+</head>
+<body data-bg="dark" data-pos="corner" data-aura="on">
+<canvas id="cv"></canvas>
+<div id="bar">
+  <button id="replay">重播</button>
+  <span class="sep"></span>
+  <button data-bg="dark" aria-pressed="true">深色壁纸</button>
+  <button data-bg="light">浅色壁纸</button>
+  <button data-bg="grid">透明格</button>
+  <span class="sep"></span>
+  <button data-pos="corner" aria-pressed="true">右下</button>
+  <button data-pos="center">居中</button>
+  <span class="sep"></span>
+  <button data-aura="on" aria-pressed="true">夜色晕 开</button>
+  <button data-aura="off">关</button>
+  <span id="tc">0.0s</span>
+</div>
+
+<script>
+"use strict";
+/* ═════════ 工具 ═════════ */
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, s, d) => clamp((t - s) / d);
+const easeOut = p => 1 - Math.pow(1 - p, 3);
+const easeIn = p => p * p * p;
+const easeInOut = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+const easeBack = p => { const c = 1.7; return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2); };
+function mulberry(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const pick = (R, arr) => arr[Math.floor(R() * arr.length)];
+const DURATION = 9.0;
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* 配色：参考图 1 的四色（深林绿 / 鼠尾草绿 / 奶油白 / 万寿菊金），加一点暖白光 */
+const C = {
+  deep: ["#1d3520", "#24402a", "#18301c"],
+  sage: ["#5f7f36", "#6f8f3e", "#7e9a48"],
+  gold: ["#eaa21c", "#f2b437"],
+  cream: ["#efe4c6", "#f6eedb", "#e9dcb9"],
+};
+
+/* ═════════ 树：一笔一笔的干刷笔触（树的单位坐标：400 × 560，中轴 x = 200） ═════════ */
+const AX = 200;
+const hwAt = y => 182 * Math.pow(clamp((y - 60) / 400), .92);   // 树在高度 y 处的半宽
+const R = mulberry(1225);
+const rr = (a, b) => a + (b - a) * R();
+
+function makeStroke(P0, P1, Cp, w, color, t0, t1, start, dur, yoff = 0) {
+  const B = Math.round(clamp(w / 1.1, 7, 22)), br = [];
+  for (let j = 0; j < B; j++) {
+    const off = (j + R() * .8) / B - .5;
+    br.push({ off, a: .35 + R() * .65, tBeg: R() < .25 ? R() * .25 : 0,
+              tEnd: 1 - R() * .35 * Math.abs(off) * 2 - R() * .1, seed: R() * 1000, lwm: .6 + R() * .9 });
+  }
+  return { P0: [P0[0], P0[1] + yoff], P1: [P1[0], P1[1] + yoff], Cp: [Cp[0], Cp[1] + yoff], w, color, t0, t1, start, dur, br, lw: w / B * 1.55 };
+}
+const STROKES = [];
+const ROWS = 10;
+for (let r = ROWS - 1; r >= 0; r--) {                 // 从下往上画：上面的枝盖住下面的
+  const yr = 90 + r * (330 / (ROWS - 1));
+  const perSide = 3 + Math.floor(r / 2);
+  const rowStart = .3 + ((ROWS - 1 - r) / (ROWS - 1)) * 1.55;
+  const items = [];
+  for (const side of [-1, 1]) for (let k = 0; k < perSide; k++) items.push(side);
+  items.sort(() => R() - .5);
+  items.forEach((side, idx) => {
+    const y0 = yr + rr(-14, 8), inner = R() < .55 ? rr(-6, 8) : hwAt(y0) * rr(.15, .5);
+    const x0 = AX + side * inner;
+    const reach = hwAt(y0 + 34) * rr(.88, 1.18), L = reach - inner;
+    const x1 = AX + side * reach, y1 = Math.min(478, y0 + L * rr(.3, .52) + 6);        // 往外往下扫，枝尖下垂
+    const cpx = x0 + side * L * rr(.4, .55), cpy = y0 + (y1 - y0) * .15 - rr(4, 12);
+    const w0 = (12 + r * 1.9) * rr(.8, 1.2);
+    const st = rowStart + idx * .045 + R() * .08;
+    const P0 = [x0, y0], P1 = [x1, y1], Cp = [cpx, cpy];
+    STROKES.push(makeStroke(P0, P1, Cp, w0 * 1.25, "#122617", 0, .9, st - .05, .3, 3));     // 暗部底色
+    STROKES.push(makeStroke(P0, P1, Cp, w0, pick(R, C.deep), 0, 1, st, .34));
+    STROKES.push(makeStroke(P0, P1, Cp, w0 * .72, pick(R, C.sage), .1, .96, st + .07, .3, -w0 * .16));
+    const lit = side > 0 && r >= 3 && r <= 8 ? .45 : r >= 6 ? .22 : .08;   // 右侧中下段受光：金色
+    if (R() < lit) STROKES.push(makeStroke(P0, P1, Cp, w0 * .46, pick(R, C.gold), .3, .86, st + .13, .26, -w0 * .08));
+    const snow = (r < 4 ? .88 : r < 7 ? .55 : .35) - (side > 0 ? .1 : 0);   // 上层多雪：奶油白
+    if (R() < snow) STROKES.push(makeStroke(P0, P1, Cp, w0 * (r < 4 ? .66 : .5), pick(R, C.cream), r < 4 ? .12 : .25, 1, st + .17, .26, -w0 * .28));
+  });
+}
+// 树干 + 地面的几道横笔（排在最前：最先画、在最底层）
+STROKES.unshift(makeStroke([AX + 2, 528], [AX, 340], [AX - 3, 440], 14, "#142316", 0, 1, .2, .4));   // 树干从根往上画：根部粗
+[[120, 520, 300, 524, C.gold[0], 7], [150, 530, 290, 532, C.sage[1], 5], [210, 518, 330, 521, C.gold[1], 5], [90, 527, 180, 529, C.deep[1], 6]]
+  .forEach(([a, b, c, d, col, w], i) => STROKES.unshift(makeStroke([a, b], [c, d], [(a + c) / 2, b - 2], w, col, 0, 1, .15 + i * .06, .35)));
+
+function qpt(s, t) {
+  const u = 1 - t;
+  return [u * u * s.P0[0] + 2 * u * t * s.Cp[0] + t * t * s.P1[0], u * u * s.P0[1] + 2 * u * t * s.Cp[1] + t * t * s.P1[1]];
+}
+function qnorm(s, t) {
+  const dx = 2 * (1 - t) * (s.Cp[0] - s.P0[0]) + 2 * t * (s.P1[0] - s.Cp[0]);
+  const dy = 2 * (1 - t) * (s.Cp[1] - s.P0[1]) + 2 * t * (s.P1[1] - s.Cp[1]);
+  const l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l];
+}
+const widthAt = (s, t) => s.w * Math.pow(1 - .9 * t, 1.15) * (.8 + .2 * Math.sin(Math.PI * Math.min(1, t * 2)));   // 根部粗、笔尖细
+function hash(a, b) { const x = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return x - Math.floor(x); }
+
+function drawStroke(g, s, p) {           // p：这一笔画到了几成
+  if (p <= 0) return;
+  const N = 18, tp = s.t0 + (s.t1 - s.t0) * p, ga = g.globalAlpha;
+  g.strokeStyle = s.color; g.lineCap = "round"; g.lineWidth = s.lw;
+  for (const b of s.br) {
+    const tEnd = Math.min(tp, s.t0 + (s.t1 - s.t0) * b.tEnd), tB = s.t0 + (s.t1 - s.t0) * b.tBeg;
+    if (tEnd <= tB) continue;
+    g.globalAlpha = ga * b.a; g.lineWidth = s.lw * b.lwm;
+    g.beginPath();
+    let pen = false;
+    for (let i = 0; i <= N; i++) {
+      const t = tB + (tEnd - tB) * i / N;
+      const dry = .1 + Math.max(0, (t - .55)) * 1.2;           // 越到笔尖越干、越容易断
+      if (hash(b.seed, i) < dry) { pen = false; continue; }
+      const [x, y] = qpt(s, t), [nx, ny] = qnorm(s, t), o = b.off * widthAt(s, t);
+      if (!pen) { g.moveTo(x + nx * o, y + ny * o); pen = true; } else g.lineTo(x + nx * o, y + ny * o);
+    }
+    g.stroke();
+  }
+  g.globalAlpha = ga;
+}
+
+/* 飞溅点、小圆圈、小星星（参考图 1） */
+const SPLAT = [];
+for (let i = 0; i < 170; i++) {
+  const y = rr(40, 500), out = R() < .55 ? rr(.95, 1.5) : rr(.2, .95), side = R() < .5 ? -1 : 1;
+  const x = AX + side * (hwAt(y) * out + rr(-6, 6));
+  if (x > 268 && y > 222 && y < 296) continue;                         // 小猫探头那块不放飞溅点
+  const kind = R() < .07 ? "ring" : R() < .05 ? "star" : "dot";
+  const col = R() < .5 ? pick(R, C.cream) : R() < .6 ? pick(R, C.gold) : pick(R, C.sage);
+  const rowP = 1 - clamp((y - 60) / 440);
+  SPLAT.push({ x, y, r: .7 + 4.2 * Math.pow(R(), 3), kind, col, at: .4 + rowP * 1.7 + R() * .5 });
+}
+
+/* 挂饰：扁平水粉球（金 / 奶油 / 条纹），避开小猫那块 */
+const ORN = [[176, 168, "gold", 8], [232, 214, "cream", 7], [148, 262, "gold", 9], [214, 300, "stripe", 8],
+             [132, 352, "gold", 8], [196, 392, "gold", 10], [292, 414, "cream", 9], [108, 430, "stripe", 8], [236, 446, "cream", 10]]
+  .map(([x, y, kind, r], i) => ({ x, y, kind, r, at: 2.05 + i * .06 }));
+
+/* 光带：沿锥面螺旋上升（参考图 2） */
+const RIB = [];
+for (let i = 0; i <= 420; i++) {
+  const s = i / 420, y = 452 - 362 * s, th = Math.PI * 2 * 3.1 * s + .6;
+  RIB.push({ s, x: AX + (hwAt(y) * .96 + 4) * Math.sin(th), y: y + 10 * Math.cos(th) * (1 - s * .5), z: Math.cos(th) });
+}
+const RIB_START = 2.45, RIB_DUR = 1.65, STAR_AT = RIB_START + RIB_DUR;
+
+/* 4 角闪光（参考图 3） */
+const TWINK = [];
+for (let i = 0; i < 16; i++) {
+  const y = rr(30, 470), side = R() < .5 ? -1 : 1;
+  TWINK.push({ x: AX + side * (hwAt(y) * rr(.7, 1.45) + 8), y, s: rr(3, 8), ph: R() * 6.28, sp: rr(1.6, 3.2) });
+}
+
+/* ═════════ 画布与布局 ═════════ */
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+let W = 0, H = 0, DPR = 1, K = 1, OX = 0, OY = 0;      // K：树单位 → CSS 像素
+let cache = null, cg = null, committed = 0;
+function layout() {
+  DPR = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  const center = document.body.dataset.pos === "center";
+  const boxH = H * (center ? .64 : .52); K = boxH / 560;
+  OX = center ? W / 2 - 200 * K : W - W * .04 - 400 * K;
+  OY = H - H * .06 - boxH;
+  cache = document.createElement("canvas"); cache.width = Math.ceil(400 * K * DPR); cache.height = Math.ceil(560 * K * DPR);
+  cg = cache.getContext("2d"); cg.setTransform(K * DPR, 0, 0, K * DPR, 0, 0); committed = 0;
+}
+// 画完的笔触按顺序提交到缓存，之后每帧只贴一张图；没提交的每帧现画（它们在层级上都排在后面）
+function commitUpTo(t) {
+  while (committed < STROKES.length) {
+    const s = STROKES[committed]; if (t < s.start + s.dur) break;
+    drawStroke(cg, s, 1); committed++;
+  }
+}
+const toTree = g => g.setTransform(K * DPR, 0, 0, K * DPR, OX * DPR, OY * DPR);
+
+/* ═════════ 粒子：雪 / 光带火花 / 金粉 / 消散 ═════════ */
+let P = mulberry(2026);
+const rp = (a, b) => a + (b - a) * P();
+let flakes = [], sparks = [], dust = [], bits = [];
+const SNOW = [
+  { n: 110, r: [.8, 1.6], a: [.3, .5], v: [26, 40], sway: [3, 7], depth: .45 },
+  { n: 48, r: [1.7, 2.8], a: [.5, .78], v: [48, 72], sway: [7, 14], depth: .8 },
+  { n: 9, r: [4.5, 7.5], a: [.5, .75], v: [92, 128], sway: [16, 26], depth: 1.25, soft: true },
+];
+const wind = t => 12 + 9 * Math.sin(t * .7) + 5 * Math.sin(t * 1.9 + 1);
+const snowEnv = t => easeOut(prog(t, 0, 1.2)) * (1 - easeInOut(prog(t, 6.6, 1)));
+const sprites = {};
+function flakeSprite(r, soft) {
+  const key = (soft ? "s" : "h") + Math.round(r * 4) + "@" + DPR;
+  if (sprites[key]) return sprites[key];
+  const Rr = Math.ceil((r + 3) * DPR), c = document.createElement("canvas"); c.width = c.height = Rr * 2;
+  const g = c.getContext("2d"), q = r * DPR;
+  const sh = g.createRadialGradient(Rr, Rr, 0, Rr, Rr, q + 2.5 * DPR);
+  sh.addColorStop(0, "rgba(30,40,60,.3)"); sh.addColorStop(1, "rgba(30,40,60,0)");
+  g.fillStyle = sh; g.beginPath(); g.arc(Rr, Rr, q + 2.5 * DPR, 0, 7); g.fill();
+  const gr = g.createRadialGradient(Rr, Rr, 0, Rr, Rr, q);
+  gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(soft ? .25 : .55, "rgba(255,255,255,.85)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = gr; g.beginPath(); g.arc(Rr, Rr, q, 0, 7); g.fill();
+  return (sprites[key] = c);
+}
+const ribHead = t => easeInOut(prog(t, RIB_START, RIB_DUR));
+const ribPoint = s => RIB[Math.min(RIB.length - 1, Math.floor(s * (RIB.length - 1)))];
+// 树上随机取点（消散用）
+const TREE_PTS = [];
+{ const TR = mulberry(9); for (const s of STROKES) for (let k = 0; k < 4; k++) { const [x, y] = qpt(s, s.t0 + (s.t1 - s.t0) * TR()); TREE_PTS.push([x, y, s.color]); } }
+
+function step(t, dt) {
+  // 雪
+  const area = W * H / (1440 * 900), env = snowEnv(t);
+  SNOW.forEach((L, li) => {
+    let have = 0; for (const f of flakes) if (f.li === li && !f.dead) have++;
+    for (let need = Math.round(L.n * area * env); have < need; have++)
+      flakes.push({ L, li, x: rp(-60, W + 60), y: t < 1.4 ? rp(0, H) : rp(-50, -10), r: rp(...L.r), a: rp(...L.a), v: rp(...L.v),
+                    amp: rp(...L.sway), ph: rp(0, 6.28), w: rp(.6, 1.5), born: t });
+  });
+  const wv = wind(t);
+  for (const f of flakes) { if (f.dead) continue; f.y += f.v * dt; f.x += wv * f.L.depth * dt; if (f.y > H + 16 || f.x > W + 70) f.dead = true; }
+  if (flakes.length > 900) flakes = flakes.filter(f => !f.dead);
+
+  // 光带头部甩出的火花
+  const h = ribHead(t);
+  if (h > 0 && h < 1) for (let k = 0; k < 2; k++) {
+    const p = ribPoint(h);
+    sparks.push({ x: p.x, y: p.y, vx: rp(-18, 18), vy: rp(-22, 8), life: rp(.5, 1.1), age: 0, r: rp(.5, 1.5) });
+  }
+  // 星点亮那一下：一圈火花
+  if (t >= STAR_AT && t - dt < STAR_AT) for (let k = 0; k < 40; k++) {
+    const a = rp(0, 6.28), v = rp(20, 70);
+    sparks.push({ x: AX, y: 64, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rp(.6, 1.3), age: 0, r: rp(.6, 1.7) });
+  }
+  for (const s of sparks) { s.age += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 14 * dt; s.vx *= .985; }
+  sparks = sparks.filter(s => s.age < s.life);
+
+  // 金粉：从 3 s 起在树周围慢慢往上飘
+  if (t > 3 && t < 6.6 && dust.length < 70) for (let k = 0; k < 2; k++) {
+    const y = rp(80, 470), x = AX + rp(-1.1, 1.1) * hwAt(y);
+    dust.push({ x, y, vy: -rp(6, 14), ph: rp(0, 6.28), life: rp(2, 4), age: 0, r: rp(.5, 1.2) });
+  }
+  for (const d of dust) { d.age += dt; d.y += d.vy * dt; d.x += Math.sin(d.ph + d.age * 1.7) * 4 * dt; }
+  dust = dust.filter(d => d.age < d.life);
+
+  // 消散：6.7–7.6 s 从树上随机取点，往右上被风带走
+  if (t > 6.7 && t < 7.6) for (let k = 0; k < 6; k++) {
+    const [x, y, col] = TREE_PTS[Math.floor(P() * TREE_PTS.length)];
+    bits.push({ x, y, col, vx: rp(10, 55), vy: -rp(15, 55), life: rp(1, 1.9), age: 0, r: rp(.8, 2.4) });
+  }
+  for (const b of bits) { b.age += dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vy *= .99; }
+  bits = bits.filter(b => b.age < b.life);
+}
+
+/* ═════════ 各部件的画法（树坐标） ═════════ */
+function star5(g, x, y, R1, R2, rot) {
+  g.beginPath();
+  for (let i = 0; i < 10; i++) { const a = rot + i * Math.PI / 5, r = i % 2 ? R2 : R1; const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r; i ? g.lineTo(px, py) : g.moveTo(px, py); }
+  g.closePath();
+}
+function drawSplat(g, t, alpha) {
+  for (const d of SPLAT) {
+    const p = easeBack(prog(t, d.at, .28)); if (p <= 0) continue;
+    g.globalAlpha = alpha * clamp(p * 2); g.fillStyle = g.strokeStyle = d.col;
+    if (d.kind === "dot") { g.beginPath(); g.arc(d.x, d.y, d.r * p, 0, 7); g.fill(); }
+    else if (d.kind === "ring") { g.lineWidth = 1.1; g.beginPath(); g.arc(d.x, d.y, (d.r + 2) * p, 0, 7); g.stroke(); }
+    else { star5(g, d.x, d.y, (d.r + 3.5) * p, (d.r + 3.5) * p * .45, -Math.PI / 2); g.fill(); }
+  }
+  g.globalAlpha = 1;
+}
+function drawOrnaments(g, t, alpha) {
+  for (const o of ORN) {
+    const p = prog(t, o.at, .4); if (p <= 0) continue;
+    const e = easeBack(p), dt = Math.max(0, t - o.at), sw = .14 * Math.sin(dt * 5) * Math.exp(-dt * 1.4);
+    g.save(); g.globalAlpha = alpha * clamp(p * 2.5);
+    g.translate(o.x, o.y - o.r - 9); g.rotate(sw); g.scale(e, e);
+    g.strokeStyle = "#efe4c6"; g.lineWidth = .7; g.beginPath(); g.moveTo(0, -4); g.lineTo(0, 9); g.stroke();
+    g.translate(0, 9 + o.r);
+    const base = o.kind === "cream" ? "#efe4c6" : "#eaa21c", light = o.kind === "cream" ? "#fffaf0" : "#f8c95a";
+    g.fillStyle = base; g.beginPath(); g.arc(0, 0, o.r, 0, 7); g.fill();
+    if (o.kind === "stripe") {
+      g.save(); g.beginPath(); g.arc(0, 0, o.r, 0, 7); g.clip();
+      g.fillStyle = "#1d3520"; for (const yy of [-o.r * .45, o.r * .15]) g.fillRect(-o.r, yy, o.r * 2, o.r * .22);
+      g.restore();
+    }
+    g.fillStyle = light; g.beginPath(); g.arc(0, 0, o.r, Math.PI * 1.05, Math.PI * 1.6); g.arc(-o.r * .2, -o.r * .2, o.r * .62, Math.PI * 1.6, Math.PI * 1.05, true); g.fill();
+    g.fillStyle = "#c98a14"; g.fillRect(-2, -o.r - 2.5, 4, 3);
+    g.restore();
+  }
+}
+function drawRibbon(g, t, front, alpha) {
+  const h = ribHead(t); if (h <= 0 || alpha <= 0) return;
+  const n = Math.floor(h * (RIB.length - 1)), shimmer = t > STAR_AT ? ((t - STAR_AT) * .38) % 1 : -1;
+  g.save(); g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+  // 三股细线，彼此微微错开、相位不同（参考图 2 那种松散的光丝）
+  const strands = [[0, 0, "rgba(255,236,190,", 1.2], [2.2, .9, "rgba(255,205,110,", .6], [-2, 1.7, "rgba(214,236,255,", .45]];
+  for (const pass of [0, 1]) {                 // 0：宽而淡的光晕；1：细亮的线
+    for (const [amp, ph, col, lw] of strands) {
+      g.lineWidth = pass ? lw : lw * 7;
+      let open = false;
+      const flush = () => { if (open) { g.stroke(); open = false; } };
+      for (let i = 0; i <= n; i++) {
+        const b = RIB[i];
+        if ((b.z > 0) !== front) { flush(); continue; }
+        const near = shimmer >= 0 ? Math.max(0, 1 - Math.abs(b.s - shimmer) * 7) : 0;
+        const fade = Math.min(1, (h - b.s) * 8 + .25);                 // 刚画出来的那段更亮，尾部渐稳
+        const base = (front ? .95 : .22) * (1 + near * 1.3) * alpha * (.7 + .3 * fade);
+        const yy = b.y + amp * Math.sin(b.s * 40 + ph);
+        if (!open) { g.strokeStyle = col + (pass ? base : base * .1).toFixed(3) + ")"; g.beginPath(); g.moveTo(b.x, yy); open = true; }
+        else g.lineTo(b.x, yy);
+        if (i % 12 === 0 && open) { g.stroke(); g.beginPath(); g.moveTo(b.x, yy); g.strokeStyle = col + (pass ? base : base * .1).toFixed(3) + ")"; }
+      }
+      flush();
+    }
+  }
+  if (h < 1) {                                  // 光带头：亮点
+    const p = ribPoint(h);
+    if ((p.z > 0) === front) {
+      const gr = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, 14);
+      gr.addColorStop(0, "rgba(255,250,230,1)"); gr.addColorStop(.3, "rgba(255,214,120,.55)"); gr.addColorStop(1, "rgba(255,190,80,0)");
+      g.fillStyle = gr; g.beginPath(); g.arc(p.x, p.y, 14, 0, 7); g.fill();
+    }
+  }
+  g.restore();
+}
+function sparkle4(g, x, y, s, a) {             // 4 角星闪（细长菱形十字，参考图 3）
+  g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha = a;
+  const gr = g.createRadialGradient(x, y, 0, x, y, s * 2.2);
+  gr.addColorStop(0, "rgba(255,240,200,.9)"); gr.addColorStop(1, "rgba(255,210,120,0)");
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, s * 2.2, 0, 7); g.fill();
+  g.fillStyle = "#fff6dc";
+  g.beginPath(); g.moveTo(x, y - s * 3); g.lineTo(x + s * .22, y); g.lineTo(x, y + s * 3); g.lineTo(x - s * .22, y); g.closePath(); g.fill();
+  g.beginPath(); g.moveTo(x - s * 2.4, y); g.lineTo(x, y + s * .22); g.lineTo(x + s * 2.4, y); g.lineTo(x, y - s * .22); g.closePath(); g.fill();
+  g.restore();
+}
+function drawStar(g, t, alpha) {
+  const p = prog(t, STAR_AT - .05, .55); if (p <= 0) return;
+  const e = easeBack(p), sx = AX, sy = 64;
+  const flare = (1 - easeOut(prog(t, STAR_AT, 1.2))) * 1.4 + .55 + .1 * Math.sin(t * 3);   // 点亮瞬间最长，然后慢慢呼吸
+  sparkle4(g, sx, sy, 9 * flare * e, alpha * clamp(p * 2));
+  g.save(); g.globalAlpha = alpha * clamp(p * 3);
+  g.translate(sx, sy); g.rotate((1 - e) * -.8 + .03 * Math.sin(t * 1.3)); g.scale(e, e);
+  const R1 = 21, R2 = 8.5;                       // 参考图 1 的扁平五角星：每个角分亮面 / 暗面
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + i * 2 * Math.PI / 5, aL = a - Math.PI / 5, aR = a + Math.PI / 5;
+    g.fillStyle = "#fbc94a"; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(aL) * R2, Math.sin(aL) * R2); g.lineTo(Math.cos(a) * R1, Math.sin(a) * R1); g.fill();
+    g.fillStyle = "#e3940f"; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * R1, Math.sin(a) * R1); g.lineTo(Math.cos(aR) * R2, Math.sin(aR) * R2); g.fill();
+  }
+  g.restore();
+}
+
+/* ═════════ 小猫：同样带笔触的橘猫 ═════════ */
+const CR = mulberry(77);
+const CAT_STREAKS = Array.from({ length: 22 }, () => ({ x: (CR() - .5) * 46, y: (CR() - .5) * 40, l: 6 + CR() * 12,
+  a: -.35 + (CR() - .5) * .4, w: 1 + CR() * 2, light: CR() < .55 }));
+const HEAD_PTS = Array.from({ length: 28 }, (_, i) => { const a = i / 28 * Math.PI * 2; return [Math.cos(a) * (21 + CR() * 1.6), Math.sin(a) * (18 + CR() * 1.4)]; });
+function headPath(g) { g.beginPath(); HEAD_PTS.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); }
+function drawCatHead(g, t) {
+  const back = Math.sin(prog(t, 4.88, .14) * Math.PI) * 4;                 // 预备：先往回缩一点
+  const peek = easeOut(prog(t, 5.02, .5)) - easeIn(prog(t, 6.45, .35));
+  if (peek <= .001) return;
+  const x = 254 + (304 - 254) * peek - back, y = 262 - 10 * peek;
+  const tilt = (-14 * peek + 3 * Math.sin(Math.max(0, t - 5.5) * 2.2) * peek) * Math.PI / 180;
+  g.save(); g.translate(x, y); g.rotate(tilt); g.scale(1.15, 1.15);
+  const tw = prog(t, 6.05, .3), ear = tw > 0 && tw < 1 ? -.35 * Math.sin(tw * Math.PI * 2) * (1 - tw) : 0;
+  for (const sgn of [-1, 1]) {
+    g.save(); if (sgn > 0) { g.translate(9, -12); g.rotate(ear); g.translate(-9, 12); }
+    g.fillStyle = "#e3893a"; g.beginPath(); g.moveTo(sgn * 18, -8); g.quadraticCurveTo(sgn * 17, -24, sgn * 14, -31); g.lineTo(sgn * 2, -16); g.fill();
+    g.fillStyle = "#f2b7a8"; g.beginPath(); g.moveTo(sgn * 14, -12); g.lineTo(sgn * 13, -25); g.lineTo(sgn * 6, -16.5); g.fill();
+    g.restore();
+  }
+  g.fillStyle = "#e3893a"; headPath(g); g.fill();
+  g.save(); headPath(g); g.clip(); g.lineCap = "round";
+  for (const s of CAT_STREAKS) {
+    g.strokeStyle = s.light ? "rgba(246,178,96,.7)" : "rgba(180,98,30,.45)"; g.lineWidth = s.w;
+    g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x + Math.cos(s.a) * s.l, s.y + Math.sin(s.a) * s.l); g.stroke();
+  }
+  g.strokeStyle = "rgba(170,88,24,.8)"; g.lineWidth = 2;
+  for (const dx of [-5, 0, 5]) { g.beginPath(); g.moveTo(dx, -17); g.lineTo(dx * .7, -10); g.stroke(); }
+  g.restore();
+  g.fillStyle = "#f3e6cc"; g.beginPath(); g.ellipse(0, 8, 9.5, 6.5, 0, 0, 7); g.fill();
+  const blink = a => { const p = prog(t, a, .2); return p > 0 && p < 1 ? Math.abs(Math.cos(p * Math.PI)) : 1; };
+  const ey = Math.max(.08, Math.min(blink(5.62), blink(6.2)));
+  for (const ex of [-7.5, 7.5]) {
+    g.fillStyle = "#1e1a12"; g.beginPath(); g.ellipse(ex, -1, 3.1, 3.8 * ey, 0, 0, 7); g.fill();
+    if (ey > .5) { g.fillStyle = "#fff"; g.beginPath(); g.arc(ex + 1, -2.4, 1.1, 0, 7); g.fill(); }
+  }
+  g.fillStyle = "#d9727a"; g.beginPath(); g.moveTo(-1.8, 4.6); g.lineTo(1.8, 4.6); g.lineTo(0, 6.6); g.fill();
+  g.fillStyle = "rgba(242,183,168,.55)"; for (const ex of [-12.5, 12.5]) { g.beginPath(); g.ellipse(ex, 5, 3, 1.8, 0, 0, 7); g.fill(); }
+  g.strokeStyle = "rgba(240,238,233,.85)"; g.lineWidth = .7;
+  for (const [a, b, c, d] of [[-9, 6, -21, 4], [-9, 8.5, -21, 10.5], [9, 6, 21, 4], [9, 8.5, 21, 10.5]]) { g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
+  g.restore();
+}
+// 尾巴画在树前面，根部再盖一笔枝叶，像从枝下垂出来
+const TAIL_COVER = makeStroke([262, 318], [338, 334], [300, 310], 16, C.deep[0], 0, 1, 0, 1);
+const TAIL_COVER2 = makeStroke([262, 318], [338, 334], [300, 310], 11, C.sage[1], .1, .95, 0, 1, -2.5);
+function drawCatTail(g, t) {
+  const down = easeOut(prog(t, 4.3, .5)) - easeIn(prog(t, 6.5, .35));
+  if (down <= .001) return;
+  const s1 = t > 4.7 ? .28 * Math.sin((t - 4.7) * 5.4) * Math.exp(-(t - 4.7) * .9) : 0;
+  const s2 = t > 5.85 ? .2 * Math.sin((t - 5.85) * 9) * Math.exp(-(t - 5.85) * 2.2) : 0;
+  g.save(); g.beginPath(); g.rect(250, 322, 120, 120); g.clip();
+  g.translate(306, 318 - 78 * (1 - down)); g.rotate(s1 + s2); g.lineCap = "round";
+  const path = () => { g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(5, 22, -7, 40, 2, 58); g.bezierCurveTo(6, 67, 1, 76, -5, 79); };
+  g.strokeStyle = "#e3893a"; g.lineWidth = 9; path(); g.stroke();
+  g.strokeStyle = "rgba(246,178,96,.7)"; g.lineWidth = 2.4; g.save(); g.translate(-2, 0); path(); g.stroke(); g.restore();
+  g.strokeStyle = "#b9652a"; g.lineWidth = 2.4;
+  for (const [a, b, c, d] of [[-1, 20, 7, 21], [-3, 36, 6, 36], [1, 50, 9, 48]]) { g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
+  g.strokeStyle = "#f3e6cc"; g.lineWidth = 9; g.beginPath(); g.moveTo(3, 66); g.bezierCurveTo(5, 72, 1, 77, -5, 79); g.stroke();
+  g.restore();
+  drawStroke(g, TAIL_COVER, 1); drawStroke(g, TAIL_COVER2, 1);
+}
+
+/* ═════════ 每帧 ═════════ */
+function render(t) {
+  if (reduceMotion && t < 4.6) t = 4.6;          // 减少动态：直接出完整的树
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+  const alpha = 1 - easeInOut(prog(t, 6.75, 1.25));
+
+  // 夜色晕：参考图都是暗底，透明桌面上给光一块暗底可依
+  if (document.body.dataset.aura === "on") {
+    const a = .46 * easeOut(prog(t, 0, 1)) * (1 - easeInOut(prog(t, 6.9, 1.6)));
+    toTree(ctx);
+    const gr = ctx.createRadialGradient(AX, 300, 20, AX, 300, 360);
+    gr.addColorStop(0, `rgba(12,22,15,${a})`); gr.addColorStop(.55, `rgba(12,22,15,${a * .55})`); gr.addColorStop(1, "rgba(12,22,15,0)");
+    ctx.fillStyle = gr; ctx.fillRect(AX - 380, -80, 760, 760);
+  }
+
+  toTree(ctx);
+  drawRibbon(ctx, t, false, alpha);              // 树后面那半圈光带
+  drawCatHead(ctx, t);                           // 猫头在树后面，从枝缝里探出来
+
+  commitUpTo(t);                                 // 树：已完成的贴缓存，正在画的现画
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha;
+  ctx.drawImage(cache, OX * DPR, OY * DPR);
+  toTree(ctx);
+  for (let i = committed; i < STROKES.length; i++) { const s = STROKES[i]; drawStroke(ctx, s, prog(t, s.start, s.dur)); }
+  ctx.globalAlpha = 1;
+
+  drawSplat(ctx, t, alpha);
+  ctx.globalAlpha = alpha; drawCatTail(ctx, t); ctx.globalAlpha = 1;
+  drawOrnaments(ctx, t, alpha);
+  drawRibbon(ctx, t, true, alpha);
+  drawStar(ctx, t, alpha);
+  if (t > STAR_AT) for (const w of TWINK) {
+    const a = Math.pow(Math.max(0, Math.sin(w.ph + t * w.sp)), 3) * clamp((t - STAR_AT) * 2) * alpha;
+    if (a > .02) sparkle4(ctx, w.x, w.y, w.s * .55, a);
+  }
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  for (const s of sparks) { ctx.globalAlpha = (1 - s.age / s.life) * .95; ctx.fillStyle = s.r > 1 ? "#fff3cf" : "#ffd77a"; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill(); }
+  for (const d of dust) { ctx.globalAlpha = Math.sin(Math.PI * d.age / d.life) * (.5 + .5 * Math.sin(d.ph + d.age * 9)) * .8; ctx.fillStyle = "#f6cf6e"; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 7); ctx.fill(); }
+  ctx.restore();
+  for (const b of bits) { ctx.globalAlpha = (1 - b.age / b.life) * .9; ctx.fillStyle = b.col; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * (1 - .4 * b.age / b.life), 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);            // 雪（屏幕坐标）
+  const gf = 1 - easeInOut(prog(t, 7.4, 1.6));
+  if (!reduceMotion) for (const f of flakes) {
+    if (f.dead) continue;
+    const a = f.a * clamp((t - f.born) / .8) * gf; if (a <= .01) continue;
+    const sp = flakeSprite(f.r, f.L.soft), x = f.x + f.amp * Math.sin(f.ph + f.w * t);
+    ctx.globalAlpha = a; ctx.drawImage(sp, x * DPR - sp.width / 2, f.y * DPR - sp.height / 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ═════════ 主循环 / 控制条 ═════════ */
+const tc = document.getElementById("tc");
+let start = null, last = 0, raf = 0;
+function reset() { flakes = []; sparks = []; dust = []; bits = []; P = mulberry(2026); layout(); }
+function frame(now) {
+  if (start === null) { start = now; last = now; }
+  const t = (now - start) / 1000, dt = Math.min(.05, (now - last) / 1000); last = now;
+  step(t, dt); render(t);
+  tc.textContent = Math.min(t, DURATION).toFixed(1) + "s";
+  if (t < DURATION) raf = requestAnimationFrame(frame);
+  else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); }   // 软件里这时关窗
+}
+function play() { cancelAnimationFrame(raf); reset(); start = null; raf = requestAnimationFrame(frame); }
+function freezeAt(T) { reset(); for (let t = 0; t <= T; t += 1 / 60) step(t, 1 / 60); render(T); tc.textContent = T.toFixed(1) + "s"; }
+
+function group(attr, onChange) {
+  document.querySelectorAll(`#bar [data-${attr}]`).forEach(b => b.onclick = () => {
+    document.body.dataset[attr] = b.dataset[attr];
+    document.querySelectorAll(`#bar [data-${attr}]`).forEach(x => x.setAttribute("aria-pressed", x === b));
+    onChange && onChange();
+  });
+}
+group("bg"); group("pos", layout); group("aura");
+document.getElementById("replay").onclick = play;
+addEventListener("resize", layout);
+
+const q = new URLSearchParams(location.search);
+for (const k of ["bg", "pos", "aura"]) if (q.get(k)) document.querySelector(`#bar [data-${k}="${q.get(k)}"]`)?.click();
+if (q.get("hidebar")) document.getElementById("bar").style.display = "none";
+if (q.has("t")) freezeAt(parseFloat(q.get("t"))); else play();
+</script>
+</body>
+</html>

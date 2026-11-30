@@ -809,7 +809,7 @@ def main() -> int:
                                 "start_batch", "search", "add_course",
                                 "import_timetable",
                                 "delete_course", "start_classify",
-                                "focus_fields"),
+                                "focus_fields", "open_settings"),
           f"实际 {E.Handles._fields}")
 
     print("\n--- ⑰ 导入课表（拖 `.ics` 进来）---")
@@ -1114,6 +1114,25 @@ def _guard_section() -> None:
         _AH.callLater = _orig
 
 
+def _settings_of(h):
+    """开「设置」窗（`settings_panel.build` 换成桩，不起真窗口），返回 `(行 by key, actions)`。
+
+    ⚠️ 走 `h.open_settings` —— 与菜单里「设置…」那一项同一个函数（下面另有一条钉菜单项接的就是它）。
+    """
+    import settings_panel as SP
+    got: list = []
+    orig = SP.build
+    SP.build = lambda groups, actions, **k: (got.append((groups, actions)), {"close": lambda: None})[1]
+    try:
+        h.open_settings()
+    finally:
+        SP.build = orig
+    if not got:
+        return {}, {}
+    groups, actions = got[-1]
+    return {r["key"]: r for g in groups for r in g["rows"]}, actions
+
+
 def _chip_helpers():
     """这一节和 ⑳ / ⑳b 共用的小工具（都在真窗口里找控件，不按下标猜）。"""
     from AppKit import NSButton, NSSearchField
@@ -1386,10 +1405,23 @@ def _chip_section() -> None:
                           f"命中 {len(menus)} 次")
                     if menus:
                         _t = _menu_titles(menus[-1])
-                        check("⭐ 菜单里四项各一行（点了做它现在的事）+ 分隔线 + 两个勾选项",
+                        # ⭐ 2026-11-29：云端转写 / 测试模式 / 功能介绍搬进「设置」窗
+                        check("⭐ 菜单里四项各一行（点了做它现在的事）+ 分隔线 +「设置…」",
                               _t == ["✓  麦克风", "✓  语音模型", "✓  云端翻译",
-                                     "✓  笔记库", "", "云端转写 · 英文更准",
-                                     "测试模式：关", "", "功能介绍"], str(_t))
+                                     "✓  笔记库", "", "设置…"], str(_t))
+                        _si = next((i for i in _items_of(menus[-1]) if i.title() == "设置…"), None)
+                        import settings_panel as _SP
+                        _sp_hit: list = []
+                        _sp_orig = _SP.build
+                        _SP.build = lambda *a, **k: (_sp_hit.append(1), None)[1]
+                        try:
+                            if _si is not None:
+                                _act(_si)
+                        finally:
+                            _SP.build = _sp_orig
+                        check("⭐⭐ 点「设置…」→ 真的去开设置窗（快捷键 ⌘,）",
+                              _si is not None and _sp_hit == [1] and _si.keyEquivalent() == ",",
+                              f"{_si and _si.keyEquivalent()!r} hit={_sp_hit}")
                         check("⭐ 那几行的 target 都活着（弱引用坑：没挂住 = 点了没反应）"
                               "（「语音模型」那一行是灰的状态行、没有 target，是**故意**的）",
                               all(i.target() is not None for i in _items_of(menus[-1])
@@ -1462,32 +1494,20 @@ def _chip_section() -> None:
             h4 = _build("4", _OK, on_test_mode=lambda on: (_tm_calls.append(on), True)[1],
                         test_mode=False)
             try:
-                chip4 = _chip_of(h4) if h4 is not None else None
-                menus.clear()
-                if chip4 is not None:
-                    chip4.performClick_(None)
-                items4 = _items_of(menus[-1]) if menus else []
-                _cloud = next((i for i in items4 if "云端转写" in (i.title() or "")), None)
-                _tm = next((i for i in items4 if "测试模式" in (i.title() or "")), None)
-                check("⭐⭐ 两个勾选项都在菜单里，且状态与开关初值一致"
-                      "（云端转写=开→勾上；测试模式=False→未勾、标题写「关」）",
-                      _cloud is not None and _cloud.state() == 1
-                      and _tm is not None and _tm.state() == 0
-                      and (_tm.title() or "") == "测试模式：关",
-                      f"云端={_cloud and _cloud.state()} "
-                      f"测试={_tm and (_tm.title(), _tm.state())}")
-                if _tm is not None and chip4 is not None:
-                    _act(_tm)
-                    check("⭐⭐ 点菜单里那颗 → 回调真的收到 True（勾选项不是画着好看的）",
-                          _tm_calls == [True], str(_tm_calls))
-                    menus.clear()
-                    chip4.performClick_(None)
-                    _tm2 = next((i for i in _items_of(menus[-1]) if "测试模式" in (i.title() or "")),
-                                None)
-                    check("⭐ 再开菜单 → 勾上了、标题变「测试模式：开」",
-                          _tm2 is not None and _tm2.state() == 1
-                          and (_tm2.title() or "") == "测试模式：开",
-                          repr(_tm2 and (_tm2.title(), _tm2.state())))
+                rows4, acts4 = _settings_of(h4) if h4 is not None else ({}, {})
+                _cloud, _tm = rows4.get("cloud"), rows4.get("test")
+                check("⭐⭐ 两个开关都在设置窗里，且状态与初值一致"
+                      "（云端转写=开；测试模式=False→关）",
+                      _cloud is not None and _cloud["on"] is True
+                      and _tm is not None and _tm["on"] is False,
+                      f"云端={_cloud and _cloud['on']} 测试={_tm and _tm['on']}")
+                if _tm is not None and acts4.get("test"):
+                    _ok4 = acts4["test"](True)
+                    check("⭐⭐ 拨设置窗里那颗 → 回调真的收到 True、报「存下来了」",
+                          _tm_calls == [True] and _ok4 is True, f"{_tm_calls} {_ok4}")
+                    _tm2 = _settings_of(h4)[0].get("test")
+                    check("⭐ 再开设置 → 测试模式显示开",
+                          _tm2 is not None and _tm2["on"] is True, repr(_tm2 and _tm2["on"]))
             finally:
                 if h4 is not None:
                     h4.close()
@@ -1511,9 +1531,9 @@ def _chip_section() -> None:
                         _brand_of(h5b).performClick_(None)
                 finally:
                     E.popup_menu = _p5
-                check("⭐ 没有就绪项时，测试模式在品牌菜单里（不许跟着胶囊一起消失）",
-                      bool(_m5) and any((i.title() or "").startswith("测试模式：")
-                                        for i in _items_of(_m5[-1])))
+                check("⭐ 没有就绪项时，品牌菜单里照样有「设置…」、设置窗里有测试模式（不许跟着胶囊一起消失）",
+                      bool(_m5) and any((i.title() or "") == "设置…" for i in _items_of(_m5[-1]))
+                      and h5b is not None and "test" in _settings_of(h5b)[0])
                 check("⚠️ 而 `READY_H` 这个常数**已经不在了**（没留一条没人用的就绪行高度）",
                       not hasattr(E, "READY_H"))
 
@@ -1675,34 +1695,33 @@ def _cloud_asr_section() -> None:
                        on_cloud_asr=lambda on: (calls.append(on), True)[1], cloud_asr=True)
             try:
                 check("⭐⭐ 面板上没有「云端转写」那颗常驻开关，也没有「测试模式」按钮"
-                      "（两颗都进了胶囊菜单）",
+                      "（两颗都进了设置窗）",
                       h is not None and not _btns(h, "云端转写")
                       and not _btns(h, "测试模式："))
                 chip, menu = _open_menu(h) if h is not None else (None, None)
-                ci = _row(menu, "云端转写") if menu is not None else None
-                check("⭐⭐ 点胶囊 → 弹菜单，顶层有「云端转写」且是勾着的",
-                      ci is not None and ci.state() == 1 and ci.isEnabled(),
-                      f"{_titles2(menu) if menu is not None else None}")
-                if ci is not None:
-                    check("⭐ 菜单项的 target 活着（弱引用坑：没挂住 = 点了没反应）",
-                          ci.target() is not None)
-                    _act(ci)
-                    check("⭐⭐ 点一下 → 回调收到 False", calls == [False], str(calls))
+                rows1, acts1 = _settings_of(h) if h is not None else ({}, {})
+                ci = rows1.get("cloud")
+                check("⭐⭐ 设置窗里有「云端转写」开关，开着、能拨",
+                      ci is not None and ci["on"] is True and ci["enabled"] and acts1.get("cloud"),
+                      repr(ci))
+                if ci is not None and acts1.get("cloud"):
+                    _r = acts1["cloud"](False)
+                    check("⭐⭐ 拨一下 → 回调收到 False、报「存下来了」", calls == [False] and _r is True,
+                          f"{calls} {_r}")
+                    ci2 = _settings_of(h)[0].get("cloud")
                     _, menu2 = _open_menu(h)
-                    ci2 = _row(menu2, "云端转写") if menu2 is not None else None
                     _mr2 = _row(menu2, "语音模型") if menu2 is not None else None
-                    check("⭐⭐ 再开菜单 → 未勾，且「语音模型」那一行写着「全本地」",
-                          ci2 is not None and ci2.state() == 0
+                    check("⭐⭐ 再开设置 → 关着，且菜单「语音模型」那一行写着「全本地」",
+                          ci2 is not None and ci2["on"] is False
                           and _mr2 is not None and "全本地" in (_mr2.title() or ""),
-                          f"{ci2 and ci2.state()} {_mr2 and _mr2.title()!r}")
-                    if ci2 is not None:
-                        _act(ci2)
-                        _, menu3 = _open_menu(h)
-                        _mr3 = _row(menu3, "语音模型") if menu3 is not None else None
-                        check("⭐ 再点 → 回调收到 True、「全本地」消失",
-                              calls == [False, True]
-                              and _mr3 is not None and "全本地" not in (_mr3.title() or ""),
-                              f"{calls} {_mr3 and _mr3.title()!r}")
+                          f"{ci2 and ci2['on']} {_mr2 and _mr2.title()!r}")
+                    acts1["cloud"](True)
+                    _, menu3 = _open_menu(h)
+                    _mr3 = _row(menu3, "语音模型") if menu3 is not None else None
+                    check("⭐ 再拨 → 回调收到 True、「全本地」消失",
+                          calls == [False, True]
+                          and _mr3 is not None and "全本地" not in (_mr3.title() or ""),
+                          f"{calls} {_mr3 and _mr3.title()!r}")
                 _mr = _row(menu, "语音模型") if menu is not None else None
                 check("⭐ 模型都齐了时，「语音模型」那一行是**灰的状态行**（不给空子菜单）",
                       _mr is not None and _mr.submenu() is None and not _mr.isEnabled(),
@@ -1722,16 +1741,14 @@ def _cloud_asr_section() -> None:
             h2 = _build("nl", _nl, on_test_mode=lambda on: True, test_mode=False,
                         on_cloud_asr=lambda on: (calls2.append(on), True)[1], cloud_asr=True)
             try:
-                _, m_a = _open_menu(h2) if h2 is not None else (None, None)
-                c_a = _row(m_a, "云端转写") if m_a is not None else None
-                if c_a is not None:
-                    _act(c_a)
-                _, m_b = _open_menu(h2) if h2 is not None else (None, None)
-                c_b = _row(m_b, "云端转写") if m_b is not None else None
-                check("⭐⭐ 没本地模型 → 点「云端转写」先弹框（问不到人 = 保持云端开），选保持 → 不关、回调没调",
+                _acts_a = _settings_of(h2)[1] if h2 is not None else {}
+                _ra = _acts_a["cloud"](False) if _acts_a.get("cloud") else None
+                c_b = _settings_of(h2)[0].get("cloud") if h2 is not None else None
+                check("⭐⭐ 没本地模型 → 拨「云端转写」先弹框（问不到人 = 保持云端开），选保持 → 不关、回调没调、"
+                      "设置窗里的开关弹回去（回调报 False）",
                       len(_asked) == 1 and _asked[0][1] == "保持云端开" and calls2 == []
-                      and c_b is not None and c_b.state() == 1,
-                      f"asked={_asked} calls={calls2} state={c_b and c_b.state()}")
+                      and _ra is False and c_b is not None and c_b["on"] is True,
+                      f"asked={_asked} calls={calls2} ret={_ra} on={c_b and c_b['on']}")
             finally:
                 _notice.alert = _orig_alert
                 if h2 is not None:
@@ -1766,17 +1783,17 @@ def _cloud_asr_section() -> None:
             h2 = _build("2", _OK4, on_cloud_asr=lambda on: (c2.append(on), False)[1],
                         cloud_asr=False)
             try:
-                _, menu = _open_menu(h2) if h2 else (None, None)
-                ci = _row(menu, "云端转写") if menu is not None else None
-                if ci is not None:
-                    check("（前置）初值=False → 未勾", ci.state() == 0)
-                    _act(ci)
-                    _, menu_after = _open_menu(h2)
-                    ci_after = _row(menu_after, "云端转写") if menu_after is not None else None
-                    check("⭐⭐ 写盘失败 → 不翻（再开菜单仍未勾）",
-                          c2 == [True] and ci_after is not None and ci_after.state() == 0, f"{c2}")
+                _r2, _a2 = _settings_of(h2) if h2 else ({}, {})
+                ci = _r2.get("cloud")
+                if ci is not None and _a2.get("cloud"):
+                    check("（前置）初值=False → 关着", ci["on"] is False)
+                    _ret = _a2["cloud"](True)
+                    ci_after = _settings_of(h2)[0].get("cloud")
+                    check("⭐⭐ 写盘失败 → 不翻（回调报 False → 开关弹回；再开仍关着）",
+                          c2 == [True] and _ret is False and ci_after is not None
+                          and ci_after["on"] is False, f"{c2} {_ret}")
                 else:
-                    check("（前置）菜单里有云端转写", False)
+                    check("（前置）设置窗里有云端转写", False)
             finally:
                 if h2 is not None:
                     h2.close()
@@ -1785,14 +1802,15 @@ def _cloud_asr_section() -> None:
             h4 = _build("4", _OK4, on_cloud_asr=lambda on: (c4.append(on), True)[1],
                         cloud_asr=True, cloud_asr_locked=True)
             try:
-                _, menu = _open_menu(h4) if h4 else (None, None)
-                ci = _row(menu, "云端转写") if menu is not None else None
-                check("⭐⭐ 锁定：菜单项未勾、不可点、标题点名环境变量",
-                      ci is not None and ci.state() == 0 and not ci.isEnabled()
-                      and "CLASSLIVE_CLOUD_ASR=0" in (ci.title() or ""), str(ci and ci.title()))
-                if ci is not None:
-                    _act(ci)
-                    check("锁定时即使硬触发 action，回调也不调", c4 == [], str(c4))
+                _r4, _a4 = _settings_of(h4) if h4 else ({}, {})
+                ci = _r4.get("cloud")
+                check("⭐⭐ 锁定：设置窗里开关显示关、不可拨、说明点名环境变量",
+                      ci is not None and ci["on"] is False and not ci["enabled"]
+                      and "CLASSLIVE_CLOUD_ASR=0" in (ci["note"] or ""), repr(ci))
+                if ci is not None and _a4.get("cloud"):
+                    _ret4 = _a4["cloud"](True)
+                    check("锁定时即使硬触发回调，落盘回调也不调、报 False", c4 == [] and _ret4 is False,
+                          f"{c4} {_ret4}")
             finally:
                 if h4 is not None:
                     h4.close()
@@ -1973,16 +1991,11 @@ def _test_mode_section() -> None:
                 ready_mod.items = _o
 
         def _tm_item(h):
-            """胶囊菜单里那颗「测试模式」勾选项（先开菜单）。"""
-            chip = _chip_of(h)
-            if chip is None:
-                return None
-            _menus.clear()
-            chip.performClick_(None)
-            if not _menus:
-                return None
-            return next((i for i in _items_of(_menus[-1])
-                         if "测试模式" in (i.title() or "")), None)
+            """设置窗里那颗「测试模式」开关的行（`None` = 没有这一行）。"""
+            return _settings_of(h)[0].get("test") if h is not None else None
+
+        def _tm_set(h, on):
+            return _settings_of(h)[1]["test"](on)
 
         try:
             # ── ⭐ 正路（就绪那一格在）：开关 = 胶囊菜单里的勾选项 ────────
@@ -1995,19 +2008,14 @@ def _test_mode_section() -> None:
                           not _toggles(h),
                           f"还命中 {[b.title() for b in _toggles(h)]}")
                     ti = _tm_item(h)
-                    check("⭐ 菜单里那颗勾选项：**未勾**、标题逐字「测试模式：关」",
-                          ti is not None and ti.state() == 0 and (ti.title() or "") == OFF,
-                          f"{ti and (ti.title(), ti.state())}")
+                    check("⭐ 设置窗里那颗开关：**关着**、可以拨",
+                          ti is not None and ti["on"] is False and ti["enabled"], repr(ti))
                     if ti is not None:
-                        check("⭐ 它的 target 活着（弱引用坑：没挂住 = 点了没反应）",
-                              ti.target() is not None)
-                        ti.target().act_(ti)
-                        check("⭐⭐ 点一下 → 回调真的收到 True", calls == [True], str(calls))
+                        _tm_set(h, True)
+                        check("⭐⭐ 拨一下 → 回调真的收到 True", calls == [True], str(calls))
                         ti2 = _tm_item(h)
-                        check("⭐ 再开菜单 → 勾上了、标题变「测试模式：开」",
-                              ti2 is not None and ti2.state() == 1
-                              and (ti2.title() or "") == ON,
-                              repr(ti2 and (ti2.title(), ti2.state())))
+                        check("⭐ 再开设置 → 开着",
+                              ti2 is not None and ti2["on"] is True, repr(ti2 and ti2["on"]))
                 finally:
                     h.close()
 
@@ -2019,14 +2027,13 @@ def _test_mode_section() -> None:
                      test_mode=False)
             try:
                 ti = _tm_item(h2)
-                check("（前置）第二块面板的菜单里也有那颗勾选项", ti is not None)
+                check("（前置）第二块面板的设置窗里也有那颗开关", ti is not None)
                 if ti is not None:
-                    ti.target().act_(ti)
+                    _r2 = _tm_set(h2, True)
                     ti2 = _tm_item(h2)
-                    check("⭐⭐ 写盘失败 → **不翻**（再开菜单仍未勾、标题仍是「关」）",
-                          calls2 == [True] and ti2 is not None and ti2.state() == 0
-                          and (ti2.title() or "") == OFF,
-                          f"{calls2} {ti2 and (ti2.title(), ti2.state())}")
+                    check("⭐⭐ 写盘失败 → **不翻**（回调报 False → 设置窗开关弹回；再开仍是关）",
+                          calls2 == [True] and _r2 is False and ti2 is not None and ti2["on"] is False,
+                          f"{calls2} {_r2} {ti2 and ti2['on']}")
             finally:
                 h2.close()
 
@@ -2039,12 +2046,11 @@ def _test_mode_section() -> None:
                 check("⭐ 就绪项没算出来 → 面板上没有常驻开关", not _toggles(h3),
                       f"命中 {len(_toggles(h3))} 颗")
                 ti3 = _tm_item(h3)
-                check("⭐⭐ …而开关在品牌菜单里（不许跟着胶囊一起消失）",
-                      ti3 is not None and (ti3.title() or "") == OFF,
-                      f"{ti3 and ti3.title()}")
+                check("⭐⭐ …而开关在设置窗里（不许跟着胶囊一起消失）",
+                      ti3 is not None and ti3["on"] is False, repr(ti3))
                 if ti3 is not None:
-                    ti3.target().act_(ti3)
-                    check("⭐ 点一下 → 回调收到 True", c3 == [True], str(c3))
+                    _tm_set(h3, True)
+                    check("⭐ 拨一下 → 回调收到 True", c3 == [True], str(c3))
             finally:
                 h3.close()
 
@@ -2052,7 +2058,7 @@ def _test_mode_section() -> None:
             #    这一档 = 上课中从菜单栏打开的面板（那时这节课早在录了），开关没有意义。
             h4 = _mk("4", _OK4)
             try:
-                check("⭐ `on_test_mode=None` → 面板上没有开关，菜单里也没有那一项",
+                check("⭐ `on_test_mode=None` → 面板上没有开关，设置窗里也没有那一行",
                       h4 is not None and not _toggles(h4) and _tm_item(h4) is None,
                       f"命中 {len(_toggles(h4)) if h4 is not None else '—'} 颗")
             finally:
@@ -2061,9 +2067,8 @@ def _test_mode_section() -> None:
             h5 = _mk("5", _OK4, on_test_mode=lambda on: True, test_mode=True)
             try:
                 ti = _tm_item(h5)
-                check("⭐ `test_mode=True` → 菜单里那颗是勾着、标题写「开」",
-                      ti is not None and ti.state() == 1 and (ti.title() or "") == ON,
-                      repr(ti and (ti.title(), ti.state())))
+                check("⭐ `test_mode=True` → 设置窗里那颗是开着",
+                      ti is not None and ti["on"] is True, repr(ti and ti["on"]))
             finally:
                 h5.close()
         finally:

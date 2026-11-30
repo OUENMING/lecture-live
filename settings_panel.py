@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""**设置**窗口：全局开关和配置集中在这一处，开课面板只留课程和「开始上课」。
+
+⭐ Owen 2026-11-29 定：「乱七八糟的功能不要全堆在主页面，放到设置页面」。第一批搬进来的五项：
+   笔记库 · 翻译引擎（通行码 / key）· 语音模型 · 云端转写 · 测试模式（+ 功能介绍）。
+   盘点见 `docs/reference/AUDIT-settings-inventory-20261129.md`（还有一批散在环境变量 / 隐藏文件里的，下一批再搬）。
+
+结构（同 `whatsnew`：画法和逻辑分开，判据盖纯函数那半）：
+  · `rows(...)`  —— **纯函数**：现在该显示哪几行、每行的标题 / 说明 / 控件 / 状态
+  · `build(...)` —— 画窗口；点了什么只调调用方给的回调（**本模块不写盘**，同 `entry_panel` 的约定）
+
+行为：
+  · 开关（云端转写 / 测试模式）当场生效、窗口不关；回调返回 False = 没存下来 → 开关弹回原状（界面不许撒谎）
+  · 按钮（更改笔记库 / 填 key / 下载模型 / 功能介绍）会开别的窗口 → 先关设置再做
+  · 构造失败返回 None（只是设置窗，不能因为它让面板起不来）；撞 ObjC 类名照抛（同 whatsnew）
+"""
+from __future__ import annotations
+
+import os
+
+import objc_own
+import panel
+
+WIDTH = 500.0
+PAD = 20.0
+ROW_H = 54.0
+SECTION_GAP = 14.0
+HEAD_H = 18.0
+WELL_RADIUS = 10.0
+
+TEST_MODE_NOTE = "开着时会录下这节课的音频，下课后上传给作者排查问题"
+
+
+def _short_path(p: str | None) -> str:
+    if not p:
+        return "还没设 —— 笔记会写进 ~/.classlive/vault"
+    home = os.path.expanduser("~")
+    return "~" + p[len(home):] if p.startswith(home) else p
+
+
+def rows(*, vault: str | None, engine_text: str, engine_ok: bool, models_text: str,
+         models_action: str, cloud_on: bool, cloud_locked: bool, cloud_tip: str,
+         test_on: bool | None, has_tour: bool) -> list[dict]:
+    """设置窗的内容。**纯函数**。
+
+    返回分组列表：`[{"title": 组名, "rows": [行, …]}, …]`；每行
+    `{key, title, note, control: "button"|"switch", label?(按钮字), on?(开关), enabled}`。
+    `models_action`：`""` = 模型齐了（这一行只有说明、没有按钮）；否则是按钮上的字。
+    `test_on=None` = 不出测试模式那一行（上课中从菜单栏开的面板：这节课早在录了，开关没意义）。
+    """
+    general = [{"key": "vault", "title": "笔记库", "note": _short_path(vault),
+                "control": "button", "label": "更改…", "enabled": True}]
+    asr = [
+        {"key": "engine", "title": "翻译引擎", "note": engine_text,
+         "control": "button", "label": "更改…" if engine_ok else "填写…", "enabled": True},
+        {"key": "cloud", "title": "云端转写",
+         "note": ("已被环境变量 CLASSLIVE_CLOUD_ASR=0 关闭" if cloud_locked else cloud_tip),
+         "control": "switch", "on": cloud_on and not cloud_locked, "enabled": not cloud_locked},
+        {"key": "models", "title": "语音模型", "note": models_text,
+         "control": "button" if models_action else "none", "label": models_action,
+         "enabled": bool(models_action)},
+    ]
+    adv = [] if test_on is None else [
+        {"key": "test", "title": "测试模式", "note": TEST_MODE_NOTE,
+         "control": "switch", "on": test_on, "enabled": True}]
+    if has_tour:
+        adv.append({"key": "tour", "title": "功能介绍", "note": "再看一遍各个功能怎么用",
+                    "control": "button", "label": "打开", "enabled": True})
+    groups = [{"title": "通用", "rows": general},
+              {"title": "翻译与识别", "rows": asr},
+              {"title": "高级", "rows": adv}]
+    return [g for g in groups if g["rows"]]
+
+
+def height(groups: list[dict]) -> float:
+    """窗口高度（与 `build` 里摆放同源 —— 改一处两处跟着动）。"""
+    h = PAD + 26.0 + 12.0
+    for i, g in enumerate(groups):
+        h += (SECTION_GAP if i else 0.0) + HEAD_H + 6.0 + ROW_H * len(g["rows"])
+    return h + 16.0 + 28.0 + PAD
+
+
+def build(groups: list[dict], actions: dict, *, over=None):
+    """画设置窗。`actions[key]`：按钮 → `fn()`；开关 → `fn(on) -> bool`（False = 没存下来）。
+
+    返回 `{"panel", "close", "_targets"}`；失败返回 None。
+    """
+    try:
+        from AppKit import (NSColor, NSMakeRect, NSSwitch, NSView,
+                            NSWindowStyleMaskBorderless, NSWindowStyleMaskNonactivatingPanel)
+        h = height(groups)
+        fp = panel.build(NSMakeRect(0, 0, WIDTH, h),
+                         NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+        p, ve = fp.window, fp.glass
+        p.setHasShadow_(True)
+        targets: list = []
+        inner = WIDTH - 2 * PAD
+
+        def close() -> None:
+            try:
+                p.orderOut_(None)
+            except Exception:                              # noqa: BLE001
+                pass
+
+        y = h - PAD - 26.0
+        ve.addSubview_(panel.make_label("设置", NSMakeRect(PAD, y, inner, 24.0), 15.0, bold=True))
+        y -= 12.0
+        for gi, g in enumerate(groups):
+            if gi:
+                y -= SECTION_GAP
+            y -= HEAD_H
+            ve.addSubview_(panel.make_label(g["title"], NSMakeRect(PAD + 4.0, y, inner, 16.0),
+                                            11.0, alpha=0.55))
+            y -= 6.0
+            n = len(g["rows"])
+            well = NSView.alloc().initWithFrame_(NSMakeRect(PAD, y - ROW_H * n, inner, ROW_H * n))
+            well.setWantsLayer_(True)
+            well.layer().setCornerRadius_(WELL_RADIUS)
+            well.layer().setBackgroundColor_(NSColor.colorWithWhite_alpha_(1.0, 0.06).CGColor())
+            ve.addSubview_(well)
+            for ri, r in enumerate(g["rows"]):
+                ry = ROW_H * (n - 1 - ri)                  # well 内坐标（不翻转，从底往上）
+                if ri:
+                    line = NSView.alloc().initWithFrame_(
+                        NSMakeRect(14.0, ry + ROW_H - panel.hairline(), inner - 28.0, panel.hairline()))
+                    line.setWantsLayer_(True)
+                    line.layer().setBackgroundColor_(NSColor.colorWithWhite_alpha_(1.0, 0.08).CGColor())
+                    well.addSubview_(line)
+                ctl_w = 0.0
+                fn = actions.get(r["key"])
+                if r["control"] == "switch":
+                    sw = NSSwitch.alloc().initWithFrame_(NSMakeRect(inner - 14.0 - 40.0, ry + 15.0, 40.0, 24.0))
+                    sw.setState_(1 if r.get("on") else 0)
+                    sw.setEnabled_(bool(r.get("enabled")) and fn is not None)
+
+                    def flip(sender=sw, fn=fn):            # target 回调不带 sender → 闭包持住开关本身
+                        want = bool(sender.state())
+                        ok = False
+                        try:
+                            ok = fn(want) is not False
+                        except Exception:                  # noqa: BLE001
+                            ok = False
+                        if not ok:                         # 没存下来 / 被拦下 → 弹回去
+                            sender.setState_(0 if want else 1)
+                    tg = panel.make_button_target(flip)
+                    sw.setTarget_(tg)
+                    sw.setAction_("clicked:")
+                    targets.append(tg)
+                    well.addSubview_(sw)
+                    ctl_w = 40.0
+                elif r["control"] == "button" and r.get("label"):
+                    bw = max(64.0, 24.0 + 13.0 * len(r["label"]))
+                    b = panel.make_button(NSMakeRect(inner - 14.0 - bw, ry + 13.0, bw, 28.0))
+                    panel.style_secondary(b, r["label"], size=12.5)
+                    b.setEnabled_(bool(r.get("enabled")) and fn is not None)
+
+                    def go(fn=fn):
+                        close()                            # 它会开别的窗口（选文件夹 / 填 key）→ 先让开
+                        if fn is not None:
+                            try:
+                                fn()
+                            except Exception:              # noqa: BLE001
+                                if os.environ.get("CLASSLIVE_DEBUG"):
+                                    import traceback
+                                    traceback.print_exc()
+                    tg = panel.make_button_target(go)
+                    b.setTarget_(tg)
+                    b.setAction_("clicked:")
+                    targets.append(tg)
+                    well.addSubview_(b)
+                    ctl_w = bw
+                tw = inner - 28.0 - ctl_w - 12.0
+                well.addSubview_(panel.make_label(r["title"], NSMakeRect(14.0, ry + 27.0, tw, 18.0), 13.0))
+                note = panel.make_label(r.get("note") or "", NSMakeRect(14.0, ry + 9.0, tw, 16.0),
+                                        11.0, alpha=0.6)
+                note.setToolTip_(r.get("note") or "")
+                well.addSubview_(note)
+            y -= ROW_H * n
+
+        done = panel.make_button(NSMakeRect(WIDTH - PAD - 80.0, PAD, 80.0, 28.0))
+        panel.style_primary(done, "完成")
+        tg = panel.make_button_target(close)
+        done.setTarget_(tg)
+        done.setAction_("clicked:")
+        targets.append(tg)
+        ve.addSubview_(done)
+
+        if over is not None:
+            try:
+                f = over.frame()
+                p.setFrameOrigin_((f.origin.x + (f.size.width - WIDTH) / 2.0,
+                                   f.origin.y + f.size.height - h - min(80.0, max(16.0, (f.size.height - h) / 2.0))))
+            except Exception:                              # noqa: BLE001
+                pass
+        p.orderFrontRegardless()                           # 不抢焦点（同 whatsnew）
+        return {"panel": p, "close": close, "_targets": targets}
+    except objc_own.ObjcNameCollision:
+        raise
+    except Exception:                                      # noqa: BLE001
+        if os.environ.get("CLASSLIVE_DEBUG"):
+            import traceback
+            traceback.print_exc()
+        return None

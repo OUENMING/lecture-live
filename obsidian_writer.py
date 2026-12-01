@@ -44,7 +44,10 @@ NOTE_EFFORT = "low"
 #:    整段复习层能拖到十几分钟。现在单块最坏 4.5 分钟，整段还有 5 分钟总预算。
 #:    ⚠️ 只给课后笔记这三条出口（review/align/overview/repair/verify 都走它们）；
 #:       翻译 / 实时摘要仍是原来的超时，别顺手改。
-NOTE_DEADLINE_S = 90.0
+#: ⭐ 2026-11-30：90 → 150。Worker 对大预算笔记调用改成等 CommandCode 75 s（它非流式、写完才回头，
+#:    实测 14000 预算 31–57 s）；90 s 时 CC 一旦拖满 75 s，退回 DeepSeek 只剩 15 s。150 = 75 + DeepSeek p90 ~55 s + 余量。
+#:    作者 11-30 定：笔记可以写久点（生成完照样自动打开）。
+NOTE_DEADLINE_S = 150.0
 
 
 def resolve_vault(cli: str | None = None, *, env=None, root=None) -> str | None:

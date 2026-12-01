@@ -40,14 +40,15 @@ REVIEW_CHUNK = 70           # 每块喂多少句（同旧版：块太大 JSON �
 REVIEW_WORKERS = 5
 #: ⭐ 3.10.6：复习层**整段**的硬预算。到点还没回来的块丢掉，笔记照写（标部分生成）。
 #:    原来没有总预算，单块 300 秒 × 3 次 = 最坏 15 分钟 —— 下课卡住的主要来源之一。
-REVIEW_TOTAL_BUDGET_S = 300.0
+#: ⭐ 2026-11-30：300 → 600（同 `NOTE_DEADLINE_S` 90 → 150）：单次能等更久，整段也得放宽，否则后一波块会被砍成「部分生成」。
+REVIEW_TOTAL_BUDGET_S = 600.0
 
 
 class _DaemonExecutor(ThreadPoolExecutor):
     """工作线程是 **daemon**、且不登记进 `_threads_queues` 的线程池（3.11 退出用）。
 
     ⚠️ 为什么不能直接用 `ThreadPoolExecutor`（2026-11-03 实测）：预算到点 `review()`
-       已经返回、笔记也落盘了，但一条还卡在 `chat`（单次上限 `NOTE_DEADLINE_S=90` s）里的
+       已经返回、笔记也落盘了，但一条还卡在 `chat`（单次上限 `NOTE_DEADLINE_S`）里的
        工作线程会把**进程退出**拖满 —— `concurrent.futures.thread._python_exit` 退出时
        join `_threads_queues` 里的**所有**线程（daemon 也 join），`threading._shutdown`
        再 join 非 daemon。实测：预算 0.3 s、chat 睡 3 s → 进程退出用了 3.1 s。
@@ -2015,7 +2016,7 @@ def review(entries: list, *, chat, domain: str = "", materials=None,
         hits = materials.search("\n".join(chunk)) if materials is not None else []
         m_block = snippets_block(hits)
         # ⚠️ 3.10.6：次数保持 3（截断 / 去骨架两条兜底都要），真正的刹车是
-        #    `NOTE_DEADLINE_S=90`（每次调用）与 `REVIEW_TOTAL_BUDGET_S=300`（整段）。
+        #    `NOTE_DEADLINE_S`（每次调用）与 `REVIEW_TOTAL_BUDGET_S`（整段）。
         #    单块最坏 4.5 分钟，整段最多 5 分钟 —— 原来单块就能拖 15 分钟。
         tries = [(ex_base + sk_block, max_tokens),
                  (ex_base + sk_block, int(max_tokens * 1.5)),

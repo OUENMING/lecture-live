@@ -28,7 +28,7 @@
   #tc { font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; opacity: .75; padding: 0 6px; }
 </style>
 </head>
-<body data-bg="dark" data-night="on" data-mode="frost" data-stars="off">
+<body data-bg="dark" data-night="on" data-mode="frost" data-stars="off" data-fw="off">
 <div id="frost"></div>
 <canvas id="cv"></canvas>
 <div id="bar">
@@ -42,6 +42,9 @@
   <button data-stars="on">星空 开</button>
   <button data-stars="off" aria-pressed="true">关</button>
   <span class="sep"></span>
+  <button data-fw="on">烟花 开</button>
+  <button data-fw="off" aria-pressed="true">关</button>
+  <span class="sep"></span>
   <button data-bg="dark" aria-pressed="true">深色壁纸</button>
   <button data-bg="light">浅色壁纸</button>
   <button data-bg="grid">透明格</button>
@@ -50,6 +53,7 @@
 </div>
 
 <script src="cats.js"></script>
+<script src="doodles.js"></script>
 <script>
 "use strict";
 /* ═════════ 工具 ═════════ */
@@ -66,6 +70,51 @@ const pick = (R, arr) => arr[Math.floor(R() * arr.length)];
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const shade = (c, f) => [Math.min(255, c[0] * f), Math.min(255, c[1] * f), Math.min(255, c[2] * f)];
 const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+/* ⚠️ 不用 ctx.filter：软件里是 WKWebView（WebKit），WebKit 的 2D canvas 不认 filter（12-01 用 Playwright WebKit 26.4 实测：
+   'filter' in ctx === false，设了也不生效）。原来在 Edge 里调的模糊 / 压暗在软件里全没了 —— 猫没压暗、尾巴影子成了第二条尾巴、
+   浮现 / 退场的虚化没了。下面两个函数代替：模糊 = 逐级缩小再放大（drawImage 双线性，预乘 alpha，不会出黑边）；调色 = 像素运算（只在加载时算一次） */
+const _pool = {};
+function scratch(key, w, h) { let c = _pool[key]; if (!c || c.width !== w || c.height !== h) { c = _pool[key] = document.createElement("canvas"); c.width = w; c.height = h; } return c; }
+function blurTo(src, r, key = "b") {                 // 返回一张和 src 一样大、模糊半径约 r 像素的图（复用缓存画布，下一次调用会覆盖）
+  const W0 = src.width, H0 = src.height, out = scratch(key + "o", W0, H0), og = out.getContext("2d");
+  og.setTransform(1, 0, 0, 1, 0, 0); og.globalAlpha = 1; og.globalCompositeOperation = "copy";
+  if (r < .6) { og.drawImage(src, 0, 0); og.globalCompositeOperation = "source-over"; return out; }
+  const f = Math.max(1, r / 1.1);
+  let cur = src, cw = W0, ch = H0, i = 0;
+  do {                                                // 每次最多缩一半，免得跳采样闪烁
+    const nw = Math.max(1, Math.round(Math.max(W0 / f, cw / 2))), nh = Math.max(1, Math.round(Math.max(H0 / f, ch / 2)));
+    const c = scratch(key + i, nw, nh), g = c.getContext("2d"); g.globalCompositeOperation = "copy"; g.drawImage(cur, 0, 0, nw, nh);
+    cur = c; cw = nw; ch = nh; i++;
+  } while (cw > W0 / f + .5 && i < 12);
+  const t = scratch(key + "t", cw, ch), tg = t.getContext("2d");   // 小图上再做一次 3×3 帐篷模糊，放大后不出方块
+  tg.globalCompositeOperation = "copy"; tg.globalAlpha = 1; tg.drawImage(cur, 0, 0);
+  tg.globalCompositeOperation = "source-over";
+  for (const [dx, dy, a] of [[-1, 0, .5], [1, 0, .33], [0, -1, .25], [0, 1, .2]]) { tg.globalAlpha = a; tg.drawImage(cur, dx, dy); }
+  tg.globalAlpha = 1;
+  og.drawImage(t, 0, 0, W0, H0); og.globalCompositeOperation = "source-over";
+  return out;
+}
+function blurCopy(src, r) {                          // 加载时用：返回一张新画布（不进缓存池）
+  const b = blurTo(src, r, "copy"), c = document.createElement("canvas"); c.width = src.width; c.height = src.height; c.getContext("2d").drawImage(b, 0, 0); return c;
+}
+function adjust(c, { b = 1, ct = 1, sat = 1 } = {}) { // 原地调亮度 / 对比 / 饱和（同 CSS filter 的公式）
+  const g = c.getContext("2d"), im = g.getImageData(0, 0, c.width, c.height), d = im.data;
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i] * b, gg = d[i + 1] * b, bb = d[i + 2] * b;
+    r = (r - 128) * ct + 128; gg = (gg - 128) * ct + 128; bb = (bb - 128) * ct + 128;
+    const l = .2126 * r + .7152 * gg + .0722 * bb;
+    d[i] = l + (r - l) * sat; d[i + 1] = l + (gg - l) * sat; d[i + 2] = l + (bb - l) * sat;
+  }
+  g.putImageData(im, 0, 0); return c;
+}
+function silhouette(img, w, h, col = "#000") {       // 剪影（= brightness(0)）
+  const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d");
+  g.drawImage(img, 0, 0); g.globalCompositeOperation = "source-in"; g.fillStyle = col; g.fillRect(0, 0, w, h); return c;
+}
+function darken(g, k, w, h) {                        // 只压暗已画上的像素（= brightness(1-k)），透明处不动
+  if (k <= .001) return; g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-atop";
+  g.fillStyle = `rgba(0,0,0,${k.toFixed(3)})`; g.fillRect(0, 0, w, h); g.restore();
+}
 const HOLD = 3.0;                                   // 全部挂好后多定格 3 s 再散（Owen 11-29）
 const DURATION = 8.6 + HOLD;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -164,7 +213,7 @@ const FRONT = [
 const CATI = {};
 function gradeLayer(img, back = true) {
   const c = document.createElement("canvas"); c.width = CAT_IMG_W; c.height = CAT_IMG_H; const g = c.getContext("2d");
-  g.filter = "brightness(.88) contrast(1.08) saturate(.95)"; g.drawImage(img, 0, 0); g.filter = "none";
+  g.drawImage(img, 0, 0); adjust(c, { b: .88, ct: 1.08, sat: .95 });
   g.globalCompositeOperation = "multiply"; g.fillStyle = "rgb(214,222,212)"; g.fillRect(0, 0, c.width, c.height);
   const ao = g.createLinearGradient(0, 220, 0, CAT_IMG_H); ao.addColorStop(0, "rgba(255,255,255,0)"); ao.addColorStop(1, "rgba(70,84,64,.4)");
   g.fillStyle = ao; g.fillRect(0, 0, c.width, c.height);
@@ -174,6 +223,7 @@ function gradeLayer(img, back = true) {
   const warm = g.createRadialGradient(120, 90, 10, 120, 90, 420); warm.addColorStop(0, "rgba(255,186,100,.85)"); warm.addColorStop(1, "rgba(255,186,100,0)");
   g.fillStyle = warm; g.fillRect(0, 0, c.width, c.height);
   g.globalCompositeOperation = "destination-in"; g.drawImage(img, 0, 0);
+  g.globalCompositeOperation = "source-over"; adjust(c, { b: .7, sat: .92 });   // 原来每帧 filter 的那层，烘进来
   return c;
 }
 function rimLayer(img) {                 // 轮廓光：只留朝左上（灯那边）的一圈边
@@ -181,14 +231,15 @@ function rimLayer(img) {                 // 轮廓光：只留朝左上（灯那
   g.drawImage(img, 0, 0);
   g.globalCompositeOperation = "destination-out"; g.drawImage(img, 5, 6);
   g.globalCompositeOperation = "source-in"; g.fillStyle = "#ffd08a"; g.fillRect(0, 0, c.width, c.height);
-  return c;
+  return blurCopy(c, 3.5);                // 原来每帧 blur(1.5px)，换算到图里约 3.5 px
 }
 function shadowLayer(imgs) {             // 投在树上的柔影
   const c = document.createElement("canvas"); c.width = CAT_IMG_W + 60; c.height = CAT_IMG_H + 60; const g = c.getContext("2d");
-  g.filter = "brightness(0) blur(9px)"; for (const im of imgs) if (im) g.drawImage(im, 30, 30); return c;
+  for (const im of imgs) if (im) g.drawImage(im, 30, 30);
+  g.globalCompositeOperation = "source-in"; g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); return blurCopy(c, 9);
 }
 const catLoad = Promise.all(["body", "tail", "ear", "lidL", "lidR"].map(k => new Promise(res => {
-  const im = new Image(); im.onload = () => { CATI[k] = gradeLayer(im, k !== "tail"); if (k === "body") { CATI.rim = rimLayer(im); CATI.raw = im; } if (k === "tail") { CATI.tailRaw = im; const c = document.createElement("canvas"); c.width = CAT_IMG_W; c.height = CAT_IMG_H; const x = c.getContext("2d"); x.filter = "brightness(0)"; x.drawImage(im, 0, 0); CATI.tailShadow = c; } res(); };
+  const im = new Image(); im.onload = () => { CATI[k] = gradeLayer(im, k !== "tail"); if (k === "body") { CATI.rim = rimLayer(im); CATI.raw = im; } if (k === "tail") { CATI.tailRaw = im; CATI.tailShadow = blurCopy(silhouette(im, CAT_IMG_W, CAT_IMG_H), 11); } res(); };
   im.onerror = () => res(); im.src = (window.CAT_SRC && window.CAT_SRC[k]) || `assets/cat_${k}.png`;
 }))).then(() => { CATI.shadow = shadowLayer([CATI.raw, CATI.tail]); });
 
@@ -207,17 +258,21 @@ const PEARLS = [[170, 190, 20], [232, 262, 26], [300, 316, 30], [370, 350, 34], 
   const f = garl(yl, yr2, sag), beads = [];
   for (let k = 0; k <= 90; k++) { const u = k / 90, [x, y] = f(u); if (!inCatZone(x, y)) beads.push({ x, y, u, big: k % 2 === 0 }); }
   return { beads, at: 1.9 + i * .1 };
-});
+}).filter((_, i) => i % 2 === 0);   // 珍珠串 5 → 3
 
 const BAUBLES = [
   [176, 150, "champ", 7], [228, 192, "crystal", 9], [148, 226, "pearl", 7], [206, 262, "crystal", 11],
   [182, 330, "crystal", 12], [110, 372, "crystal", 9], [150, 398, "pearl", 8], [226, 408, "crystal", 11], [90, 432, "champ", 10],
   [276, 442, "crystal", 12], [196, 462, "champ", 11], [322, 462, "pearl", 8], [252, 228, "champ", 7],
 ].map(([x, y, kind, r], i) => ({ x, y, kind, r, at: 2.0 + i * .05, glint: 4.5 + (i * 1.37) % 3.4,
-  gl: Array.from({ length: 36 }, () => { const a = R() * 6.28, d = Math.sqrt(R()); return [Math.cos(a) * d, Math.sin(a) * d, R(), R() * 6.28]; }) }));
+  gl: Array.from({ length: 36 }, () => { const a = R() * 6.28, d = Math.sqrt(R()); return [Math.cos(a) * d, Math.sin(a) * d, R(), R() * 6.28]; }) }))
+  .filter((_, i) => [0, 3, 5, 6, 8, 9, 10, 12].includes(i));   // 13 → 8
 
+// 12-01 减法（Owen：AI 感太重）。「每一处都一样满、装饰叠装饰、眼睛没地方歇」是最典型的 AI 图特征（OpenArt 2026-05「over-detailed everything」）。
+// 下面用 KEEP 按序号留一部分；用 filter 删而不是删数组项：随机数序列不变，留下来的东西位置不动
+const KEEP = (arr, idx) => arr.filter((_, i) => idx.includes(i));
 const BOWS = [{ x: 252, y: 168, s: .95, rot: .08 }, { x: 208, y: 370, s: 1.2, rot: -.06 }, { x: 138, y: 262, s: .72, rot: -.14 }]
-  .map((b, i) => ({ ...b, at: 2.1 + i * .12, gl: Array.from({ length: 90 }, () => [rr(-32, 32), rr(-22, 44), R(), R() * 6.28]) }));
+  .map((b, i) => ({ ...b, at: 2.1 + i * .12, gl: Array.from({ length: 90 }, () => [rr(-32, 32), rr(-22, 44), R(), R() * 6.28]) })).slice(0, 2);   // 3 → 2
 
 // 藏在树里的小挂件（都按原创画）：x, y 是挂件中心
 const TRINKETS = [
@@ -225,10 +280,11 @@ const TRINKETS = [
   { kind: "pine", x: 212, y: 124, rot: .06 }, { kind: "pine", x: 70, y: 398, rot: -.1 }, { kind: "pine", x: 54, y: 462, rot: .08 },
   { kind: "cam", x: 238, y: 444, rot: -.1 }, { kind: "bike", x: 112, y: 324, rot: .06 },
   { kind: "flake", x: 160, y: 440, rot: .1 }, { kind: "flake", x: 152, y: 362, rot: -.15 },
-].map((o, i) => ({ ...o, at: 2.25 + i * .07, ph: R() * 6.28, gl: Array.from({ length: 40 }, () => [rr(-1, 1), rr(-1, 1), R(), R() * 6.28]) }));
-const BUTTERFLIES = [[148, 184, -1], [278, 236, 1], [196, 304, -1], [292, 486, 1]].map(([x, y, side], i) => ({
+].map((o, i) => ({ ...o, at: 2.25 + i * .07, ph: R() * 6.28, gl: Array.from({ length: 40 }, () => [rr(-1, 1), rr(-1, 1), R(), R() * 6.28]) }))
+  .filter((_, i) => [0, 1, 3, 4, 6, 7].includes(i));   // 10 → 6：两杯两菠萝 + 相机 + 单车徽章；水晶雪花去掉
+const BUTTERFLIES = [[148, 184, -1], [278, 236, 1], [196, 304, -1], [300, 418, 1]].map(([x, y, side], i) => ({
   x, y, sx: x + side * rr(150, 210), sy: y + rr(-70, 40), t0: 2.5 + i * .15, ph: R() * 6.28, rot: rr(-.4, .4), s: rr(1.9, 2.3),
-  gl: Array.from({ length: 16 }, () => [rr(-7, 7), rr(-6, 5), R() * 6.28]) }));
+  gl: Array.from({ length: 16 }, () => [rr(-7, 7), rr(-6, 5), R() * 6.28]) })).filter((_, i) => i === 1 || i === 2);   // 4 → 2
 const HIDE = TRINKETS.flatMap((o, i) => {
   const d = o.x > AX ? 1 : -1, out = [
     makeBranch([o.x - d * 22, o.y + 5], [o.x - d * 2, o.y + 12], [o.x - d * 11, o.y + 5], d, .95, o.y)];  // 从树干那侧伸出来，挡住靠里的下角
@@ -239,23 +295,19 @@ const GIFTS = [
   { x: 128, y: 552, w: 68, h: 48 }, { x: 196, y: 556, w: 50, h: 34 }, { x: 290, y: 552, w: 62, h: 54 },
 ].map((g, i) => ({ ...g, at: 1.7 + i * .1, gl: Array.from({ length: 140 }, () => [R(), R(), R(), R() * 6.28]) }));
 
-const FLOOR = Array.from({ length: 160 }, () => { const a = R() * 6.28, d = Math.sqrt(R()); return [AX + Math.cos(a) * d * 190, 556 + Math.sin(a) * d * 22, .3 + R() * .7, R() * 6.28]; });
-/* 光带：沿锥面螺旋上升（参考图 2） */
-const RIB = [];
-for (let i = 0; i <= 420; i++) {
-  const s = i / 420, y = 452 - 362 * s, th = Math.PI * 2 * 3.1 * s + .6;
-  RIB.push({ s, x: AX + (hwAt(y) * .98 + 6) * Math.sin(th), y: y + 10 * Math.cos(th) * (1 - s * .5), z: Math.cos(th) });
-}
-const RIB_START = 2.6, RIB_DUR = 1.4, STAR_AT = RIB_START + RIB_DUR;
+const FLOOR_Y = 512;                                 // 地面：贴着最低那圈枝梢（原 556 → 树和地面之间空出一截，像悬在半空）
+const FLOOR = Array.from({ length: 70 }, () => { const a = R() * 6.28, d = Math.sqrt(R()); return [AX + Math.cos(a) * d * 190, FLOOR_Y + Math.sin(a) * d * 22, .3 + R() * .7, R() * 6.28]; });
+// 12-01 Owen：螺旋上升的光带、从下往上扫的金光都撤掉（俗）。星在灯全亮之后（≈3.0 s）稳稳落上去
+const STAR_AT = 3.5;
 
 // 树上闪烁的金点
 const TW = [];
-for (let i = 0; i < 280; i++) { const y = rr(70, 480), x = AX + rr(-1, 1) * hwAt(y) * .98; if (!inCatZone(x, y)) TW.push({ x, y, ph: R() * 6.28, sp: rr(1.2, 3.5), s: rr(.6, 1.4) }); }
+for (let i = 0; i < 280; i++) { const keep = i % 5 < 2, y = rr(70, 480), x = AX + rr(-1, 1) * hwAt(y) * .98; const tw = { x, y, ph: R() * 6.28, sp: rr(1.2, 3.5), s: rr(.6, 1.4) }; if (keep && !inCatZone(x, y)) TW.push(tw); }   // 闪点 280 → ~110
 
 /* ═════════ 画布 ═════════ */
 const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
 let W = 0, H = 0, DPR = 1, K = 1, OX = 0, OY = 0;
-let hideCache = null, catCv = null, nestCache = null, cache = null, darkCache = null, lightMap = null, decoMap = null, decoCv = null, decoKeep = null, bloomCv = null, seatCache = null, frontCache = null, tmp = null, skyLayer = null;
+let hideCache = null, catCv = null, treeCv = null, nestCache = null, nestDark = null, cache = null, darkCache = null, lightMap = null, decoMap = null, decoCv = null, decoKeep = null, bloomCv = null, haloCache = null, wrapCache = null, seatCache = null, frontCache = null, tmp = null, skyLayer = null;
 const sprites = {};
 
 function treeCanvas(drawFn) {
@@ -267,16 +319,17 @@ function layout() {
   DPR = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight;
   cv.width = W * DPR; cv.height = H * DPR;
   const boxH = H * .96; K = boxH / 560;
-  OX = W / 2 - 200 * K; OY = H - boxH - H * .01;
+  OX = W / 2 - 200 * K; OY = H - FLOOR_Y * K - H * .05;   // 以地面对齐，不以画布底对齐
   for (const k in sprites) delete sprites[k];
-  cache = treeCanvas(g => {
-    // 暗部底色：柔边锥体，补上枝与枝之间的空
-    g.save(); g.filter = `blur(${(5 * K * DPR).toFixed(1)}px)`; g.fillStyle = "#0f2216";
-    g.beginPath(); g.moveTo(AX, 70);
+  const cone = blurCopy(treeCanvas(g => {           // 暗部底色：柔边锥体，补上枝与枝之间的空
+    g.fillStyle = "#0f2216"; g.beginPath(); g.moveTo(AX, 70);
     for (let y = 70; y <= 445; y += 5) g.lineTo(AX + hwAt(y) * .8, y);
     g.quadraticCurveTo(AX, 478, AX - hwAt(445) * .8, 445);
     for (let y = 445; y >= 70; y -= 5) g.lineTo(AX - hwAt(y) * .8, y);
-    g.fill(); g.restore();
+    g.fill();
+  }), 5 * K * DPR);
+  cache = treeCanvas(g => {
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(cone, 0, 0); g.restore();
     {                                                // 底层密针：树身里面也是针叶，不露黑洞
       const r = mulberry(77), pal = [...NEEDLE.back, ...NEEDLE.mid, NEEDLE.mid[0]];
       g.lineCap = "round";
@@ -337,7 +390,19 @@ function layout() {
   };
   darkCache = bake(treeCanvas(g => g.drawImage(cache, 0, 0, cache.width / (K * DPR), cache.height / (K * DPR))), amb);
   for (const c of [cache, seatCache, frontCache, hideCache]) bake(c, lightMap);
-  nestCache = null;
+  // 树脚：灯和主光都照不到下面一圈，越往下越沉进地上的影里 —— 不再是一条齐刷刷的亮边「浮」在桌面上
+  const sinkBase = c => { const g = c.getContext("2d"); g.save(); g.setTransform(K * DPR, 0, 0, K * DPR, 0, 0); g.globalCompositeOperation = "source-atop";
+    const lg = g.createLinearGradient(0, 410, 0, 548); lg.addColorStop(0, "rgba(4,9,12,0)"); lg.addColorStop(.55, "rgba(4,9,12,.38)"); lg.addColorStop(1, "rgba(4,9,12,.78)");
+    g.fillStyle = lg; g.fillRect(-50, 380, 500, 200); g.restore(); };
+  for (const c of [cache, darkCache, seatCache]) sinkBase(c);
+  const s = K * DPR, mkc = () => { const c = document.createElement("canvas"); c.width = cache.width; c.height = cache.height; return c; };
+  haloCache = blurCopy(cache, 26 * s);   // 树灯往周围空气里渗的光
+  wrapCache = mkc(); {                              // 轮廓那一圈针叶染上夜色（背景近似 = 毛玻璃上的深蓝那层）
+    const g = wrapCache.getContext("2d"); g.fillStyle = "rgb(16,24,44)"; g.fillRect(0, 0, wrapCache.width, wrapCache.height);
+    const soft = blurCopy(cache, 5 * s); g.globalCompositeOperation = "destination-out"; g.drawImage(soft, 0, 0); g.drawImage(soft, 0, 0);
+    g.globalCompositeOperation = "destination-in"; g.drawImage(cache, 0, 0);
+  }
+  nestCache = nestDark = null;
   tmp = document.createElement("canvas"); tmp.width = cache.width; tmp.height = cache.height;
 }
 
@@ -380,8 +445,6 @@ function flakeSprite(r, soft) {
   g.fillStyle = gr; g.beginPath(); g.arc(Rr, Rr, q, 0, 7); g.fill();
   return (sprites[key] = c);
 }
-const ribHead = t => easeInOut(prog(t, RIB_START, RIB_DUR));
-const ribPoint = s => RIB[Math.min(RIB.length - 1, Math.floor(s * (RIB.length - 1)))];
 const TREE_PTS = [];
 { const TR = mulberry(9); for (const b of BRANCHES) for (let k = 0; k < 4; k++) { const [x, y] = qpt(b, TR());
   TREE_PTS.push([x, y, TR() < .2 ? pick(TR, NEEDLE.gold) : TR() < .3 ? pick(TR, NEEDLE.frost) : pick(TR, NEEDLE.front)]); } }
@@ -395,16 +458,16 @@ function seedScreen() {                             // 满屏金色闪粉（静�
     g.beginPath(); g.arc(x * DPR, y * DPR, rp(.25, 1) * DPR, 0, 7); g.fill();
   }
   const bc = W / 2, area = Math.min(1.4, W * H / (1440 * 900));
-  bokeh = Array.from({ length: Math.round(42 * area) }, () => {
+  bokeh = Array.from({ length: Math.round(18 * area) }, () => {
     const side = Math.random() < .5 ? -1 : 1, d = rp(.16, .46);
-    return { x: bc + side * d * W, y: rp(H * .18, H * .9), r: rp(6, 28), a: rp(.1, .26), ph: rp(0, 6.28), vy: rp(-4, -1.5) };
+    return { x: bc + side * d * W, y: rp(H * .18, H * .9), r: rp(6, 28), a: rp(.05, .15), ph: rp(0, 6.28), vy: rp(-4, -1.5) };
   });
-  fgBokeh = Array.from({ length: Math.round(9 * area) }, (_, i) => {
+  fgBokeh = Array.from({ length: Math.round(4 * area) }, (_, i) => {
     const left = i % 2 === 0, x = left ? rp(-.04, .2) * W : rp(.8, 1.04) * W;
-    return { x, y: rp(H * .35, H * 1.02), r: rp(52, 120), a: rp(.08, .17), ph: rp(0, 6.28), vy: rp(-6, -2.5) };
+    return { x, y: rp(H * .35, H * 1.02), r: rp(52, 120), a: rp(.04, .09), ph: rp(0, 6.28), vy: rp(-6, -2.5) };
   });
   // 中景：树前面飘着的小颗虚焦金点（参考图 8 树周围那一圈）
-  for (let i = 0; i < Math.round(26 * area); i++) {
+  for (let i = 0; i < Math.round(10 * area); i++) {
     const a_ = rp(0, 6.28), d = Math.sqrt(rp(.15, 1));
     fgBokeh.push({ x: bc + Math.cos(a_) * d * W * .26, y: H * .52 + Math.sin(a_) * d * H * .42, r: rp(4, 12), a: rp(.22, .42), ph: rp(0, 6.28), vy: rp(-9, -4) });
   }
@@ -412,6 +475,7 @@ function seedScreen() {                             // 满屏金色闪粉（静�
 }
 
 function step(t, dt) {
+  stepFw(t, dt);
   const area = W * H / (1440 * 900), env = snowEnv(t);
   SNOW.forEach((L, li) => {
     let have = 0; for (const f of flakes) if (f.li === li && !f.dead) have++;
@@ -423,16 +487,14 @@ function step(t, dt) {
   for (const f of flakes) { if (f.dead) continue; f.y += f.v * dt; f.x += wv * f.L.depth * dt; if (f.y > H + 16 || f.x > W + 70) f.dead = true; }
   if (flakes.length > 900) flakes = flakes.filter(f => !f.dead);
 
-  const h = ribHead(t);
-  if (h > 0 && h < 1) for (let k = 0; k < 2; k++) { const p = ribPoint(h); sparks.push({ x: p.x, y: p.y, vx: rp(-18, 18), vy: rp(-22, 8), life: rp(.5, 1.1), age: 0, r: rp(.4, 1.3) }); }
-  if (t >= STAR_AT && t - dt < STAR_AT) for (let k = 0; k < 80; k++) {
-    const a = rp(0, 6.28), v = rp(25, 100);
+  if (t >= STAR_AT && t - dt < STAR_AT) for (let k = 0; k < 26; k++) {   // 星落定时散一小撮金粉（原 80 颗太像烟花）
+    const a = rp(0, 6.28), v = rp(14, 46);
     sparks.push({ x: AX, y: 56, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rp(.7, 1.6), age: 0, r: rp(.4, 1.6) });
   }
   for (const s of sparks) { s.age += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 14 * dt; s.vx *= .985; }
   sparks = sparks.filter(s => s.age < s.life);
 
-  if (t > 2.6 && t < 6.6 && dust.length < 110) for (let k = 0; k < 2; k++) {
+  if (t > 2.6 && t < 6.6 && dust.length < 36) for (let k = 0; k < 2; k++) {
     const y = rp(80, 480), x = AX + rp(-1.2, 1.2) * hwAt(y);
     dust.push({ x, y, vy: -rp(6, 14), ph: rp(0, 6.28), life: rp(2, 4), age: 0, r: rp(.4, 1) });
   }
@@ -514,7 +576,7 @@ function drawTreeTwinkles(g, t, a) {
     g.fillStyle = "#fffaf0"; g.beginPath(); g.arc(p.x, p.y, .45 * p.s, 0, 7); g.fill();
   }
   g.restore();
-  for (const p of TW) if (p.s > 1.25) { const v = Math.pow(Math.max(0, Math.sin(p.ph + t * p.sp)), 14); if (v > .3) sparkle4(g, p.x, p.y, 1.3, k * v); }
+  // 树上的十字星芒去掉：满树小十字闪光是 AI 圣诞图的标配
 }
 function drawPearls(g, t, a) {
   const sp = pearlSprite();
@@ -625,41 +687,21 @@ function drawGift(g, b, t, a) {
   g.restore();
   drawBow(g, { x: b.x + d * .2 * e, y: b.y - (h + d * .16) * e, s: .52 * e, rot: 0, at: -9, gl: b.gl.slice(0, 50).map(([x, y, s, q]) => [x * 60 - 30, y * 60 - 20, s, q]) }, t, ga);
 }
-function drawRibbon(g, t, front, a) {
-  const h = ribHead(t); if (h <= 0 || a <= 0) return;
-  const n = Math.floor(h * (RIB.length - 1)), shimmer = t > STAR_AT ? ((t - STAR_AT) * .4) % 1 : -1;
-  g.save(); g.globalCompositeOperation = "lighter"; g.lineCap = "round";
-  const strands = [[0, 0, "rgba(255,236,190,", .9], [2.2, .9, "rgba(255,205,110,", .5], [-2, 1.7, "rgba(255,250,235,", .35]];
-  for (const pass of [0, 1]) for (const [amp, ph, col, lw] of strands) {
-    g.lineWidth = pass ? lw : lw * 7; let open = false;
-    for (let i = 0; i <= n; i++) {
-      const b = RIB[i];
-      if ((b.z > 0) !== front) { if (open) { g.stroke(); open = false; } continue; }
-      const near = shimmer >= 0 ? Math.max(0, 1 - Math.abs(b.s - shimmer) * 7) : 0;
-      const base = (front ? .5 : .12) * (1 + near * 1.0) * a, yy = b.y + amp * Math.sin(b.s * 40 + ph);
-      if (!open || i % 12 === 0) { if (open) { g.lineTo(b.x, yy); g.stroke(); } g.strokeStyle = col + (pass ? base : base * .1).toFixed(3) + ")"; g.beginPath(); g.moveTo(b.x, yy); open = true; }
-      else g.lineTo(b.x, yy);
-    }
-    if (open) g.stroke();
-  }
-  if (h < 1) { const p = ribPoint(h); if ((p.z > 0) === front) putGlow(g, glow("255,226,160", .3), p.x, p.y, 14); }
-  g.restore();
-}
 // 树顶：八角水晶星 + 长光芒（参考图 3）
 function drawStar(g, t, a) {
   const p = prog(t, STAR_AT - .05, .55); if (p <= 0) return;
   const e = easeBack(p), sx = AX, sy = 56;
   const flare = (1 - easeOut(prog(t, STAR_AT, 1.4))) * 1.3 + .8 + .1 * Math.sin(t * 3);
   g.save(); g.globalCompositeOperation = "lighter";
-  g.globalAlpha = a * clamp(p * 2) * .55; putGlow(g, glow("255,214,140", .16), sx, sy, 75 * (.6 + .4 * flare));
+  g.globalAlpha = a * clamp(p * 2) * .32; putGlow(g, glow("255,214,140", .16), sx, sy, 40 * (.6 + .4 * flare));   // 星的光晕收小、收淡
   g.globalAlpha = a * clamp(p * 2);
   const ray = (ang, L, w) => {
     g.save(); g.translate(sx, sy); g.rotate(ang);
     const lg = g.createLinearGradient(0, 0, L, 0); lg.addColorStop(0, "rgba(255,246,220,.95)"); lg.addColorStop(.35, "rgba(255,226,160,.45)"); lg.addColorStop(1, "rgba(255,214,140,0)");
     g.fillStyle = lg; g.beginPath(); g.moveTo(0, -w); g.lineTo(L, 0); g.lineTo(0, w); g.fill(); g.restore();
   };
-  ray(-Math.PI / 2, 120 * flare * e, 1.4); ray(Math.PI / 2, 60 * flare * e, 1.2); ray(0, 70 * flare * e, 1.2); ray(Math.PI, 70 * flare * e, 1.2);
-  for (const q of [1, 3, 5, 7]) ray(q * Math.PI / 4, 26 * flare * e, .8);
+  ray(-Math.PI / 2, 42 * flare * e, 1.1); ray(Math.PI / 2, 24 * flare * e, 1); ray(0, 28 * flare * e, 1); ray(Math.PI, 28 * flare * e, 1);   // 光芒从 120 缩到 42：长十字星芒 = 镜头光斑贴图感
+  for (const q of [1, 3, 5, 7]) ray(q * Math.PI / 4, 10 * flare * e, .6);
   g.restore();
   g.save(); g.globalAlpha = a * clamp(p * 3); g.translate(sx, sy); g.scale(e, e);
   const pts = [];
@@ -688,20 +730,19 @@ const EYES = [
   { x0: 62, x1: 109, yT: 114, yB: 140, line: [[66, 121], [86, 136], [107, 127]] },
   { x0: 154, x1: 196, yT: 105, yB: 130, line: [[158, 121], [173, 130], [193, 112]] },
 ];
-function buildNest() {
-  const s = K * DPR, px = u => `${(u * s).toFixed(1)}px`;
-  const mask = treeCanvas(h => {                       // 要盖回去的区域：猫这一块，挖掉三个洞
-    h.filter = `blur(${px(2.5)})`; h.fillStyle = "#fff"; h.fillRect(CAT.x - 10, CAT.y - 8, CAT.w + 24, CAT_H + 16);
-    h.globalCompositeOperation = "destination-out"; h.filter = `blur(${px(.7)})`;
-    for (const poly of NEST_HOLES) { h.beginPath(); poly.forEach(([x, y], i) => h[i ? "lineTo" : "moveTo"](CAT.x + x * CAT_K, CAT.y + y * CAT_K)); h.closePath(); h.fill(); }
-  });
+function buildNest(src) {                             // src = 亮着的树（cache）或没开灯的树（darkCache）
+  const s = K * DPR;
+  const box = blurCopy(treeCanvas(h => { h.fillStyle = "#fff"; h.fillRect(CAT.x - 10, CAT.y - 8, CAT.w + 24, CAT_H + 16); }), 2.5 * s);
+  const holes = blurCopy(treeCanvas(h => { h.fillStyle = "#fff";
+    for (const poly of NEST_HOLES) { h.beginPath(); poly.forEach(([x, y], i) => h[i ? "lineTo" : "moveTo"](CAT.x + x * CAT_K, CAT.y + y * CAT_K)); h.closePath(); h.fill(); } }), .7 * s);
+  const mask = box; { const h = mask.getContext("2d"); h.globalCompositeOperation = "destination-out"; h.drawImage(holes, 0, 0); h.globalCompositeOperation = "source-over"; }   // 要盖回去的区域：猫这一块，挖掉洞
   const mk = () => { const c = document.createElement("canvas"); c.width = mask.width; c.height = mask.height; return [c, c.getContext("2d")]; };
   const [sh, sg] = mk();                               // 针叶压在猫身上的影：只落在猫身上，洞边一圈暗
-  sg.filter = `blur(${px(2.2)})`; sg.drawImage(mask, s * 1, s * 1.6); sg.filter = "none";
+  sg.drawImage(blurCopy(mask, 2.2 * s), s * 1, s * 1.6);
   sg.globalCompositeOperation = "source-in"; sg.fillStyle = "rgba(6,14,9,.72)"; sg.fillRect(0, 0, sh.width, sh.height);
   sg.globalCompositeOperation = "destination-in"; sg.setTransform(s, 0, 0, s, 0, 0);
   for (const im of [CATI.raw]) if (im) sg.drawImage(im, CAT.x, CAT.y, CAT.w, CAT_H);
-  const [tr, tg] = mk(); tg.drawImage(cache, 0, 0); tg.globalCompositeOperation = "destination-in"; tg.drawImage(mask, 0, 0);
+  const [tr, tg] = mk(); tg.drawImage(src, 0, 0); tg.globalCompositeOperation = "destination-in"; tg.drawImage(mask, 0, 0);
   const [out, og] = mk(); og.drawImage(sh, 0, 0); og.drawImage(tr, 0, 0);
   return out;
 }
@@ -711,7 +752,7 @@ function drawTail(g, t) {
   const sw = .1 * Math.sin(t * 1.25) + (t > 5.95 ? .28 * Math.sin((t - 5.95) * 8) * Math.exp(-(t - 5.95) * 2.2) : 0) + (t > 7.9 ? .22 * Math.sin((t - 7.9) * 8) * Math.exp(-(t - 7.9) * 2.2) : 0);
   g.save(); g.translate(CAT.x, CAT.y); g.scale(CAT_K, CAT_K);
   g.translate(452, 300); g.rotate(1.35 + sw); g.scale(1.4, 1.12); g.translate(-498, -190);
-  g.save(); g.filter = "blur(5px)"; g.globalAlpha = .3; g.translate(8, 10); g.drawImage(CATI.tailShadow, 0, 0); g.restore();
+  g.save(); g.globalAlpha = .3; g.translate(8, 10); g.drawImage(CATI.tailShadow, 0, 0); g.restore();   // 影子加载时已模糊
   g.drawImage(CATI.tail, 0, 0);
   g.restore();
 }
@@ -722,7 +763,7 @@ function drawCat(g, t, a) {
   const br = 1 + .008 * Math.sin(t * 2.3);                                    // 呼吸
   g.save(); g.translate(0, 340); g.scale(1, br); g.translate(0, -340);
   g.drawImage(CATI.body, 0, 0);
-  if (CATI.rim) { g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha = a * (.32 + .08 * Math.sin(t * 2.7)); g.filter = "blur(1.5px)"; g.drawImage(CATI.rim, 0, 0); g.restore(); }
+  if (CATI.rim) { g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha = a * (.32 + .08 * Math.sin(t * 2.7)); g.drawImage(CATI.rim, 0, 0); g.restore(); }
   const twA = prog(t, 6.25, .34), twB = prog(t, 8.2, .34), ew = x => x > 0 && x < 1 ? -.3 * Math.sin(x * Math.PI * 2) * (1 - x) : 0, er = ew(twA) + ew(twB);
   if (CATI.ear) { g.save(); g.translate(198, 52); g.rotate(er); g.translate(-198, -52); g.drawImage(CATI.ear, 0, 0); g.restore(); }
   const c = clamp(1 - easeInOut(prog(t, 4.9, .8)) + pulse(t, 5.75, .5) + pulse(t, 7.6, .55) + easeInOut(prog(t, 8.9, .5)));
@@ -740,6 +781,97 @@ function drawCat(g, t, a) {
     }
   });
   g.restore();
+  g.restore();
+}
+
+/* ═════════ Owen 画的小人物（doodles.js）：坐在树左边的地上，被树灯从右边照亮 ═════════
+   不做「贴纸白边」：贴纸边正是「贴上去」的感觉。改成按场景打光——右边（朝树）暖、亮，左边背光冷、暗；
+   朝树那一侧一道暖轮廓光；脚下接触影；灯没亮之前和树一样暗（同猫）。线条保留原笔迹，不重描。 */
+// 两版：color = 上色版（黑猫，默认）、line = 铅笔线稿版；`?kid=line` 切回线稿对比。
+// eyes：cx, cy, rx, ry（前两只是头顶小精灵的小眼睛，后两只是底下大眼）；lid：眨眼时眼皮从哪儿取色（眼睛旁边的身体）；
+// shut：合眼那道弯线的颜色；rim：朝树一侧轮廓光的强度（黑猫在深色背景上要靠它勾出轮廓）
+const KIDS = {
+  color: { src: "kidColor", W: 646, H: 670, rim: .7, shut: "rgb(246,240,222)", shutW: rx => rx * .17,
+           eyes: [[274, 93, 31, 37], [348, 96, 32, 36], [161, 299, 109, 131], [415, 298, 110, 133]],
+           lid: [[311, 52], [311, 52], [161, 156], [415, 153]] },
+  line:  { src: "kid", W: 376, H: 400, rim: .55, shut: "rgba(58,40,32,.85)", shutW: () => 3.4,
+           eyes: [[158.6, 52.3, 13.2, 18.0], [210.2, 54.1, 13.2, 18.6], [96, 174, 40, 55], [241, 175, 40, 54]],
+           lid: [[184, 36], [184, 36], [96, 112], [241, 114]] },
+};
+const KV = KIDS[new URLSearchParams(location.search).get("kid") === "line" ? "line" : "color"];
+const KID_W = KV.W, KID_H = KV.H, KID = { h: 80 }, KID_EYES = KV.eyes;
+KID.w = KID.h * KID_W / KID_H; KID.x = -52; KID.y = FLOOR_Y + 3 - KID.h;
+let kidImg = null, kidLid = [];
+function gradeDoodle(im, KID_W, KID_H, dir = 1, rimA = .55) {   // dir：树在它右边 = 1，左边 = -1
+  const c = document.createElement("canvas"); c.width = KID_W; c.height = KID_H; const g = c.getContext("2d");
+  g.drawImage(im, 0, 0, KID_W, KID_H);
+  g.globalCompositeOperation = "multiply";
+  const lg = dir > 0 ? g.createLinearGradient(0, 0, KID_W, 0) : g.createLinearGradient(KID_W, 0, 0, 0);
+  lg.addColorStop(0, "rgb(138,146,164)"); lg.addColorStop(.5, "rgb(212,206,196)"); lg.addColorStop(1, "rgb(255,238,214)");   // 不能乘太暖：Owen 画的是奶白，不是棕
+  g.fillStyle = lg; g.fillRect(0, 0, KID_W, KID_H);
+  const top = g.createLinearGradient(0, 0, 0, KID_H); top.addColorStop(0, "rgb(255,250,240)"); top.addColorStop(1, "rgb(196,190,184)");   // 下面更暗一点（地面方向）
+  g.fillStyle = top; g.fillRect(0, 0, KID_W, KID_H);
+  g.globalCompositeOperation = "destination-in"; g.drawImage(im, 0, 0, KID_W, KID_H);
+  const rim = document.createElement("canvas"); rim.width = KID_W; rim.height = KID_H; const rg = rim.getContext("2d");   // 朝树一侧的轮廓光
+  rg.drawImage(im, 0, 0, KID_W, KID_H); rg.globalCompositeOperation = "destination-out"; rg.drawImage(im, -4 * dir * KID_W / 155, KID_W / 155, KID_W, KID_H);
+  rg.globalCompositeOperation = "source-in"; rg.fillStyle = "rgb(255,196,120)"; rg.fillRect(0, 0, KID_W, KID_H);
+  g.globalCompositeOperation = "lighter"; g.globalAlpha = rimA; g.drawImage(blurCopy(rim, 1.5 * KID_W / 155), 0, 0); g.globalAlpha = 1;
+  g.globalCompositeOperation = "source-over";
+  return c;
+}
+const lidOf = (c, x, y) => { const d = c.getContext("2d").getImageData(x, y, 1, 1).data; return `rgb(${d[0]},${d[1]},${d[2]})`; };   // 眨眼时眼皮用身上的颜色
+const kidLoad = new Promise(res => { const im = new Image();
+  im.onload = () => { kidImg = gradeDoodle(im, KID_W, KID_H, 1, KV.rim); kidLid = KV.lid.map(([x, y]) => lidOf(kidImg, x, y)); res(); };
+  im.onerror = () => res();                       // 图坏了也要放行，不然整段动画卡在 Promise.all 不播
+  im.src = (window.DOODLE_SRC && window.DOODLE_SRC[KV.src]) || ""; if (!im.src) res(); });
+function drawKid(g, t, dk) {                       // g 在树坐标里
+  if (!kidImg) return;
+  const kc = scratch("kid", KID_W, KID_H), kg = kc.getContext("2d");
+  kg.setTransform(1, 0, 0, 1, 0, 0); kg.globalAlpha = 1; kg.globalCompositeOperation = "copy"; kg.drawImage(kidImg, 0, 0); kg.globalCompositeOperation = "source-over";
+  // 眨眼（Owen 12-01）：小精灵和底下大眼交替眨，最后一下一起；避开猫 5.75 / 7.6 的眨眼，9.65 树开始退场之前眨完
+  const both = pulse(t, 9.05, .34);
+  const cs = clamp(pulse(t, 6.2, .32) + pulse(t, 7.95, .32) + both), cb = clamp(pulse(t, 6.85, .34) + pulse(t, 8.45, .34) + both);
+  KID_EYES.forEach(([cx, cy, rx, ry], i) => {
+    const c = i < 2 ? cs : cb; if (c <= .02) return;
+    kg.save(); kg.beginPath(); kg.ellipse(cx, cy, rx + rx * .06 + 1, ry + ry * .06 + 1, 0, 0, 7); kg.clip();   // 稍大一圈，盖住眼圈外沿的描边
+    kg.fillStyle = kidLid[i]; kg.fillRect(cx - rx * 1.1, cy - ry * 1.1, rx * 2.2, ry * 2.2 * c); kg.restore();
+    if (c > .75) { kg.strokeStyle = KV.shut; kg.lineWidth = KV.shutW(rx); kg.lineCap = "round";
+      kg.beginPath(); kg.moveTo(cx - rx * .75, cy); kg.quadraticCurveTo(cx, cy + ry * .5, cx + rx * .75, cy); kg.stroke(); }
+  });
+  darken(kg, dk, KID_W, KID_H);
+  const fx = KID.x + KID.w * .5, fy = FLOOR_Y + 3;
+  g.save(); g.translate(fx, fy); g.scale(1, .16);                                   // 接触影
+  const sg = g.createRadialGradient(0, 0, 0, 0, 0, KID.w * .62); sg.addColorStop(0, "rgba(2,5,8,.55)"); sg.addColorStop(1, "rgba(2,5,8,0)");
+  g.fillStyle = sg; g.beginPath(); g.arc(0, 0, KID.w * .62, 0, 7); g.fill(); g.restore();
+  const br = 1 + .012 * Math.sin(t * 2.1);                                          // 呼吸
+  g.save(); g.translate(0, fy); g.scale(1, br); g.translate(0, -fy);
+  g.drawImage(kc, KID.x, KID.y, KID.w, KID.h); g.restore();
+}
+
+/* ═════════ 远处的烟花（默认关；?fw=1 或控制条「烟花 开」）═════════
+   只当远景：小、慢、淡、香槟色，三朵、在定格那几秒，画在树后面。不做满屏大烟花：圣诞不是放烟花的节日，满屏烟花也会把树盖掉 */
+const FW_SHOTS = [[6.3, .2, .2], [7.4, .79, .15], [8.7, .3, .1]];
+let fw = [];
+function stepFw(t, dt) {
+  if (document.body.dataset.fw !== "on") { fw = []; return; }
+  for (const [at, fx, fy] of FW_SHOTS) if (t >= at && t - dt < at) {
+    const x = fx * W, y = fy * H, n = 64, col = pick(P, ["255,228,176", "255,242,220", "246,208,150"]);
+    fw.push({ flash: true, x, y, age: 0, life: .35 });
+    for (let k = 0; k < n; k++) { const a = k / n * 6.283 + rp(-.05, .05), v = rp(34, 62);
+      fw.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: rp(1.5, 2.3), col }); }
+  }
+  for (const f of fw) { f.age += dt; if (f.flash) continue; f.vx *= .982; f.vy = f.vy * .982 + 16 * dt; f.x += f.vx * dt; f.y += f.vy * dt; }
+  fw = fw.filter(f => f.age < f.life);
+}
+function drawFw(g, a) {                             // g 在屏幕 CSS 像素坐标
+  if (!fw.length || a <= 0) return;
+  g.save(); g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+  for (const f of fw) {
+    const k = 1 - f.age / f.life;
+    if (f.flash) { g.globalAlpha = a * .22 * k; putGlow(g, glow("255,226,170", .3), f.x, f.y, 26); continue; }
+    g.globalAlpha = a * .5 * Math.pow(k, 1.6); g.strokeStyle = `rgb(${f.col})`; g.lineWidth = .9;
+    g.beginPath(); g.moveTo(f.x - f.vx * .09, f.y - f.vy * .09); g.lineTo(f.x, f.y); g.stroke();
+  }
   g.restore();
 }
 
@@ -870,9 +1002,15 @@ function drawBike(g, o, t, a) {
     g.fillStyle = pg; g.beginPath(); g.arc(px, py, .4, 0, 7); g.fill(); }
   g.fillStyle = "rgba(255,255,255,.55)"; g.beginPath(); g.ellipse(-3, -3.6, 2.2, .9, -.6, 0, 7); g.fill();   // 玻璃反光
   g.save(); g.translate(-.9, .3); g.scale(.62, .62);
-  g.shadowColor = "rgba(110,80,30,.55)"; g.shadowOffsetX = .25; g.shadowOffsetY = .35; g.shadowBlur = .4;   // 浮雕：金线下压一道影
+  // 浮雕：金线下压一道影。⚠️ 不用 ctx.shadow*：WebKit（软件里的 WKWebView）画带 shadow 的路径时不乘 globalAlpha，
+  //    挂件淡出到 0 了这辆单车还整个留在屏幕上（12-01 Owen 发现，Playwright WebKit 复现）。改成先手画一遍偏移的暗线
   const gold = (x0, x1) => goldGrad(g, x0, x1);
   g.lineCap = "round"; g.lineJoin = "round";
+  g.save(); g.translate(.25, .35); g.strokeStyle = "rgba(110,80,30,.45)";
+  g.lineWidth = 1.0; for (const wx of [-5, 5]) { g.beginPath(); g.arc(wx, 3, 3.6, 0, 7); g.stroke(); }
+  g.lineWidth = .8; g.beginPath(); g.moveTo(-5, 3); g.lineTo(0, 3); g.lineTo(-1.5, -1.8); g.lineTo(-5, 3);
+  g.moveTo(-1.5, -1.8); g.lineTo(3.2, -1.9); g.lineTo(0, 3); g.moveTo(3.2, -1.9); g.lineTo(5, 3);
+  g.moveTo(3.2, -1.9); g.lineTo(2.7, -3.5); g.quadraticCurveTo(3.4, -3.9, 4.2, -3.6); g.stroke(); g.restore();
   for (const wx of [-5, 5]) {                                               // 车轮：金圈、细辐条、闪粉
     g.strokeStyle = "rgba(255,226,160,.55)"; g.lineWidth = .14;
     for (let k = 0; k < 8; k++) { const an = k * Math.PI / 4 + t * .4; g.beginPath(); g.moveTo(wx, 3); g.lineTo(wx + Math.cos(an) * 3.3, 3 + Math.sin(an) * 3.3); g.stroke(); }
@@ -900,7 +1038,7 @@ function drawBike(g, o, t, a) {
   g.restore();
 }
 function drawTrinket(g, o, t, a) {
-  const p = prog(t, o.at, .45); if (p <= 0) return;
+  const p = prog(t, o.at, .45); if (p <= 0 || a <= .002) return;
   const e = easeBack(p), dt = Math.max(0, t - o.at), sw = o.rot + .08 * Math.sin(dt * 4.6 + o.ph) * Math.exp(-dt * 1.1) + .02 * Math.sin(t * 1.3 + o.ph);
   g.save(); g.globalAlpha = a * clamp(p * 2.5); const SC = 1.7;
   g.translate(o.x, o.y - 20); g.rotate(sw); g.scale(e * SC, e * SC);
@@ -934,66 +1072,69 @@ function render(t) {
   if (STARS) { ctx.globalAlpha = screenA * clamp(prog(t, .3, 1.5)); ctx.drawImage(skyLayer, 0, 0); ctx.globalAlpha = 1; }
   drawBokeh(ctx, t, screenA * clamp(prog(t, .8, 2)));
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawFw(ctx, screenA);
   if (STARS) for (const s of twinkles) { const v = Math.pow(Math.max(0, Math.sin(s.ph + t * s.sp)), 6); sparkle4(ctx, s.x, s.y, s.s, v * screenA * .9, 1.6); }
 
   const ax = OX + AX * K, ay = OY + 530 * K;
   const p = easeOut(prog(t, .25, 1.6)), sc = 1.05 - .05 * p, blur = 14 * (1 - p);   // 浮现：由虚到实，略微放大落定
   const treeAt = () => { ctx.setTransform(K * DPR, 0, 0, K * DPR, OX * DPR, OY * DPR); ctx.translate(AX, 530); ctx.scale(sc, sc); ctx.translate(-AX, -530); };
-  {                                               // 树后一圈暖光
-    const hA = (.07 * clamp(prog(t, 2.3, 1.2)) + .06 * pulse(t, STAR_AT, 1.6)) * alpha;
+  const lit = easeInOut(prog(t, 2.2, 1.0));          // 灯亮的进度：树、猫、渗光都跟它走
+  {                                               // 树后一圈很淡的暖晕（大范围，只是把空气染暖一点）
+    const hA = .045 * lit * alpha;
     if (hA > .005) { ctx.save(); ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = hA;
       ctx.translate(ax, OY + 300 * K); ctx.scale(1, 1.35); putGlow(ctx, glow("255,176,80", .35), 0, 0, 330 * K); ctx.restore(); }
   }
   treeAt();
+  {                                               // 树下的接触影：树冠底下最暗，往外淡开；先画，压在地面光下面
+    ctx.save(); ctx.globalAlpha = alpha * p; ctx.translate(AX, FLOOR_Y - 8); ctx.scale(1, .24);
+    const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, 200); sg.addColorStop(0, "rgba(2,5,8,.62)"); sg.addColorStop(.55, "rgba(2,5,8,.32)"); sg.addColorStop(1, "rgba(2,5,8,0)");
+    ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(0, 0, 200, 0, 7); ctx.fill(); ctx.restore();
+  }
   {                                               // 地面：树下一摊暖光和散落的金粉，礼物不再悬空
     const gA = alpha * p;
-    ctx.save(); ctx.globalAlpha = gA * .55; ctx.translate(AX, 556); ctx.scale(1, .16);
+    ctx.save(); ctx.globalAlpha = gA * .55; ctx.translate(AX, FLOOR_Y); ctx.scale(1, .16);
     const gg = ctx.createRadialGradient(0, 0, 0, 0, 0, 210); gg.addColorStop(0, "rgba(255,196,110,.55)"); gg.addColorStop(.5, "rgba(200,140,60,.18)"); gg.addColorStop(1, "rgba(200,140,60,0)");
     ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(0, 0, 210, 0, 7); ctx.fill(); ctx.restore();
     ctx.save(); ctx.globalCompositeOperation = "lighter";   // 地上倒映着下半棵树的灯（参考图 8）
     const rg = glow("255,196,110", .25);
-    for (const L of LIGHTS) { if (L.y < 360) continue; const lp = prog(t, L.on, .25); if (lp <= 0) continue;
-      ctx.globalAlpha = alpha * lp * .16 * (.7 + .3 * Math.sin(t * L.sp + L.ph)); putGlow(ctx, rg, L.x, 556 + (556 - L.y) * .3, 7 * L.s); }
+    for (const L of LIGHTS) { if (L.y < 380) continue; const lp = prog(t, L.on, .25); if (lp <= 0) continue;
+      ctx.globalAlpha = alpha * lp * .16 * (.7 + .3 * Math.sin(t * L.sp + L.ph)); putGlow(ctx, rg, L.x, FLOOR_Y + (FLOOR_Y - L.y) * .3, 7 * L.s); }
     for (const [fx, fy, fs, fp] of FLOOR) { ctx.globalAlpha = gA * (.2 + .6 * Math.pow(Math.max(0, Math.sin(fp + t * 2)), 6)); ctx.fillStyle = "#ffe2a0";
       ctx.beginPath(); ctx.arc(fx, fy, fs, 0, 7); ctx.fill(); }
     ctx.restore(); ctx.globalAlpha = 1;
   }
-  drawRibbon(ctx, t, false, alpha);
-  ctx.save();
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.translate(ax, ay); ctx.scale(sc, sc); ctx.translate(-ax, -ay);
-  ctx.globalAlpha = p * alpha;
-  if (blur > .3 || out > .01) ctx.filter = `blur(${(blur + out * 6).toFixed(1)}px)`;
-  ctx.drawImage(darkCache, 0, 0, cache.width, cache.height, OX, OY, cache.width / DPR, cache.height / DPR);
-  ctx.globalAlpha = p * alpha * easeInOut(prog(t, 2.2, 1.0));
-  ctx.drawImage(cache, 0, 0, cache.width, cache.height, OX, OY, cache.width / DPR, cache.height / DPR);
-  ctx.filter = "none";
-  const swp = prog(t, .7, 1.3);                   // 一道金光从下往上扫过树身
-  if (swp > 0 && swp < 1) {
-    const tg = tmp.getContext("2d"); tg.setTransform(1, 0, 0, 1, 0, 0); tg.globalCompositeOperation = "source-over";
-    tg.clearRect(0, 0, tmp.width, tmp.height); tg.drawImage(cache, 0, 0);
-    tg.globalCompositeOperation = "source-in";
-    const yc = tmp.height * (1 - swp), band = tmp.height * .1, lg = tg.createLinearGradient(0, yc - band, 0, yc + band);
-    lg.addColorStop(0, "rgba(255,214,130,0)"); lg.addColorStop(.5, "rgba(255,226,160,.85)"); lg.addColorStop(1, "rgba(255,214,130,0)");
-    tg.fillStyle = lg; tg.fillRect(0, 0, tmp.width, tmp.height);
-    ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = .5 * Math.sin(swp * Math.PI);
-    ctx.drawImage(tmp, 0, 0, tmp.width, tmp.height, OX, OY, tmp.width / DPR, tmp.height / DPR);
-    ctx.globalCompositeOperation = "source-over";
-  }
-  ctx.restore();
-
-  treeAt();
-  const catA = clamp(prog(t, 1.2, .8)) * (1 - easeInOut(prog(t, 6.55 + HOLD, .4)));   // 猫在树吹散前先淡出，不会留一块清晰的贴片
-  if (catA > 0) {                                  // 猫 + 盖回去的树先画到一张图上，再整体淡入淡出，半透明时身体不会透出来
+  // 树 + 猫先不透明地合成到一张图上，再整体淡入淡出 / 虚化：半透明时猫那块不会比周围的树更实（不会露出一个方块）
+  if (!treeCv || treeCv.width !== cv.width || treeCv.height !== cv.height) { treeCv = document.createElement("canvas"); treeCv.width = cv.width; treeCv.height = cv.height; }
+  const tg = treeCv.getContext("2d"); tg.setTransform(1, 0, 0, 1, 0, 0); tg.clearRect(0, 0, treeCv.width, treeCv.height);
+  tg.setTransform(DPR, 0, 0, DPR, 0, 0); tg.translate(ax, ay); tg.scale(sc, sc); tg.translate(-ax, -ay);
+  const blit = (c, al) => { tg.globalAlpha = al; tg.drawImage(c, 0, 0, cache.width, cache.height, OX, OY, cache.width / DPR, cache.height / DPR); };
+  blit(darkCache, 1); blit(cache, lit); blit(wrapCache, .55);
+  // 猫就睡在树里：和树一起浮现、一起退场（12-01 Owen：原来 1.2 s 先亮、退场又比树早 0.2 s，像单独贴上去的）
+  // 它身边那几颗灯（≈2.6 s）亮起来时才看清；退场和挂件一起、比树先走完，树虚掉时不会剩一张清楚的猫脸
+  const catIn = easeInOut(prog(t, 2.3, 1.0)) * (1 - easeIn(prog(t, 6.65 + HOLD, .8)));
+  if (catIn > 0) {
     if (!catCv || catCv.width !== cv.width || catCv.height !== cv.height) { catCv = document.createElement("canvas"); catCv.width = cv.width; catCv.height = cv.height; }
-    const cg = catCv.getContext("2d"); cg.setTransform(1, 0, 0, 1, 0, 0); cg.clearRect(0, 0, catCv.width, catCv.height); cg.setTransform(ctx.getTransform());
-    const layer = c => cg.drawImage(c, 0, 0, c.width / (K * DPR), c.height / (K * DPR));
-    layer(seatCache); cg.filter = "brightness(.74) saturate(.92)"; drawCat(cg, t, 1); cg.filter = "none";
-    if (!nestCache && CATI.raw) nestCache = buildNest();
-    if (nestCache) layer(nestCache);
-    cg.filter = "brightness(.74) saturate(.92)"; drawTail(cg, t); cg.filter = "none";
-    layer(frontCache);
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = catA; ctx.drawImage(catCv, 0, 0); ctx.restore();
+    const cg = catCv.getContext("2d"); cg.setTransform(1, 0, 0, 1, 0, 0); cg.clearRect(0, 0, catCv.width, catCv.height); cg.setTransform(tg.getTransform());
+    const layer = c => cg.drawImage(c, 0, 0, c.width, c.height, OX, OY, c.width / DPR, c.height / DPR);
+    // 灯没亮时猫和身边的小枝跟着暗（亮度 ×0.34 ≈ darkCache 对 cache 的比），盖回去的那块树用暗 / 亮两版交叉淡，和周围的树一个色
+    const dk = .66 * (1 - lit), CW = catCv.width, CH = catCv.height;   // 压暗量：灯没亮时 ×0.34（≈ darkCache 对 cache 的比）
+    const catAt = () => { cg.setTransform(K * DPR, 0, 0, K * DPR, OX * DPR, OY * DPR); cg.translate(AX, 530); cg.scale(sc, sc); cg.translate(-AX, -530); };
+    layer(seatCache); catAt(); drawCat(cg, t, 1); darken(cg, dk, CW, CH); cg.setTransform(tg.getTransform());   // 先把底下这几层压暗
+    if (!nestCache && CATI.raw) { nestCache = buildNest(cache); nestDark = buildNest(darkCache); }
+    if (nestCache) { layer(nestDark); cg.globalAlpha = lit; layer(nestCache); cg.globalAlpha = 1; }
+    const top = scratch("catTop", CW, CH), pg = top.getContext("2d"); pg.setTransform(1, 0, 0, 1, 0, 0); pg.clearRect(0, 0, CW, CH);   // 尾巴和挡在前面的小枝另画一层再压暗，不压到窝
+    { pg.setTransform(K * DPR, 0, 0, K * DPR, OX * DPR, OY * DPR); pg.translate(AX, 530); pg.scale(sc, sc); pg.translate(-AX, -530); drawTail(pg, t);
+      pg.setTransform(tg.getTransform()); pg.drawImage(frontCache, 0, 0, frontCache.width, frontCache.height, OX, OY, frontCache.width / DPR, frontCache.height / DPR);
+      darken(pg, dk, CW, CH); cg.save(); cg.setTransform(1, 0, 0, 1, 0, 0); cg.drawImage(top, 0, 0); cg.restore(); }
+    tg.save(); tg.setTransform(1, 0, 0, 1, 0, 0); tg.globalAlpha = catIn; tg.drawImage(catCv, 0, 0); tg.restore();
   }
+  tg.save(); tg.setTransform(K * DPR, 0, 0, K * DPR, OX * DPR, OY * DPR); tg.translate(AX, 530); tg.scale(sc, sc); tg.translate(-AX, -530);
+  tg.globalAlpha = 1; drawKid(tg, t, .66 * (1 - lit)); tg.restore();
+  tg.globalCompositeOperation = "destination-over"; blit(haloCache, lit * .2); tg.globalCompositeOperation = "source-over"; tg.globalAlpha = 1;   // 渗光垫在树后面
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = p * alpha;
+  const br = (blur + out * 6) * DPR;
+  ctx.drawImage(br > .6 ? blurTo(treeCv, br, "tree") : treeCv, 0, 0); ctx.restore();
+  treeAt();
   // 退场时挂件比树早一点、快一点淡掉，不会出现「树虚了、挂件还清清楚楚浮在上面」
   const deco = 1 - easeIn(prog(t, 6.6 + HOLD, .75));
   drawTreeTwinkles(ctx, t, alpha);
@@ -1018,7 +1159,6 @@ function render(t) {
   // 挡挂件的小枝已经烘过光照（同树），不再乘第二次；但蝴蝶结要在它们上面 → 蝴蝶结之外的挂件被枝挡住
   ctx.globalAlpha = deco * clamp(prog(t, 2.2, .6)); ctx.drawImage(hideCache, 0, 0, hideCache.width / (K * DPR), hideCache.height / (K * DPR)); ctx.globalAlpha = 1;
   // 礼物盒已去掉（Owen 11-29）
-  drawRibbon(ctx, t, true, alpha);
   drawStar(ctx, t, alpha);
   ctx.save(); ctx.globalCompositeOperation = "lighter";
   for (const s of sparks) { ctx.globalAlpha = (1 - s.age / s.life) * .95; ctx.fillStyle = s.r > 1 ? "#fff3cf" : "#ffd77a"; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill(); }
@@ -1041,18 +1181,22 @@ function render(t) {
   {                                                // 泛光：镜头里所有亮的东西都会往外渗一点，越亮渗得越明显（Jimenez：不设阈值、低比例混合）
     const bw = Math.max(1, cv.width >> 3), bh = Math.max(1, cv.height >> 3);
     if (!bloomCv || bloomCv.width !== bw || bloomCv.height !== bh) { bloomCv = document.createElement("canvas"); bloomCv.width = bw; bloomCv.height = bh; }
-    const bg = bloomCv.getContext("2d"); bg.clearRect(0, 0, bw, bh); bg.filter = "blur(3px)"; bg.drawImage(cv, 0, 0, bw, bh); bg.filter = "none";
-    ctx.save(); ctx.globalCompositeOperation = "screen"; ctx.globalAlpha = .16;   // ⚠️ 别设 imageSmoothingQuality=high：会留在 ctx 上，之后每次缩放贴图都变慢（实测 16.7→50 ms/帧）
-    ctx.drawImage(bloomCv, 0, 0, cv.width, cv.height); ctx.restore();
+    const bg = bloomCv.getContext("2d"); bg.globalCompositeOperation = "copy"; bg.drawImage(cv, 0, 0, bw, bh); bg.globalCompositeOperation = "source-over";
+    ctx.save(); ctx.globalCompositeOperation = "screen"; ctx.globalAlpha = .11;   // ⚠️ 别设 imageSmoothingQuality=high：会留在 ctx 上，之后每次缩放贴图都变慢（实测 16.7→50 ms/帧）
+    ctx.drawImage(blurTo(bloomCv, 3, "bloom"), 0, 0, cv.width, cv.height); ctx.restore();
   }
 }
 
 /* ═════════ 主循环 / 控制条 ═════════ */
 const tc = document.getElementById("tc");
 let start = null, last = 0, raf = 0;
-function reset() { flakes = []; sparks = []; dust = []; bits = []; P = mulberry(2026); layout(); seedScreen(); }
+function reset() { flakes = []; sparks = []; dust = []; bits = []; fw = []; P = mulberry(2026); layout(); seedScreen(); }
 // 告诉软件（WKWebView 的 messageHandler「cl」）：开始 / 整屏开始淡出 / 播完。浏览器里打开时什么也不做
-function notify(m) { try { window.webkit.messageHandlers.cl.postMessage(m); } catch (e) { /* 不在软件里 */ } }
+function notify(m) {
+  try { window.webkit.messageHandlers.cl.postMessage(m); return; } catch (e) { /* 不在软件里 */ }
+  // 网页版：嵌在 class.bldcam.page 门面的 iframe 里（web/src/lib/ui/XmasIntro.svelte），同源，走 postMessage
+  try { if (parent !== window) parent.postMessage({ clXmas: m }, location.origin); } catch (e) { /* 单独打开 */ }
+}
 let sentFade = false;
 function frame(now) {
   if (start === null) { start = now; last = now; }
@@ -1078,7 +1222,7 @@ function group(attr) {
     document.querySelectorAll(`#bar [data-${attr}]`).forEach(x => x.setAttribute("aria-pressed", x === b));
   });
 }
-group("bg"); group("mode"); group("stars");
+group("bg"); group("mode"); group("stars"); group("fw");
 const frostEl = document.getElementById("frost");
 document.getElementById("replay").onclick = play;
 addEventListener("resize", () => { layout(); seedScreen(); });
@@ -1086,10 +1230,10 @@ addEventListener("resize", () => { layout(); seedScreen(); });
 const q = new URLSearchParams(location.search);
 if (q.get("desk")) document.body.style.setProperty("--desk", `url("${q.get("desk")}")`);
 if (q.get("night") === "off") q.set("mode", "clear");
-for (const k of ["bg", "mode", "stars"]) if (q.get(k)) document.querySelector(`#bar [data-${k}="${q.get(k)}"]`)?.click();
+for (const k of ["bg", "mode", "stars", "fw"]) if (q.get(k)) document.querySelector(`#bar [data-${k}="${q.get(k)}"]`)?.click();
 if (q.get("hidebar") || q.get("app")) document.getElementById("bar").style.display = "none";
 if (q.get("app")) { document.body.dataset.app = "1"; document.body.dataset.bg = "none"; }
-catLoad.then(() => { if (q.has("t")) freezeAt(parseFloat(q.get("t"))); else play(); });
+Promise.all([catLoad, kidLoad]).then(() => { if (q.has("t")) freezeAt(parseFloat(q.get("t"))); else play(); });
 </script>
 </body>
 </html>

@@ -787,7 +787,7 @@ function drawCat(g, t, a) {
 /* ═════════ Owen 画的小人物（doodles.js）：坐在树左边的地上，被树灯从右边照亮 ═════════
    不做「贴纸白边」：贴纸边正是「贴上去」的感觉。改成按场景打光——右边（朝树）暖、亮，左边背光冷、暗；
    朝树那一侧一道暖轮廓光；脚下接触影；灯没亮之前和树一样暗（同猫）。线条保留原笔迹，不重描。 */
-// 两版：color = 上色版（黑猫，默认）、line = 铅笔线稿版；`?kid=line` 切回线稿对比。
+// 两版：line = 铅笔线稿版（默认，Owen 12-01 定）、color = 上色版（黑猫）；`?kid=color` 看上色版。
 // eyes：cx, cy, rx, ry（前两只是头顶小精灵的小眼睛，后两只是底下大眼）；lid：眨眼时眼皮从哪儿取色（眼睛旁边的身体）；
 // shut：合眼那道弯线的颜色；rim：朝树一侧轮廓光的强度（黑猫在深色背景上要靠它勾出轮廓）
 const KIDS = {
@@ -798,7 +798,7 @@ const KIDS = {
            eyes: [[158.6, 52.3, 13.2, 18.0], [210.2, 54.1, 13.2, 18.6], [96, 174, 40, 55], [241, 175, 40, 54]],
            lid: [[184, 36], [184, 36], [96, 112], [241, 114]] },
 };
-const KV = KIDS[new URLSearchParams(location.search).get("kid") === "line" ? "line" : "color"];
+const KV = KIDS[new URLSearchParams(location.search).get("kid") === "color" ? "color" : "line"];   // 默认线稿版（Owen 12-01 定）
 const KID_W = KV.W, KID_H = KV.H, KID = { h: 80 }, KID_EYES = KV.eyes;
 KID.w = KID.h * KID_W / KID_H; KID.x = -52; KID.y = FLOOR_Y + 3 - KID.h;
 let kidImg = null, kidLid = [];

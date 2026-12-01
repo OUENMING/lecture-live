@@ -38,7 +38,9 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 			// 纯静态产物；未预渲染的路由由 200.html 兜底（wrangler 的 SPA 模式）
-			adapter: adapter({ fallback: '200.html' })
+			adapter: adapter({ fallback: '200.html' }),
+			// 每分钟看一眼 /_app/version.json：发了新版，开着的页面（包括正在上课的）出一条「刷新一下」（lib/ui/UpdateBar.svelte）
+			version: { pollInterval: 60_000 }
 		})
 	]
 });

@@ -3,6 +3,7 @@
 	import { onNavigate } from '$app/navigation';
 	import type { LayoutProps } from './$types';
 	import XmasIntro from '#lib/ui/XmasIntro.svelte';
+	import UpdateBar from '#lib/ui/UpdateBar.svelte';
 
 	let { children }: LayoutProps = $props();
 
@@ -24,3 +25,4 @@
 
 {@render children()}
 <XmasIntro />
+<UpdateBar />

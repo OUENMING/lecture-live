@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { playXmas, replayOk } from '#lib/ui/XmasIntro.svelte';
 	let { current = '' }: { current?: '' | 'about' | 'after' } = $props();
+	const tree = replayOk(); // 圣诞季才有 🎄（点了重播开场动画，同桌面标题行那颗）
 </script>
 
 <header class="top">
@@ -12,6 +14,15 @@
 		<a href="/about" aria-current={current === 'about' ? 'page' : undefined}>功能介绍</a>
 		<a href="/about#mac" class="mac">Mac 桌面版<span class="rec">推荐</span></a>
 		<span class="links">
+			{#if tree}
+				<button type="button" class="icon" onclick={playXmas} aria-label="重播圣诞动画" title="重播圣诞动画">
+					<svg viewBox="0 0 24 24" aria-hidden="true"
+						><path d="M12 3.2l1 1.9 2.1.3-1.5 1.5.4 2.1-2-1-2 1 .4-2.1-1.5-1.5 2.1-.3z" /><path
+							d="M12 9.5l-4.2 4.6h2.3L6.5 18h11l-3.6-3.9h2.3z"
+						/><path d="M12 18v2.6" /></svg
+					>
+				</button>
+			{/if}
 			<a class="icon" href="https://bldcam.page" target="_blank" rel="noopener" aria-label="菠萝丁的摄影集" title="菠萝丁的摄影集">
 				<svg viewBox="0 0 24 24" aria-hidden="true"
 					><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.2l1.4-2h5.8l1.4 2h2.2A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z" /><circle
@@ -74,6 +85,13 @@
 		place-items: center;
 		border-radius: var(--radius-xs);
 	}
+	button.icon {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ink-2);
+		cursor: pointer;
+	}
 	.icon:hover {
 		background: var(--paper-2);
 	}
@@ -102,6 +120,7 @@
 		color: var(--ink);
 	}
 	nav a:focus-visible,
+	button.icon:focus-visible,
 	.mark:focus-visible {
 		outline: 2px solid var(--ink);
 		outline-offset: 4px;

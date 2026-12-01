@@ -605,8 +605,8 @@
 		margin: 0 calc(var(--gutter) * -1);
 		padding: 10px var(--gutter);
 		background: oklch(from var(--paper) l c h / 0.86);
+		-webkit-backdrop-filter: blur(16px) saturate(1.2); /* 先 -webkit- 后标准：压缩只留后写的那条（12-01） */
 		backdrop-filter: blur(16px) saturate(1.2);
-		-webkit-backdrop-filter: blur(16px) saturate(1.2);
 		border-bottom: 1px solid var(--rule);
 	}
 	.views {

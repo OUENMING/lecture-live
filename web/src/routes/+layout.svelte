@@ -2,6 +2,7 @@
 	import './layout.css';
 	import { onNavigate } from '$app/navigation';
 	import type { LayoutProps } from './$types';
+	import XmasIntro from '#lib/ui/XmasIntro.svelte';
 
 	let { children }: LayoutProps = $props();
 
@@ -22,3 +23,4 @@
 </svelte:head>
 
 {@render children()}
+<XmasIntro />

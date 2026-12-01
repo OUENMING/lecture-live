@@ -1,0 +1,133 @@
+<script lang="ts" module>
+	// 圣诞开场动画（网页版）：和桌面同一份页面（`xmas/page/`，build 前 sync-xmas.mjs 拷进 static/xmas/），
+	// 门面上每天第一次打开自动播一遍；SiteHeader 的 🎄 点了重播。窗口同桌面 `xmas/__init__.py`。
+	export const XMAS_FIRST = '2026-11-30';
+	export const XMAS_LAST = '2026-12-10'; // 自动播到这天
+	export const XMAS_REPLAY_LAST = '2026-12-26'; // 🎄 留到这天
+	const KEY = 'cl.xmas.played';
+
+	export function today(): string {
+		const d = new Date();
+		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+	}
+	export const replayOk = (): boolean => today() >= XMAS_FIRST && today() <= XMAS_REPLAY_LAST;
+
+	/** 今天该不该自动播：窗口内、今天没播过、没开「减少动态效果」。判了就记下（宁可少播，不反复弹，同桌面）。 */
+	function shouldAuto(): boolean {
+		const d = today();
+		if (d < XMAS_FIRST || d > XMAS_LAST) return false;
+		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+		try {
+			if (localStorage.getItem(KEY) === d) return false;
+			localStorage.setItem(KEY, d);
+		} catch {
+			return false; // 存不了就不自动播，免得每次刷新都弹
+		}
+		return true;
+	}
+
+	let open = $state(false);
+	export const playXmas = (): void => {
+		open = true;
+	};
+	export function autoXmas(): void {
+		if (shouldAuto()) open = true;
+	}
+	export const xmas = {
+		get open() {
+			return open;
+		},
+		close() {
+			open = false;
+		}
+	};
+</script>
+
+<script lang="ts">
+	// 叠在页面最上面：底下一层毛玻璃（桌面版是系统 NSVisualEffectView，这里用 backdrop-filter），中间 iframe 透明画布，
+	// 最上一层透明接点击。页面发 start / fadeout / end（postMessage）→ 毛玻璃淡入 / 淡出 / 整层拿掉。
+	// 点任意处或按 Esc = 跳到退场（同桌面）。20 s 兜底拿掉（正常 11.6 s 播完）。
+	let frame = $state<HTMLIFrameElement | null>(null);
+	let shown = $state(false);
+
+	$effect(() => {
+		if (!xmas.open) return;
+		shown = false;
+		const onMsg = (e: MessageEvent) => {
+			if (e.origin !== location.origin || e.source !== frame?.contentWindow) return;
+			const m = (e.data as { clXmas?: string } | null)?.clXmas;
+			if (m === 'start') shown = true;
+			else if (m === 'fadeout') shown = false;
+			else if (m === 'end') xmas.close();
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') skip();
+		};
+		addEventListener('message', onMsg);
+		addEventListener('keydown', onKey);
+		const dog = setTimeout(() => xmas.close(), 20_000);
+		return () => {
+			removeEventListener('message', onMsg);
+			removeEventListener('keydown', onKey);
+			clearTimeout(dog);
+		};
+	});
+
+	function skip() {
+		try {
+			(frame?.contentWindow as (Window & { clSkip?: () => void }) | null)?.clSkip?.();
+		} catch {
+			xmas.close();
+		}
+	}
+</script>
+
+{#if xmas.open}
+	<div class="xmas" role="presentation">
+		<div class="frost" class:on={shown}></div>
+		<iframe bind:this={frame} src="/xmas/index.html?app=1" title="圣诞开场动画" tabindex="-1"></iframe>
+		<button type="button" class="catch" aria-label="跳过圣诞动画" onclick={skip}></button>
+	</div>
+{/if}
+
+<style>
+	.xmas {
+		position: fixed;
+		inset: 0;
+		z-index: 100;
+	}
+	.frost {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		/* ⚠️ 先写 -webkit- 再写不带前缀的：构建的 CSS 压缩把这两条当同一属性、只留后写的那条；
+		   反过来写会只剩 -webkit-，Chrome / Edge 没有虚化（12-01 实测） */
+		-webkit-backdrop-filter: blur(48px) saturate(1.25) brightness(0.55);
+		backdrop-filter: blur(48px) saturate(1.25) brightness(0.55);
+		background: oklch(0.18 0.03 265 / 0.35);
+		transition: opacity 1s var(--ease);
+	}
+	.frost.on {
+		opacity: 1;
+	}
+	iframe {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		border: 0;
+		background: transparent;
+		color-scheme: normal;
+	}
+	.catch {
+		position: absolute;
+		inset: 0;
+		border: 0;
+		padding: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+	.catch:focus-visible {
+		outline: none;
+	}
+</style>

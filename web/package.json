@@ -10,7 +10,7 @@
 	"scripts": {
 		"dev": "vite dev",
 		"vendor": "node scripts/vendor-fetch.mjs",
-		"prebuild": "npm run vendor",
+		"prebuild": "npm run vendor && node scripts/sync-xmas.mjs",
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",

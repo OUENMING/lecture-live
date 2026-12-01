@@ -46,6 +46,11 @@ fi
 
 # ---- 发版 ----
 cd "$HERE"
+# 门面那段真课回放不进仓库（.gitignore /static/demo/），换了工作目录就会漏：11-22 ~ 12-01 线上首页字幕一直不动，
+# 因为 /demo/replay.json 被 SPA 回退成了 index.html。缺了就不发。
+if [ ! -s static/demo/replay.json ]; then
+	echo "publish: 缺 static/demo/replay.json（首页回放，不进仓库）——从上一版或 lecture-live-web 拷过来再发" >&2; exit 1
+fi
 export CL_GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null)$(git diff --quiet 2>/dev/null || echo +dirty)"   # 进遥测的构建号（vite.config buildId）
 run npm run build
 
@@ -67,6 +72,13 @@ fi
 run rsync -az --delete --human-readable --stats \
 	--exclude '/sessions/' --exclude '/.git' \
 	build/ "$HOST:$tmp/"
+
+# 正在上课的网页不受打扰（Owen 12-01：「网页端有人在上课」）：已打开的页面不会自动刷新，继续跑旧 JS；
+# 但它之后按需加载的分块（下课跳课后页等）文件名带旧哈希 —— 把上一版的 /_app/immutable/ 并进新版（不覆盖），
+# 旧页面要的分块都还在。文件名带内容哈希，新旧不会撞名；每版只多几百 KB。
+if [ "$dry" = 0 ] && [ -n "${cur:-}" ]; then
+	ssh "$HOST" "test -d $cur/_app/immutable && cp -an $cur/_app/immutable/. $tmp/_app/immutable/ || true"
+fi
 
 # 原子切版
 run ssh "$HOST" "ln -sfn $tmp $ROOT/current.tmp && mv -Tf $ROOT/current.tmp $ROOT/current"

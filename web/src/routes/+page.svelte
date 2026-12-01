@@ -6,6 +6,8 @@
 	import DemoSlides from '#lib/demo/DemoSlides.svelte';
 	import Stream from '#lib/ui/Stream.svelte';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
+	import WhatsNew from '#lib/ui/WhatsNew.svelte';
+	import { autoXmas } from '#lib/ui/XmasIntro.svelte';
 	import { demo, startDemo } from '#lib/demo/player.svelte.ts';
 	import {
 		browserVerdict,
@@ -131,6 +133,7 @@
 		needPass = !hasPass();
 		share = shareEnabled();
 		startDemo();
+		autoXmas(); // 圣诞季每天第一次打开门面播一遍（同桌面开课面板）
 		// 术语以云端为准：换电脑、清过浏览器也找得回来（通行码就是账号）
 		if (!needPass) {
 			void retryPendingTerms(api).catch(() => {});
@@ -224,6 +227,7 @@
 		</section>
 
 		<aside class="act">
+			<WhatsNew />
 			{#if verdict === 'mobile'}
 				<div class="notice" role="status">
 					<strong>请在电脑上打开</strong>
@@ -433,8 +437,8 @@
 		background:
 			linear-gradient(180deg, oklch(1 0 0 / 0.055), transparent 38%),
 			oklch(0.16 0.003 60 / 0.86);
+		-webkit-backdrop-filter: blur(24px) saturate(1.2); /* 先 -webkit- 后标准：压缩只留后写的那条（12-01） */
 		backdrop-filter: blur(24px) saturate(1.2);
-		-webkit-backdrop-filter: blur(24px) saturate(1.2);
 		box-shadow:
 			inset 0 1px 0 oklch(1 0 0 / 0.12),
 			inset 0 0 0 1px var(--glass-line),

@@ -10,6 +10,7 @@
 //     后台页签的 AudioWorklet 不受定时器节流，帧照常来，所以断档就是睡了或麦克风死了）；
 //   · 或者离开期间**一个新字都没出**（没在上课了）。
 // 离开期间字幕在涨 → 不问（课还在上）。安静 + 后台更久的情况由 autoend 的 hidden 判据兜底。
+// ⭐ 置顶小窗开着（2026-11-30）：主页面「藏起来」只是因为学生在盯小窗 —— 人一直在，只认「睡过」。
 
 export interface BackAskOpts {
 	now?: () => number;
@@ -20,12 +21,12 @@ export interface BackAskOpts {
 }
 
 export type BackVerdict =
-	| { ask: false; why: 'short' | 'text-flowing' }
+	| { ask: false; why: 'short' | 'text-flowing' | 'pip' }
 	| { ask: true; why: 'slept' | 'no-text'; awayS: number };
 
 export interface BackAsk {
-	/** 每个音频帧调一次（帧节拍里调，和 autoend 同一处） */
-	frame(text: number): void;
+	/** 每个音频帧调一次（帧节拍里调，和 autoend 同一处）；`pip` = 置顶小窗此刻开着 */
+	frame(text: number, pip?: boolean): void;
 	/** 页签藏起来 */
 	hidden(): void;
 	/** 页签回来：结账，说要不要问 */
@@ -42,11 +43,13 @@ export function createBackAsk(opts: BackAskOpts = {}): BackAsk {
 	let hiddenAt: number | null = null;
 	let maxGap = 0;
 	let textMoved = false;
+	let pipAway = false;
 
 	return {
-		frame(text) {
+		frame(text, pip = false) {
 			const t = now();
 			if (hiddenAt !== null) {
+				if (pip) pipAway = true;
 				// 离开期间：第一帧对齐到离开时刻（离开前最后一帧可能早于 hiddenAt）
 				const prev = lastFrameAt === null ? hiddenAt : Math.max(lastFrameAt, hiddenAt);
 				maxGap = Math.max(maxGap, t - prev);
@@ -60,6 +63,7 @@ export function createBackAsk(opts: BackAskOpts = {}): BackAsk {
 			hiddenAt = now();
 			maxGap = 0;
 			textMoved = false;
+			pipAway = false;
 		},
 		shown() {
 			const t = now();
@@ -73,6 +77,7 @@ export function createBackAsk(opts: BackAskOpts = {}): BackAsk {
 			const gap = Math.max(maxGap, tailGap);
 			const awayS = Math.round(away / 1000);
 			if (gap >= sleepGapMs) return { ask: true, why: 'slept', awayS };
+			if (pipAway) return { ask: false, why: 'pip' };
 			if (!textMoved) return { ask: true, why: 'no-text', awayS };
 			return { ask: false, why: 'text-flowing' };
 		}

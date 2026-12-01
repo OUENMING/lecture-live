@@ -7,7 +7,15 @@
 	import type { CapRow } from '#lib/demo/player.svelte.ts';
 
 	type CapSource = { readonly rows: CapRow[]; readonly draftEn: string; readonly draftZh: string };
-	type View = { status: string; ok: boolean; scale: number; mode: 'both' | 'zh' | 'en'; marked?: ReadonlySet<number> };
+	type View = {
+		status: string;
+		ok: boolean;
+		scale: number;
+		mode: 'both' | 'zh' | 'en';
+		marked?: ReadonlySet<number>;
+		/** 要学生看见的提示（自动下课倒计时 / 额度）：有它就优先显示，盖过状态字 */
+		note?: string;
+	};
 	let {
 		player,
 		theme,
@@ -36,7 +44,9 @@
 </script>
 
 <div class="pip" data-cap={theme()} style:--cap-scale={Math.min(v.scale, 1.6)}>
-	{#if !v.ok}
+	{#if v.note}
+		<p class="warn" role="status">{v.note}</p>
+	{:else if !v.ok}
 		<p class="warn" role="status">{v.status}</p>
 	{/if}
 	<div class="body">

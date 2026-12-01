@@ -93,3 +93,28 @@ test('没藏过就 shown → 不问；重复 hidden 不重置起点', () => {
 	at(200);
 	assert.equal(b.shown().ask, true);
 });
+
+test('置顶小窗开着、课上安静 3 min（一个字没出）→ 不问：人在盯小窗', () => {
+	const { b, at } = setup();
+	at(60);
+	b.frame(50, true);
+	b.hidden();
+	for (let s = 60; s <= 240; s += 0.1) {
+		at(s);
+		b.frame(50, true);
+	}
+	at(240);
+	assert.deepEqual(b.shown(), { ask: false, why: 'pip' });
+});
+
+test('置顶小窗开着但合盖睡了 → 照样问 slept', () => {
+	const { b, at } = setup();
+	at(60);
+	b.frame(50, true);
+	b.hidden();
+	at(61);
+	b.frame(50, true);
+	at(700);
+	const v = b.shown();
+	assert.equal(v.ask && v.why, 'slept');
+});

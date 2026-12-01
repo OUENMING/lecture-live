@@ -14,7 +14,7 @@
 	import { connectLive, type EndReason, type LiveHandle } from '#lib/live/connect.ts';
 	import { ApiError } from '#lib/api/index.ts';
 	import { marksOf, saveMarks } from '#lib/env.ts';
-	import { holdWakeLock, watchHidden, type WakeLockHandle } from '#lib/live/wake.ts';
+	import { holdWakeLock, watchHidden, type WakeDeps, type WakeLockHandle } from '#lib/live/wake.ts';
 	import { createAutoEnd, type AutoEnd } from '#lib/live/autoend.ts';
 	import { createBackAsk } from '#lib/live/back-ask.ts';
 	import { downloadMarkdown } from '#lib/after/export.ts';
@@ -292,11 +292,12 @@
 					autoEnd = createAutoEnd();
 					const unFrame = h.session.onFrame(() => {
 						const text = h.session.rows.length + h.session.draftEn.length;
-						backJudge.frame(text);
+						backJudge.frame(text, !!pipWin);
 						if (!autoEnd) return;
 					const st = autoEnd.tick({
 							text,
-							hidden: document.visibilityState === 'hidden',
+							// 置顶小窗开着 = 学生在盯小窗，主页面藏起来不算「人走了」（2026-11-30）
+							hidden: document.visibilityState === 'hidden' && !pipWin,
 							// ⭐ 2026-11-30：剩余额度接上（原来没传，quota-low 是死代码）
 							quotaLeftS: h.quotaEndsAt === null ? null : (h.quotaEndsAt - Date.now()) / 1000
 						});
@@ -442,7 +443,7 @@
 				player: src,
 				theme: () => theme,
 				// 小窗是学生真正盯着的那块：状态出岔子要在这里也看得见，字号 / 模式跟主页面走
-				view: () => ({ status: statusText, ok: statusOk, scale: SCALES[scaleIdx], mode, marked: markedIds }),
+				view: () => ({ status: statusText, ok: statusOk, scale: SCALES[scaleIdx], mode, marked: markedIds, note: pipNote() }),
 				onmark: toggleMark,
 				onmarkLatest: markLatest,
 				onscale: (d: number) => setScale(scaleIdx + d),
@@ -453,11 +454,28 @@
 			}
 		});
 		pipWin = w;
+		// 学生盯的是小窗：在小窗里点一下也算「人在」（自动下课倒计时作废）
+		w.addEventListener('pointerdown', userActive);
+		// 主页面藏起来时它那把屏幕唤醒锁会被浏览器收走（规范：只有看得见的文档能持有）；
+		// 小窗自己是看得见的文档 → 由小窗再持一把，盯小窗时屏幕不熄。拿不到就静默降级。
+		const pipLock = holdWakeLock({
+			wakeLock: (w.navigator as unknown as { wakeLock?: NonNullable<WakeDeps['wakeLock']> }).wakeLock ?? null,
+			doc: w.document as unknown as WakeDeps['doc']
+		});
 		w.addEventListener('pagehide', () => {
+			pipLock.release();
 			persist('cl.pipSize', JSON.stringify({ width: w.innerWidth, height: w.innerHeight }));
 			unmount(app);
 			pipWin = null;
 		});
+	}
+
+	/** 小窗顶上那条：自动下课倒计时 / 额度提示 / 额度用完 —— 主页面横幅里会让人「错过就下课」的几条 */
+	function pipNote(): string {
+		if (autoNote) return autoNote.replace('动一下鼠标', '点一下小窗');
+		const st = sess?.status;
+		if ((st === 'reconnecting' || st === 'error') && quotaOut()) return '今天的网页额度用完了，识别已经停了';
+		return '';
 	}
 
 	/** 今天的网页额度是不是已经用完（Soniox 到点结束流后的重连 / 报错不该说成「网断了」） */

@@ -1,127 +1,197 @@
 <script lang="ts">
-	// 网页版更新卡：放在门面右栏「开始上课」上面，纸面卡（同 .notice），用过网页的人每版看一次。数据与判据在 lib/whatsnew.ts。
-	// 不浮在页面上：浮层会盖住开课表单（1440 宽实测盖住了按钮）。不抢焦点；点「知道了」或按 Esc 收起，收起即记成已看。
+	// 网页版更新卡：**弹窗**（Owen 2026-12-02），长相照桌面开课面板那张 whatsnew 毛玻璃小卡（whatsnew.py）：
+	// 深色玻璃、标题 + 日期、每版一个小标题、每条前一个中性标签（新增 / 改进 / 修复 同一个色）、按钮靠右。
+	// 只挂在门面（上课页不弹，别打断课）；用过网页的人每版看一次，一次最多摊开 3 版。数据与判据在 lib/whatsnew.ts。
+	// 用原生 <dialog> showModal：焦点关在卡里、Esc 原生能关、背后的表单点不到（旧版放在表单上方，会把按钮往下推）。
+	// 点「知道了」/ Esc / 点卡外 都算看过。
 	import { onMount } from 'svelte';
-	import { pendingRelease, markSeen, splitTag, type WebRelease } from '#lib/whatsnew.ts';
+	import { pendingReleases, markSeen, splitTag, type WebRelease } from '#lib/whatsnew.ts';
 
-	let rel = $state<WebRelease | null>(null);
+	let rels = $state.raw<WebRelease[]>([]);
+	let dlg: HTMLDialogElement | undefined;
 
-	// 挂上就出：卡在「开始上课」上面，晚出来会把按钮往下推，正要点的人会点空
 	onMount(() => {
-		rel = pendingRelease();
+		rels = pendingReleases();
 	});
 
-	function close() {
-		if (rel) markSeen(rel.id);
-		rel = null;
+	// 挂上就以模态打开（attachment：元素进 DOM 时跑一次）
+	function open(el: HTMLDialogElement) {
+		dlg = el;
+		if (!el.open) el.showModal();
+		return () => {
+			dlg = undefined;
+		};
 	}
-	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && rel) close();
+
+	function close() {
+		if (rels[0]) markSeen(rels[0].id);
+		rels = [];
+		dlg?.close();
+	}
+	// 点在卡外（::backdrop 也算 dialog 自己）才关；卡里的点击不关
+	function onBackdrop(e: MouseEvent) {
+		if (e.target === dlg) close();
 	}
 </script>
 
-<svelte:window onkeydown={onKey} />
-
-{#if rel}
-	<section class="card" aria-labelledby="wn-title">
-		<header>
-			<h2 id="wn-title">网页版更新了</h2>
-			<span class="date">{rel.date}</span>
-		</header>
-		<ul>
-			{#each rel.lines as line (line)}
-				{@const l = splitTag(line)}
-				<li class:greet={!l.tag}>
-					{#if l.tag}<span class="tag">{l.tag}</span>{/if}
-					<span>{l.text}</span>
-				</li>
-			{/each}
-		</ul>
-		<button type="button" onclick={close}>知道了</button>
-	</section>
+{#if rels.length}
+	<dialog
+		{@attach open}
+		class="wn"
+		data-cap="dark"
+		aria-labelledby="wn-title"
+		oncancel={(e) => {
+			e.preventDefault();
+			close();
+		}}
+		onclick={onBackdrop}
+	>
+		<div class="card">
+			<header>
+				<h2 id="wn-title">网页版更新了</h2>
+				<p class="sub">上次打开之后改了这些</p>
+			</header>
+			<div class="body">
+				{#each rels as rel (rel.id)}
+					<section>
+						<h3>{rel.date}</h3>
+						<ul>
+							{#each rel.lines as line (line)}
+								{@const l = splitTag(line)}
+								<li class:greet={!l.tag}>
+									{#if l.tag}<span class="chip">{l.tag}</span>{/if}
+									<span>{l.text}</span>
+								</li>
+							{/each}
+						</ul>
+					</section>
+				{/each}
+			</div>
+			<footer>
+				<button type="button" onclick={close}>知道了</button>
+			</footer>
+		</div>
+	</dialog>
 {/if}
 
 <style>
-	.card {
-		margin-bottom: 20px;
-		padding: 16px 16px 12px;
+	.wn {
+		width: min(460px, calc(100vw - 32px));
+		max-height: calc(100vh - 64px);
+		margin: auto; /* 全站 reset 把 dialog 的 margin 清成 0 了，不写就贴在左上角 */
+		padding: 0;
+		border: 1px solid var(--glass-line);
 		border-radius: var(--radius);
-		background: var(--paper-2);
-		color: var(--ink);
+		/* 纸面上弹深色卡：玻璃再实一点（0.82 在浅底上发灰、底下的大标题会透上来） */
+		background: color-mix(in oklch, var(--glass-ground) 95%, transparent);
+		-webkit-backdrop-filter: var(--glass-blur);
+		backdrop-filter: var(--glass-blur);
+		box-shadow: var(--glass-shadow);
+		color: var(--on-glass);
 		font-family: var(--cl-font);
-		animation: rise var(--stage) var(--ease) both;
+		overflow: hidden;
+	}
+	.wn[open] {
+		animation: rise var(--move) var(--ease) both;
+	}
+	.wn::backdrop {
+		background: oklch(0.2 0.01 60 / 0.18);
 	}
 	@keyframes rise {
 		from {
 			opacity: 0;
-			transform: translateY(6px);
+			transform: translateY(6px) scale(0.985);
 		}
 	}
-	header {
+	.card {
 		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 12px;
-		margin-bottom: 10px;
+		flex-direction: column;
+		max-height: calc(100vh - 66px);
+		padding: 20px;
+	}
+	header {
+		margin-bottom: 14px;
 	}
 	h2 {
 		margin: 0;
 		font: 600 var(--fs-m) / var(--lh-tight) var(--cl-font);
 		letter-spacing: 0.02em;
 	}
-	.date {
+	.sub {
+		margin: 6px 0 0;
 		font-size: var(--fs-xs);
-		color: var(--ink-3);
+		color: var(--on-glass-3);
+	}
+	/* 一下跳好几版时在里面滚（桌面 BODY_MAX_H = 300） */
+	.body {
+		display: grid;
+		gap: 20px;
+		max-height: 300px;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	h3 {
+		margin: 0 0 8px;
+		font: 600 var(--fs-xs) / 1.2 var(--cl-font);
+		color: var(--on-glass-2);
 		font-variant-numeric: tabular-nums;
+		letter-spacing: 0.04em;
 	}
 	ul {
 		display: grid;
-		gap: 6px;
-		margin: 0 0 10px;
+		gap: 7px;
+		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
 	li {
 		display: grid;
-		grid-template-columns: auto 1fr;
+		grid-template-columns: 40px 1fr;
 		align-items: baseline;
-		gap: 8px;
+		gap: 10px;
 		font-size: var(--fs-s);
-		line-height: 1.55;
-		color: var(--ink-2);
+		line-height: 1.5;
+		color: var(--on-glass);
 	}
 	li.greet {
 		grid-template-columns: 1fr;
-		color: var(--ink);
 	}
-	.tag {
-		padding: 0 6px;
+	/* 中性标签：三种同一个色（桌面 CHIP_BG_A 0.10 / CHIP_FG_A 0.72），同宽，文字左边对齐成一条线 */
+	.chip {
+		display: inline-grid;
+		place-items: center;
+		height: 18px;
 		border-radius: var(--radius-xs);
-		border: 1px solid var(--field-line);
-		font-size: var(--fs-xs);
-		font-weight: 600;
-		color: var(--ink);
-		white-space: nowrap;
+		background: var(--glass-hover);
+		color: var(--on-glass-2);
+		font: 600 var(--fs-xs) / 1 var(--cl-font);
+		transform: translateY(-1px);
+	}
+	footer {
+		display: flex;
+		justify-content: flex-end;
+		margin-top: 18px;
 	}
 	button {
-		display: block;
-		margin-left: auto;
-		padding: 0;
+		height: 30px;
+		padding: 0 16px;
 		border: 0;
-		background: none;
-		font: 500 var(--fs-s) / 1.6 var(--cl-font);
-		color: var(--ink);
-		text-decoration: underline;
-		text-underline-offset: 3px;
+		border-radius: var(--radius-s);
+		background: var(--on-glass);
+		color: var(--glass-ground);
+		font: 600 var(--fs-s) / 1 var(--cl-font);
 		cursor: pointer;
+		transition: opacity var(--fast) var(--ease);
+	}
+	button:hover {
+		opacity: 0.88;
 	}
 	button:focus-visible {
-		outline: 2px solid var(--ink);
-		outline-offset: 3px;
-		border-radius: var(--radius-xs);
+		outline: 1.5px solid var(--on-glass-3);
+		outline-offset: 2px;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.card {
+		.wn[open] {
 			animation: none;
 		}
 	}

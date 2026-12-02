@@ -20,21 +20,25 @@ export const WEB_RELEASES: WebRelease[] = [
 
 const SEEN_KEY = 'cl.whatsnew.seen';
 
-/** 该弹的那一版（没有就 null）。用过的判据：存过通行码或上过课（同 env.ts 的键）。 */
-export function pendingRelease(): WebRelease | null {
+/** 一次最多摊开几版（同桌面 whatsnew.MAX_VERSIONS / cc-switch EXPANDED_VERSIONS = 3）；更早的不提。 */
+export const MAX_VERSIONS = 3;
+
+/** 该弹的那几版（新的在前，空数组 = 不弹）：上次看过的那版之后的都算（同桌面「已更新到 X」报 (seen, cur]）。
+ *  用过的判据：存过通行码或上过课（同 env.ts 的键）。 */
+export function pendingReleases(): WebRelease[] {
 	const latest = WEB_RELEASES[0];
-	if (!latest) return null;
+	if (!latest) return [];
 	try {
 		const seen = localStorage.getItem(SEEN_KEY);
-		if (seen && seen >= latest.id) return null;
+		if (seen && seen >= latest.id) return [];
 		const used = Object.keys(localStorage).some((k) => k === 'cl.pass' || k.startsWith('cl.courses') || k.startsWith('cl.terms.'));
 		if (!used) {
 			localStorage.setItem(SEEN_KEY, latest.id);
-			return null;
+			return [];
 		}
-		return latest;
+		return WEB_RELEASES.filter((r) => !seen || r.id > seen).slice(0, MAX_VERSIONS);
 	} catch {
-		return null; // 无痕 / 禁存储：不弹
+		return []; // 无痕 / 禁存储：不弹
 	}
 }
 

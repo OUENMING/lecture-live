@@ -11,10 +11,14 @@
 	onNavigate((navigation) => {
 		if (!document.startViewTransition) return;
 		return new Promise((resolve) => {
-			document.startViewTransition(async () => {
-				resolve();
-				await navigation.complete;
-			});
+			try {
+				document.startViewTransition(async () => {
+					resolve();
+					await navigation.complete.catch(() => {});
+				});
+			} catch {
+				resolve(); // 过渡起不来（已有一个在跑等）：直接切页，别让导航永远挂着（2026-12-02 审查）
+			}
 		});
 	});
 </script>

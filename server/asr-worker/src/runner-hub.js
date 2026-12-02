@@ -59,12 +59,17 @@ export class RunnerHub extends DurableObjectBase {
   async #send({ status, out, notify }) {
     // OCR E1：通知最多等 2 s —— 慢了放后台跑，别让全局单实例的 claim / complete 跟着某个忙的 WebSessions 一起慢
     if (notify?.length) {
+      // ⚠️ 2026-12-02：超时后不能把这个 promise 丢掉 —— `#send` 是 `await` 的，丢掉就是游离 I/O，
+      // 运行时会在 /complete 返回后把它取消，网页端任务永远停在 running（hub 不会再发）。
+      // 所以同一个 promise 引用留着，超时分支交给 waitUntil 继续跑。
+      const sent = Promise.allSettled(notify.map((n) => this.#jobUpdate(n)));
       let t;
-      await Promise.race([
-        Promise.allSettled(notify.map((n) => this.#jobUpdate(n))),
-        new Promise((r) => { t = setTimeout(r, 2000); }),
+      const slow = await Promise.race([
+        sent.then(() => false),
+        new Promise((r) => { t = setTimeout(() => r(true), 2000); }),
       ]);
       clearTimeout(t);
+      if (slow) this.ctx?.waitUntil?.(sent);
     }
     return status === 204 ? new Response(null, { status: 204 }) : json(out, status);
   }

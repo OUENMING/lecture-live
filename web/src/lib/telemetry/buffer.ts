@@ -105,6 +105,12 @@ export function createTelemetry(opts: TelemetryOptions = {}): Telemetry {
 	let againKeepalive = false;
 	/** stop() 之后还欠的最后一发（在途那批回来后补发；OCR A：原来 again 没人读，剩下的随页面卸载丢了） */
 	let finalPending = false;
+	/**
+	 * stop() 之后最多再补发几批：缓冲上限 5000、每批 500 → 正常至多 10 轮，给一倍余量。
+	 * 2026-12-02 H37：兜底用 —— 万一「发成功但缓冲没变少」，不至于无限转下去。
+	 */
+	const MAX_FINAL_ROUNDS = 20;
+	let finalRounds = 0;
 	let failures = 0;
 	let idleQueued = false;
 	let cancelRetry: (() => void) | null = null;
@@ -160,7 +166,6 @@ export function createTelemetry(opts: TelemetryOptions = {}): Telemetry {
 			finalPending = false;
 			return;
 		}
-		const isFinal = stopped && finalPending;
 		const markerN = batch[0]?.type === 'dropped' ? Number(batch[0].count) || 0 : 0;
 		const fromBuffer = batch.length - (markerN > 0 ? 1 : 0);
 
@@ -178,7 +183,6 @@ export function createTelemetry(opts: TelemetryOptions = {}): Telemetry {
 		const rerunKeepalive = againKeepalive;
 		again = false;
 		againKeepalive = false;
-		if (isFinal) finalPending = false;
 
 		if (ok) {
 			failures = 0;
@@ -192,7 +196,12 @@ export function createTelemetry(opts: TelemetryOptions = {}): Telemetry {
 			}
 			if (buffer.length > 0) {
 				// 在途时来过 flush / stop（页面要走了）→ 立刻补发、带 keepalive；否则空闲时再发
-				if (rerun || finalPending) void pump(rerunKeepalive || finalPending);
+				if (rerun || finalPending) {
+					// 2026-12-02 H37：stop() 时缓冲可能超过一批（>500 条），finalPending 必须留到**排空**为止 ——
+					// 原来上面已经把它清了，剩下的掉到 queueIdle()（stopped 后直接 return），整批静默丢
+					finalPending = stopped && ++finalRounds <= MAX_FINAL_ROUNDS;
+					if (finalPending || rerun) void pump(rerunKeepalive || finalPending);
+				}
 				else queueIdle();
 			} else finalPending = false;
 		} else {

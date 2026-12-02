@@ -184,6 +184,39 @@ class TestLifecycle(TickBase):
             self.assertEqual(st["sessions"], {})
             self.assertEqual(len([d for _, d in c.puts if not d["final"]]), 1)
 
+    def test_finish_feeds_tail_and_retries_final(self):
+        """下课时先补拉最后那批句子再收尾（final 的 end_seq 含尾巴）；final 写回失败会重试（OCR 2026-12-02）。"""
+        h, sid = "a1b2c3d4e5f60718", "s_tail"
+        c = FakeClient()
+        c.live_now = [live_entry(h, sid)]
+        c.lines_by[(h, sid)] = mklines(0, 5, 0, 2) + mklines(5, 5, 90, 2) + mklines(10, 3, 180, 2)
+        c.visible[(h, sid)] = 5
+        fails = {"n": 1}
+        real_put = c.put_summary
+
+        def flaky_put(hh, ss, doc):
+            if doc.get("final") and fails["n"] > 0:
+                fails["n"] -= 1
+                raise RuntimeError("502 bad gateway")
+            real_put(hh, ss, doc)
+        c.put_summary = flaky_put
+        st = {}
+        fake, _calls = make_fake_chat()
+        with mock.patch("build_notes._chat_json", fake), mock.patch.object(summary_job, "FINAL_RETRY_S", (0.01, 0.01)):
+            summary_job.tick(c, st, 0.0)
+            s = st["sessions"][(h, sid)]
+            drained(s, 5)
+            c.visible[(h, sid)] = 10
+            summary_job.tick(c, st, 20.0)
+            # 最后 3 句在上一 tick 之后才到账，紧接着课就从 live 里消失了
+            c.visible[(h, sid)] = 13
+            c.live_now = []
+            summary_job.tick(c, st, 40.0)
+            poll(lambda: any(d.get("final") for _, d in c.puts), 30.0, "final")
+            final = [d for _, d in c.puts if d["final"]][-1]
+            self.assertEqual(final["chapters"][-1]["end_seq"], 13)
+            self.assertEqual(fails["n"], 0)
+
     def test_h2_two_sessions_parallel(self):
         ha, sa = "aaaa00000000000a", "s_a"
         hb, sb = "bbbb00000000000b", "s_b"
@@ -218,9 +251,9 @@ class TestLifecycle(TickBase):
             self.assertTrue(all(d["chapters"][0]["closed"] for d in finals.values()))
             summary_job.tick(c, st, 80.0)
             self.assertEqual(st["sessions"], {})
-            # 游标轨迹各自推进：A 0→5→10；B 后续 tick 拉空（游标停在 12）
-            self.assertEqual(c.after_log[(ha, sa)], [0, 5, 10])
-            self.assertEqual(c.after_log[(hb, sb)], [0, 12, 12])
+            # 游标轨迹各自推进：A 0→5→10；B 后续 tick 拉空（游标停在 12）；最后一个是收尾前的补拉（2026-12-02）
+            self.assertEqual(c.after_log[(ha, sa)], [0, 5, 10, 10])
+            self.assertEqual(c.after_log[(hb, sb)], [0, 12, 12, 12])
 
     def test_h3_session_gone_dropped_without_final(self):
         h, sid = "cccc00000000000c", "s_gone"

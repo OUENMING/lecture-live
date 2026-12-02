@@ -62,6 +62,9 @@ export interface AttachedSync {
 	stop(): void;
 }
 
+/** 下课前推不完时的补推间隔（毫秒）；合计最多多等 7 s */
+export const END_RETRY_MS = [1000, 2000, 4000] as const;
+
 const realClock: SyncClock = {
 	now: () => Date.now(),
 	setTimer: (ms, cb) => {
@@ -229,10 +232,20 @@ export function attachSync(p: AttachParams): AttachedSync {
 		await attach().flush();
 	};
 
+	/** 本机还有没推上去的句子吗（读不了就当没有：别卡住下课） */
+	const hasPending = async () => (await p.store.pending(p.local_session_id).catch(() => [])).length > 0;
+
 	const end = (opts: { note?: boolean } = {}) => {
 		const note = opts.note !== false;
 		ending ??= (async () => {
 			await flush();
+			// flush 失败不抛（失败只排退避），这里看本机还剩没推上去的就再试几次：1 s / 2 s / 4 s，最多多等 7 s。
+			// 服务端下课后不再收句子（session_ended），没推上去的那几句课后笔记就永远缺了（OCR 2026-12-02）。
+			for (const wait of END_RETRY_MS) {
+				if (!(await hasPending())) break;
+				await new Promise<void>((r) => clock.setTimer(wait, r));
+				await flush();
+			}
 			if (!serverId) {
 				phase = 'error';
 				message = '这节课没同步上 —— 本机还留着';

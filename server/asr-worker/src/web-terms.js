@@ -162,6 +162,12 @@ function keyOfShare(key) {
   return m ? m[1] : null;
 }
 
+/** 存储键 `share:<课号>:<hash>` → 码的 hash（末段；数人只能按它，`web-terms-core.sharedTerms` 就这么用） */
+function keyOfShareHash(key) {
+  const s = String(key ?? "");
+  return s.slice(s.lastIndexOf(":") + 1);
+}
+
 /**
  * 共享池的**三层请求计划**：先算出每层该 list 哪些存储前缀，再去重 / 排序。
  *   course  —— `share:<本课号>:`，阈值 2、上限 200（W19 原行为）
@@ -225,7 +231,9 @@ export async function termsRoute(request, env, ev, path, { hash }) {
           // 更远的层丢掉本课自己（同课已经在 course 层里，再算一遍会让「门数」虚高）
           return t.tier === "course" ? k === key : k !== key;
         })
-        .map((e) => ({ hash: String(e.key), text: typeof e.text === "string" ? e.text : "" })),
+        // ⚠️ 2026-12-02（H84）：hash 只取 `share:<课号>:` 后面的那段 —— 整条 key 当 hash 时，
+        // 同一个码上两门同前缀课（或 field 层的多门课）会被数成多个人，minUsers 门槛形同虚设。
+        .map((e) => ({ hash: keyOfShareHash(String(e.key)), text: typeof e.text === "string" ? e.text : "" })),
     }));
     return json({ course_key: key, subject: plan.subject, field: plan.field, terms: mergeTiers(tiers) });
   }

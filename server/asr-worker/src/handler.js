@@ -61,6 +61,8 @@ const fresh = (at) => at !== undefined && Date.now() - at < lease.ms;
 
 function planFor(env, ctx, seconds, country) {
   const gen = lease.gen;
+  // ℹ️ 2026-12-02 审查核过：记账不欠 —— 下面的 getPlan 每次都按**这一次的 seconds** 真发（命中租约时放 waitUntil），
+  // 租约只省「等回包」那一下；按 country 复用的只是选路结果。
   const asked = getPlan(env, seconds, country).then((p) => {
     if (!p.fallback && gen === lease.gen) lease.plan.set(country, { plan: p, at: Date.now() });
     return p;
@@ -877,6 +879,10 @@ async function jev(request, env, ctx, code, ev, ok = Promise.resolve(true)) {
     }
   }
   if (!up) {
+    // ⚠️ 2026-12-02：只配了 JEV_CC_KEY 而这条请求不走 CC（国家/时区不在名单）时，上面会落到这里 ——
+    // 不判就等于拿 `Bearer undefined` 打官方端点（上游 401），客户端会当成「上游拒绝」而不是契约里的
+    // 503 `jev_not_configured`，降级判定走错分支。fail-closed 要落到契约上。
+    if (!env.JEV_KEY) return json(503, { error: "jev_not_configured" });
     up = await askJev(JEV_URL, JEV_MODEL, env.JEV_KEY, "", body);
     tried.push(`jev:${up.status}`);
     ev.model = JEV_MODEL;

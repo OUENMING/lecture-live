@@ -80,7 +80,12 @@ function readMeta(): Record<string, number> {
 function metaOf(course: string): number {
 	return readMeta()[course] ?? 0;
 }
-function setMeta(course: string, at: number): void {
+/**
+ * 只在更新的时刻才写：多个请求同时回来时，晚到的旧回包不许把 meta 往回拨。
+ * 2026-12-02：拨回去会让下次 pull 判成 remote，把本机内容回滚成旧版本。
+ */
+function setMetaIfNewer(course: string, at: number): void {
+	if (at <= metaOf(course)) return;
 	const m = readMeta();
 	m[course] = at;
 	writeRaw(META_KEY, JSON.stringify(m));
@@ -89,6 +94,24 @@ function setMeta(course: string, at: number): void {
 /** 这门课有没有等着的推送；有就是「本机有没推上去的改动」 */
 const pendingOf = (course: string): string | null => readRaw(PENDING_PREFIX + course);
 const hasPending = (course: string): boolean => pendingOf(course) !== null;
+
+/**
+ * 拍一张本机术语快照（键 = 归一后的课名，值 = 原文）：只给 `pullTerms` 判「在飞期间有没有被改过」。
+ * 2026-12-02：`getTerms` 在飞时用户存的新的本机已写、`pending` 还没落，靠 meta/pending 看不出来。
+ */
+function snapshotTerms(): Map<string, string> {
+	const out = new Map<string, string>();
+	try {
+		for (let i = 0; i < localStorage.length; i++) {
+			const k = localStorage.key(i);
+			if (!k || !k.startsWith('cl.terms.') || k === META_KEY || k.startsWith(PENDING_PREFIX)) continue;
+			out.set(k.slice('cl.terms.'.length), localStorage.getItem(k) ?? '');
+		}
+	} catch {
+		/* 读不到就当没快照：退回「远端赢」的老行为 */
+	}
+	return out;
+}
 
 /** 共享开关：本机，默认开 */
 export function shareEnabled(): boolean {
@@ -108,10 +131,16 @@ export async function pushTerms(api: TermsPutApi, course: string, text: string):
 	if (termsText(c) !== text) saveTerms(c, text);
 	try {
 		const res = await api.putTerms(c, text, shareEnabled());
-		delRaw(PENDING_PREFIX + c);
-		setMeta(c, typeof res?.updated_at === 'number' ? res.updated_at : Date.now());
+		// 2026-12-02 compare-and-delete：在飞期间用户又存了一次，排队键已换成本次之后的内容 ——
+		// 无条件删会把最新改动悄悄丢掉（它再也补推不上去）；只有排的还是这份才删
+		if (pendingOf(c) === text) delRaw(PENDING_PREFIX + c);
+		setMetaIfNewer(c, typeof res?.updated_at === 'number' ? res.updated_at : Date.now());
 	} catch {
-		writeRaw(PENDING_PREFIX + c, text);
+		// 2026-12-02 排队写「本机现在的内容」而不是本次要发的那份：在飞期间用户又存了一次的话，
+		// 这一发失败回来用旧 text 排队，下次补推就把服务端顶回旧的（本机新内容永远上不了云）
+		const latest = termsText(c);
+		if (latest.trim()) writeRaw(PENDING_PREFIX + c, latest);
+		else delRaw(PENDING_PREFIX + c);
 	}
 }
 
@@ -146,8 +175,9 @@ export async function retryPendingTerms(api: TermsPutApi): Promise<number> {
 		if (course.trim().length === 0 || text === null) continue;
 		try {
 			const res = await api.putTerms(course, text, shareEnabled());
-			delRaw(key);
-			setMeta(course, typeof res?.updated_at === 'number' ? res.updated_at : Date.now());
+			// 2026-12-02 只删自己发的那一份（在飞期间可能已排队更新的）
+			if (readRaw(key) === text) delRaw(key);
+			setMetaIfNewer(course, typeof res?.updated_at === 'number' ? res.updated_at : Date.now());
 			done++;
 		} catch {
 			/* 留着，下次再说 */
@@ -174,6 +204,7 @@ function decide(course: string, remoteAt: number, remoteText: string): Verdict {
  * 返回本次真正改了本机几门课（有判据用，界面可以显示「已同步 N 门课的术语」）。
  */
 export async function pullTerms(api: TermsApi): Promise<{ updated: number }> {
+	const snap = snapshotTerms(); // 发请求前先拍，回来才能看出这期间本机被改过没有
 	let remote: Record<string, { text: string; updated_at: number }>;
 	try {
 		const res = await api.getTerms();
@@ -195,11 +226,19 @@ export async function pullTerms(api: TermsApi): Promise<{ updated: number }> {
 		}
 		if (verdict === 'same') continue;
 		if (termsText(c) === entry.text) {
-			setMeta(c, remoteAt);
+			setMetaIfNewer(c, remoteAt);
+			continue;
+		}
+		// 2026-12-02：getTerms 在飞期间用户刚存了新的（本机已写、pending 未必落了）→ 这一路 decide 看不出来。
+		// 本机在这期间变了就本机赢、补推；否则才落远端（盖下去就永久丢了，下次 pull 还判 same）
+		const now = termsText(c);
+		const was = snap.get(c.toLowerCase());
+		if (now.trim() && now !== was && now !== entry.text) {
+			await pushTerms(api, c, now);
 			continue;
 		}
 		saveTerms(c, entry.text);
-		setMeta(c, remoteAt);
+		setMetaIfNewer(c, remoteAt);
 		updated++;
 	}
 	return { updated };

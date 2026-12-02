@@ -616,3 +616,31 @@ test("poolStats：按课数人数 / 词数 / 跨码重合，不回 hash", async 
   assert.deepEqual(st.fields.business, { courses: 1, users: 2, terms: 3 });
   assert.ok(!JSON.stringify(st).includes("aaa"));
 });
+
+// 2026-12-02（H84）：`/shared` 以前把整条 `share:<课号>:<hash>` 当 hash 交给 sharedTerms 数人 ——
+// 同一枚码在两门同前缀课里各写一份，就被数成 2 个人（该阈值正是为了挡住「只被少数人写的杂词」）。
+// subject 层（minUsers=2）与 field 层（minUsers=3，跨前缀）各钉一条。
+test("R13 池：一枚码写多门课，不许被数成多个人（subject / field 门槛不被绕过）", async () => {
+  const h = harness();
+  const a = await h.addCode("amy");
+  await h.put(a, "ECON10771", { text: "Nash equilibrium", share: true });
+  await h.put(a, "ECON10772", { text: "Nash equilibrium", share: true });
+  const j = await (await h.shared(a, "ECON10770")).json();
+  assert.equal(j.subject, "ECON");
+  assert.deepEqual(j.terms, [], "同一枚码写的两门同前缀课只能算一个人，达不到 2 人门槛");
+
+  // 对照：第二枚码也写 -> 够了才出现
+  const b = await h.addCode("bob");
+  await h.put(b, "ECON10772", { text: "Nash equilibrium", share: true });
+  assert.deepEqual((await (await h.shared(a, "ECON10770")).json()).terms,
+    [{ term: "Nash equilibrium", users: 2, tier: "subject" }]);
+
+  // field 层（跨前缀，threshold = 3）：同一枚码在三个不同前缀各写一份也算不到 3 人
+  const c = await h.addCode("cid");
+  await h.put(c, "ACC1001", { text: "market power", share: true });
+  await h.put(c, "FIN2001", { text: "market power", share: true });
+  await h.put(c, "MGT3001", { text: "market power", share: true });
+  const jf = await (await h.shared(c, "ECON10770")).json();
+  assert.equal(jf.field, "business");
+  assert.ok(!jf.terms.some((t) => t.term === "market power"), "一枚码的三个前缀贡献只能算一个人，达不到 3 人");
+});

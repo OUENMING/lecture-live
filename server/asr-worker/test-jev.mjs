@@ -228,3 +228,17 @@ test("h 两家都没配 -> 503 jev_not_configured", async () => {
     assert.equal(h.calls.official.length + h.calls.commandcode.length, 0);
   } finally { h.restore(); }
 });
+
+// ---------- i. 只配 CC key、但访客不在 CC 名单（H68）----------
+// 2026-12-02：这条以前会拿 `Bearer undefined` 打官方端点，客户端拿到上游 401 而不是 503。
+test("i 只有 JEV_CC_KEY 且访客不在 CC 国家/时区名单 -> 503 jev_not_configured，一个上游都不打", async () => {
+  const h = harness({ env: { JEV_KEY: "", JEV_CC_KEY: "user-cmdcode" } });
+  try {
+    const res = await h.call(h.jevReq({ country: "IE" }));
+    assert.equal(res.status, 503, "不能拿 Bearer undefined 去打官方");
+    assert.deepEqual(await res.json(), { error: "jev_not_configured" });
+    await h.settle();
+    assert.equal(h.calls.official.length, 0, "没有官方 key，不许发请求");
+    assert.equal(h.calls.commandcode.length, 0, "不在 CC 名单，不许走 CC");
+  } finally { h.restore(); }
+});

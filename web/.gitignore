@@ -31,3 +31,4 @@ vite.config.ts.timestamp-*
 
 # 圣诞开场动画：build 前从 ../xmas/page 拷过来（scripts/sync-xmas.mjs），真源在桌面那份
 /static/xmas/
+/static/note-assets/

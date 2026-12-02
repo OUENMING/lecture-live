@@ -191,3 +191,24 @@ test('OCR A：在途时 stop() —— 那批回来后立刻带 keepalive 补发�
 	assert.deepEqual(sent.batches[1].events.map((e) => e.type), ['b']);
 	assert.equal(idle.pending(), 0);
 });
+
+test('H37：stop() 时缓冲超过一批（>500 条）→ 剩下的必须接着发完，不能静默丢', async () => {
+	const { tel, sent, idle } = setup({}, { threshold: 10_000 }); // 攒着不发
+	for (let i = 0; i < 1200; i++) tel.track('burst');
+	assert.equal(tel.size(), 1200);
+
+	tel.stop();
+	await settle();
+	assert.equal(sent.batches.length >= 2, true, '第一批（500 条）之外还得继续发');
+
+	// 页面卸载那条路：stop() 后只剩空闲调度能兜，必须排空
+	while (sent.batches.length < 3 || tel.size() > 0) {
+		if (idle.pending() === 0 && sent.batches.length < 3) break;
+		await idle.run();
+		await settle();
+	}
+
+	const types = sent.batches.flatMap((b) => b.events).map((e) => e.type);
+	assert.equal(types.filter((t) => t === 'burst').length, 1200, '一条都不许丢');
+	assert.equal(sent.batches.every((b, i) => i === 0 || b.keepalive), true, 'stop 之后补发的都带 keepalive');
+});

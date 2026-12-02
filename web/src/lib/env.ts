@@ -75,13 +75,31 @@ export function saveTerms(course: string, text: string): void {
 		/* 不记也能上课，只是没有术语 */
 	}
 }
+/**
+ * 合并去重用的解析：只去注释 / 空行 / 单条超长 / 重复，**不截条数**。
+ * 2026-12-02 为什么单独一个：展示用的 100 条上限（`parseTerms`）不是存储上限 —— 服务端允许 500 条，
+ * 拿它取 `have` 再整体覆写，超过 100 条的那门课改名时会把第 101 条以后静默删掉（本机先丢，再推回云端也丢）。
+ */
+function parseTermsRaw(text: string): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const raw of text.split(/\r?\n/)) {
+		const t = raw.trim();
+		if (!t || t.startsWith('#') || t.length > TERM_MAX_LEN) continue;
+		const k = t.toLowerCase();
+		if (seen.has(k)) continue;
+		seen.add(k);
+		out.push(t);
+	}
+	return out;
+}
 /** 把 text 里的术语并进该课已存的术语：去重（不分大小写）保序，返回新加了几个；空课名不写 */
 export function mergeTermsInto(course: string, text: string): number {
 	if (!course.trim()) return 0;
-	const have = parseTerms(termsText(course));
+	const have = parseTermsRaw(termsText(course));
 	const seen = new Set(have.map((t) => t.toLowerCase()));
 	const added: string[] = [];
-	for (const t of parseTerms(text)) {
+	for (const t of parseTermsRaw(text)) {
 		const k = t.toLowerCase();
 		if (seen.has(k)) continue;
 		seen.add(k);
@@ -99,13 +117,16 @@ export function clearDraftTerms(): void {
 }
 /** 界面上显示课名的地方都走这里：没命名就说「未命名的课」，不留空白 */
 export const courseLabel = (course: string): string => course.trim() || '未命名的课';
-/** 解析成术语列表：去注释、去空行、去重、单条 ≤200 字（桌面 TERM_MAX_CHARS）、最多 100 条（TERMS_MAX） */
+/** 单条术语上限：对齐服务端 `web-terms-core.js` 的 `TERM_MAX_LEN`（超一条整段 400） */
+export const TERM_MAX_LEN = 80;
+/** 解析成术语列表：去注释、去空行、去重、单条 ≤80 字（= 服务端 `TERM_MAX_LEN`）、最多 100 条（展示用，不是存储上限） */
 export function parseTerms(text: string): string[] {
 	const seen = new Set<string>();
 	const out: string[] = [];
 	for (const raw of text.split(/\r?\n/)) {
 		const t = raw.trim();
-		if (!t || t.startsWith('#') || t.length > 200) continue;
+		// 2026-12-02 上限从 200 收到 80：服务端 80 且整段拒（400 bad_body），本地能存能显示却永远推不上云
+		if (!t || t.startsWith('#') || t.length > TERM_MAX_LEN) continue;
 		const k = t.toLowerCase();
 		if (seen.has(k)) continue;
 		seen.add(k);

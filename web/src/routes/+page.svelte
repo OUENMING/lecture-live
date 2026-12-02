@@ -177,8 +177,9 @@
 			savePass(pass.trim());
 		}
 		if (c) rememberCourse(c);
-		// 写本机 + 推上云（失败自己排队，不挡开课）
-		void saveTermsSynced(api, c, terms);
+		// 写本机 + 推上云（失败自己排队，不挡开课）。只有用户动过术语才推：没动过的是本机那份，
+		// 换电脑第一次填码时本机是空的，推上去会把云端这门课的术语整份盖掉（OCR 2026-12-02）
+		if (typed !== null) void saveTermsSynced(api, c, terms);
 		// 麦克风权限在上课页开课时要（同一个页面会话，这次点击算用户手势）
 		await goto(c ? `/class?course=${encodeURIComponent(c)}` : '/class');
 	}
@@ -263,7 +264,10 @@
 										type="button"
 										class="chip"
 										aria-pressed={course.trim() === c}
-										onclick={() => (course = course.trim() === c ? '' : c)}>{c}</button
+										onclick={() => {
+											course = course.trim() === c ? '' : c;
+											typed = null; // 换成那门课存着的术语（chip 说的「带上那门课的术语」）
+										}}>{c}</button
 									>
 								{/each}
 							</div>
@@ -341,7 +345,7 @@
 							<p class="err" role="alert">请换电脑上的 Chrome 或 Edge：字幕要浮在课件上，只有它们支持置顶小窗。</p>
 						{:else}
 							<p class="hint fine">
-								{#if !needPass}通行码已保存 · <button type="button" class="link" onclick={() => (needPass = true)}>更换</button> · {/if}开课时浏览器会问麦克风权限。不存录音；字幕存在这台电脑，也同步到服务器存 30 天。
+								{#if !needPass}通行码已保存 · <button type="button" class="link" onclick={() => (needPass = true)}>更换</button> · {/if}开课时浏览器会问麦克风权限。字幕存在这台电脑；字幕和课堂录音也同步到服务器，30 天后自动删。
 							</p>
 						{/if}
 					</form>

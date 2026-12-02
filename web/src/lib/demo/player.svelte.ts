@@ -41,7 +41,10 @@ export class DemoPlayer {
 	}
 
 	async load(url: string): Promise<void> {
-		const all: Ev[] = await (await fetch(url)).json();
+		// 缺文件时静态托管会回退成 index.html：不认 200 以外、也不认非 JSON —— 抛出去由 startDemo 清缓存
+		const res = await fetch(url);
+		if (!res.ok) throw new Error(`demo ${res.status}`);
+		const all: Ev[] = await res.json();
 		this.#evs = all.filter((e) => e[0] >= this.#from && e[0] <= this.#to);
 		this.ready = this.#evs.length > 0;
 	}
@@ -104,6 +107,12 @@ export class DemoPlayer {
 export const demo = new DemoPlayer({ from: 8, to: 620, keep: 80 });
 let loading: Promise<void> | null = null;
 export function startDemo(lines = 2): Promise<void> {
-	loading ??= demo.load('/demo/replay.json').then(() => demo.prime(lines));
+	// 失败不缓存（2026-12-02 审查）：一次断网 / 漏发不该让这一页之后的示例永远起不来；调用方多数不 await，这里吞掉
+	loading ??= demo
+		.load('/demo/replay.json')
+		.then(() => demo.prime(lines))
+		.catch(() => {
+			loading = null;
+		});
 	return loading.then(() => demo.play());
 }

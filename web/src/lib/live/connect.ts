@@ -52,6 +52,10 @@ export interface LiveHandle {
 	 * 每领一次 key 按 `web_rt_left_s` 刷新（2026-11-30 前没读它：额度提示是死代码）。
 	 */
 	readonly quotaEndsAt: number | null;
+	/** 说话人分离现在开没开（开课时按 `connectLive` 的 `diarize`，默认关） */
+	readonly diarize: boolean;
+	/** 上课中途切说话人分离：换一条识别流（约 1 秒，那一刻没说完的半句会丢）。返回是否真的切了 */
+	setDiarize(on: boolean): boolean;
 	/** 页面上的单次事件进本节课遥测（小窗开没开成之类；2026-12-02 加：12-01 小窗失败只有未捕获异常可查） */
 	track(type: string, data?: Record<string, unknown>): void;
 }
@@ -74,7 +78,8 @@ function newSessionId(): string {
  * `course` 可以为空串（2026-11-19 起课名可下课后再填）：这时术语取草稿键 `cl.terms.__next`，
  * 同步开课时发服务端要的非空占位 `'未命名'`，课后页 `renameCourse` 再改成真课名。
  */
-export async function connectLive(course: string): Promise<LiveHandle> {
+export async function connectLive(course: string, opts: { diarize?: boolean } = {}): Promise<LiveHandle> {
+	let diarize = opts.diarize === true;
 	const kv: KV | null = typeof localStorage === 'undefined' ? null : localStorage;
 	const locks = (typeof navigator !== 'undefined' ? ((navigator as unknown as { locks?: LockApi }).locks ?? null) : null) as LockApi | null;
 	// 刷新 / 重开：同课名、心跳新鲜、没被别的标签页占着 → 接回同一节课（不开新会话）
@@ -178,8 +183,12 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 		...(terms.length ? { terms } : {})
 	};
 
-	const core = createCore({ course });
-	const prompt = createPrompt();
+	// 2026-12-02 H17：这一段原来在 try 之外 —— 造 Worker / 造会话任何一步抛，心跳定时器（每 10 s 写一次 `cl.active`）、
+	// 班级锁、采集器都留在原地没人释放，用户重进还会被「接回」一节从没开过的课。失败一律走这里的回滚。
+	let core!: ReturnType<typeof createCore>;
+	let prompt!: ReturnType<typeof createPrompt>;
+	let session!: LiveSession;
+	let mic!: AudioSource;
 	// 一句译完（或放弃）才落盘：store.append 是「写一次」，写早了中文就缺了
 	// 写入串成一条链：下课时要等它写完再推，否则最后几句可能还没落盘就 flush 了
 	let writing: Promise<unknown> = Promise.resolve();
@@ -192,66 +201,89 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 				.catch(() => {})
 				.then(() => syncer?.push()) ?? writing;
 	};
-	const mic = createMicSource();
-	const session: LiveSession = new LiveSession({
-		audio: mic,
-		core,
-		getKey,
-		asr: (gk) =>
-			createSonioxClient({
-				getKey: gk,
-				url: first.ws_url || FALLBACK_WS,
-				context: sonioxContext,
-				// 网断多久都自己接回来（≈2 分钟后每 15 s 试一次），不让学生因为断网重开课（2026-12-02）
-				persist: true,
-				createSocket: (u, pr) => ct.createSocket(u, pr)
-			}),
-		makeTranslator: (hooks) =>
-			new Translator({
-				prompt,
-				cfg: terms.length ? { terms } : undefined,
-				endpoint: () => ({ url: `${apiBase()}/v1/chat/completions`, headers: headers() }),
-				onFinal: (ev) => {
-					hooks.onFinal(ev);
-					if (ev.done || ev.failed)
-						ct.sentence({ seg: ev.seg, failed: ev.failed, en_len: ev.en.length, zh_len: ev.zh.length, lat: session.sampleOf(ev.seg) });
-					if (ev.done || ev.failed) persist(ev.seg, ev.en, ev.failed ? '' : ev.zh);
-				},
-				onDraft: hooks.onDraft,
-				onTrace: (ev) => ct.trace(ev)
-			}),
-		// 复读环自愈：识别流被主动重开一次就记一笔（2026-11-30 一节课冒 528 句 "Yeah."）
-		onLoopReset: () => ct.track('asr_loop_reset', {})
-	});
+	try {
+		core = createCore({ course });
+		prompt = createPrompt();
+		mic = createMicSource();
+		session = new LiveSession({
+			audio: mic,
+			core,
+			getKey,
+			asr: (gk) =>
+				createSonioxClient({
+					getKey: gk,
+					url: first.ws_url || FALLBACK_WS,
+					context: sonioxContext,
+					diarize: () => diarize,
+					// 网断多久都自己接回来（≈2 分钟后每 15 s 试一次），不让学生因为断网重开课（2026-12-02）
+					persist: true,
+					createSocket: (u, pr) => ct.createSocket(u, pr)
+				}),
+			makeTranslator: (hooks) =>
+				new Translator({
+					prompt,
+					cfg: terms.length ? { terms } : undefined,
+					endpoint: () => ({ url: `${apiBase()}/v1/chat/completions`, headers: headers() }),
+					onFinal: (ev) => {
+						hooks.onFinal(ev);
+						if (ev.done || ev.failed)
+							ct.sentence({ seg: ev.seg, failed: ev.failed, en_len: ev.en.length, zh_len: ev.zh.length, lat: session.sampleOf(ev.seg) });
+						if (ev.done || ev.failed) persist(ev.seg, ev.en, ev.failed ? '' : ev.zh);
+					},
+					onDraft: hooks.onDraft,
+					onTrace: (ev) => ct.trace(ev)
+				}),
+			// 复读环自愈：识别流被主动重开一次就记一笔（2026-11-30 一节课冒 528 句 "Yeah."）
+			onLoopReset: () => ct.track('asr_loop_reset', {})
+		});
 
-	ct.attach({ session, mic, sync: () => syncer?.state() ?? null });
+		ct.attach({ session, mic, sync: () => syncer?.state() ?? null });
+	} catch (e) {
+		// 回滚：别让「没开成的课」留下心跳 / 锁 / Worker（否则会刷新 cl.active，下次被接回一个空课）
+		ct.track('init_failed', { err: String((e as Error)?.message ?? e).slice(0, 300) });
+		void ct.end({ reason: 'init_failed' }).catch(() => {});
+		stopBeat(!resumed);
+		disposeQuiet(core);
+		disposeQuiet(prompt);
+		throw e;
+	}
 
 	let ending: Promise<void> | null = null;
 	const end = (reason: EndReason = 'unknown', opts: { note?: boolean } = {}) =>
 		(ending ??= (async () => {
-			await session.end();
-			const tele = ct.end({
-				reason,
-				rows: session.rows.length,
-				latency: session.latency(),
-				sync: syncer?.state() ?? null,
-				persistent: !!store,
-				note: opts.note !== false,
-				// ❓ 课上标记（桌面 `.lost.jsonl` 的网页版）：只记句号，不记内容
-				marks: marksSafe(session_id)
-			});
-			// 收尾时还没译完的句子：按现状补写（已写过的不会被覆盖）
-			for (const r of session.rows) persist(r.id, r.en, r.zh);
-			await writing.catch(() => {});
-			// 先把最后几句推完再记下课：顺序反过来服务端会拒收尾批（409 session_ended）
-			await syncer?.end({ note: opts.note }).catch(() => {});
-			await store?.closeSession(session_id).catch(() => {});
-			stopBeat(true);
-			core.dispose();
-			prompt.dispose();
-			// 不等：录音最后一段 / 遥测尾批在后台收（≤4 s），下课跳课后页不被它拖住
-			void tele;
-		})());
+			// 2026-12-02 H16：收尾任一环抛出（`session.end()` 之外还有 persist 循环 / `ct.end` / `syncer.end`）
+			// 都要先把心跳、锁、Worker 放掉 —— 原来跳过 stopBeat/core.dispose，`ending` 又缓存着，再也清不掉
+			try {
+				await session.end();
+				const tele = ct.end({
+					reason,
+					rows: session.rows.length,
+					latency: session.latency(),
+					sync: syncer?.state() ?? null,
+					persistent: !!store,
+					note: opts.note !== false,
+					// ❓ 课上标记（桌面 `.lost.jsonl` 的网页版）：只记句号，不记内容
+					marks: marksSafe(session_id)
+				});
+				// 收尾时还没译完的句子：按现状补写（已写过的不会被覆盖）
+				for (const r of session.rows) persist(r.id, r.en, r.zh);
+				await writing.catch(() => {});
+				// 先把最后几句推完再记下课：顺序反过来服务端会拒收尾批（409 session_ended）
+				await syncer?.end({ note: opts.note }).catch(() => {});
+				await store?.closeSession(session_id).catch(() => {});
+				// 不等：录音最后一段 / 遥测尾批在后台收（≤4 s），下课跳课后页不被它拖住
+				void tele;
+			} finally {
+				// 每一件各自兜：一个抛了不能让其余留在原地
+				disposeQuiet({ dispose: () => stopBeat(true) });
+				disposeQuiet(core);
+				disposeQuiet(prompt);
+			}
+		})().catch((e) => {
+			// 收尾失败要允许重试：不把 rejected 的 promise 永远缓存在 `ending` 里
+			ending = null;
+			throw e;
+		}));
 
 	return {
 		audio: mic,
@@ -267,9 +299,28 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 		get quotaEndsAt() {
 			return quotaEndsAt;
 		},
+		get diarize() {
+			return diarize;
+		},
+		setDiarize(on: boolean) {
+			if (on === diarize) return false;
+			diarize = on;
+			const ok = session.restartAsr();
+			ct.track('diarize_toggle', { on, restarted: ok });
+			return ok;
+		},
 		track: (type, data) => ct.track(type, data ?? {}),
 		end
 	};
+}
+
+/** 释放时出错只记账：收尾路径上不允许一个 dispose 把后面的都拦下（H16） */
+function disposeQuiet(d: { dispose(): void } | null | undefined): void {
+	try {
+		d?.dispose();
+	} catch {
+		/* 已经关了 / 关的时候抛：都不该挡住其余收尾 */
+	}
 }
 
 function marksSafe(id: string): number[] {

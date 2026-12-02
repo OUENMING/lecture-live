@@ -173,8 +173,12 @@ def _docx_blocks(path: pathlib.Path, ocr: bool, on_progress, max_pages=None):
         elif el.tag == _NS_W + "tbl":
             # 表格按 `<w:tr>` 行成块、行内单元格 `" | "` 连 —— 与 pptx 那条**同一口径**
             # （拆到单元格会丢上下文，整表一块会丢行内共现）。
-            for tr in el.iter(_NS_W + "tr"):
-                cells = [" ".join(_w_paras(tc)) for tc in tr.iter(_NS_W + "tc")]
+            # ⚠️⚠️ 必须是 `findall`（直接子节点），不能是 `iter`（递归）—— 2026-12-02 修：这里以前是
+            #    `iter`，与 pptx 分支（2026-09-28 那条教训）同一个 bug：嵌套表格的行 / 单元格
+            #    会被外层再数一遍，同一段文字进两个块（去处是术语候选池，会被重复加权）。
+            #    内容不会因此丢：内层表格的段落仍在外层单元格的 `_w_paras(tc)` 里（那个是故意递归的）。
+            for tr in el.findall(_NS_W + "tr"):
+                cells = [" ".join(_w_paras(tc)) for tc in tr.findall(_NS_W + "tc")]
                 line = " | ".join(c for c in cells if c).strip()
                 if line:
                     seen += 1
@@ -201,6 +205,14 @@ def _w_paras(el) -> list:
 
 
 def _parse(raw: bytes):
+    """一份 OOXML 成员 → 元素树。
+
+    ⚠️ 2026-12-02：**带 DTD / 实体的 XML 一律拒收**。课件（docx / pptx）的 OOXML 成员没有 DTD，
+       而 `ET.fromstring` 会展开实体：几百字节的自定义实体炸弹就能求值成上亿字符（卡死 / 撑爆 WASM 堆），
+       `_MAX_XML_BYTES` 只看解压后体积，对此完全无效。用户自己拖的课件是不可信输入。
+    """
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        raise ValueError("XML 带 DTD / 实体声明 —— 不是正常的 OOXML")
     import xml.etree.ElementTree as ET
     return ET.fromstring(raw)
 

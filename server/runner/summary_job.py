@@ -178,20 +178,41 @@ def _feed(client, s: _Session) -> None:
     s.vbase, s.vwall = newest, time.monotonic()
 
 
+#: final 写回失败的重试间隔（秒）
+FINAL_RETRY_S = (2.0, 5.0)
+
+
 def _start_finish(client, s: _Session) -> None:
     """下课 → 收尾（残余窗 + 最后一章正式合成）→ 写回 final → done。独立线程，不阻塞 tick。"""
     s.finishing = True
 
     def work():
         try:
-            s.summ.finish(timeout_s=FINISH_TIMEOUT_S)
-        except Exception as e:         # noqa: BLE001
-            print(f"[summary] 收尾失败 {s.sid}: {e}", flush=True)
-        try:
-            client.put_summary(s.hash, s.sid, _doc(s, True))
-        except Exception as e:         # noqa: BLE001
-            if not _gone(e):
-                print(f"[summary] final 写回失败 {s.sid}: {e}", flush=True)
+            # 先把上一 tick 之后到的句子喂进去（最后 ~20 s，或前几轮 lines() 失败攒下的）：
+            # 原来直接收尾，最后一章缺尾巴（OCR 2026-12-02）。课已删 → 不写 final。
+            try:
+                _feed(client, s)
+            except Exception as e:     # noqa: BLE001
+                if _gone(e):
+                    return
+                print(f"[summary] 收尾前补拉失败 {s.sid}: {e}", flush=True)
+            try:
+                s.summ.finish(timeout_s=FINISH_TIMEOUT_S)
+            except Exception as e:     # noqa: BLE001
+                print(f"[summary] 收尾失败 {s.sid}: {e}", flush=True)
+            # final 只写这一次、之后会话就从 state 里删了：失败重试两次（2 s / 5 s），不然整节课停在 closed=false
+            doc = _doc(s, True)
+            for wait in (*FINAL_RETRY_S, None):
+                try:
+                    client.put_summary(s.hash, s.sid, doc)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    if _gone(e):
+                        break
+                    print(f"[summary] final 写回失败 {s.sid}: {e}", flush=True)
+                    if wait is None:
+                        break
+                    time.sleep(wait)
         finally:
             s.running.clear()
             s.done = True

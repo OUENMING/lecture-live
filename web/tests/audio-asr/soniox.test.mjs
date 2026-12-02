@@ -26,7 +26,6 @@ const CONFIG_ORDER = [
 	'endpoint_latency_adjustment_level',
 	'endpoint_sensitivity',
 	'max_endpoint_delay_ms',
-	'enable_speaker_diarization',
 	'enable_reconnect',
 ];
 
@@ -107,7 +106,7 @@ export async function run(report = makeReport()) {
 				cfg.endpoint_latency_adjustment_level === 2 &&
 				cfg.endpoint_sensitivity === 0.3 &&
 				cfg.max_endpoint_delay_ms === 1500 &&
-				cfg.enable_speaker_diarization === true &&
+				!('enable_speaker_diarization' in cfg) &&
 				cfg.enable_reconnect === true,
 			cfg ? `${cfg.model} ${cfg.audio_format} ${cfg.sample_rate}` : '—'
 		);
@@ -554,6 +553,24 @@ export async function run(report = makeReport()) {
 			report.check('restart 后凭证作废：再掉线走开流地址', !!s2 && String(s2.url) === WS_URL, String(s2?.url).slice(0, 48));
 			report.check('restart 后掉线仍然复用开流那把 key（续接语义不变）', s2?.protocols[1] === 'tk3', s2?.protocols[1]);
 		}
+		client.close();
+	}
+
+	/* ── 12b：说话人分离默认关；上课中途切开 → restart 后新流的 config 带上（2026-12-02） ── */
+	{
+		const farm = makeSocketFarm();
+		let on = false;
+		const { client } = makeClient(farm, { backoffMs: [5, 5], diarize: () => on });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		report.check('默认 config 不带说话人分离', !('enable_speaker_diarization' in JSON.parse(s0.sent[0])), String(s0.sent[0]).slice(0, 60));
+		on = true;
+		client.restart?.();
+		const s1 = await until(() => farm.created[1], 1500);
+		s1.doOpen();
+		await until(() => client.state === 'open', 500);
+		const c1 = JSON.parse(s1.sent[0]);
+		report.check('切开后新流 config 带 enable_speaker_diarization=true', c1.enable_speaker_diarization === true, Object.keys(c1).join(','));
 		client.close();
 	}
 

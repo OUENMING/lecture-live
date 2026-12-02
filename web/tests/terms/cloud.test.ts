@@ -299,3 +299,114 @@ test('OCR B：本机有术语但从没对齐过（meta=0、无 pending）→ 不
 	assert.equal(puts.length, 1);
 	assert.equal(puts[0].text, 'legacy local');
 });
+
+/** 慢 api：每个请求按标签手动放行（'get' / put 的序号），用来造「在飞期间用户又存了一次」 */
+function slowApi(remote: Record<string, { text: string; updated_at: number }> = {},
+	onPut: (n: number) => 'ok' | 'fail' | 'gate' = () => 'gate') {
+	const puts: PutCall[] = [];
+	const gates = new Map<string | number, () => void>();
+	let seq = 1000;
+	let n = 0;
+	const wait = (tag: string | number): Promise<void> =>
+		new Promise<void>((r) => gates.set(tag, r));
+	const api: TermsApi = {
+		async getTerms() {
+			await wait('get');
+			return { courses: { ...remote } };
+		},
+		async putTerms(course, text, share) {
+			puts.push({ course, text, share });
+			const tag = n++;
+			// updated_at 按**发出顺序**定（服务端写入时刻），所以先发的那发后到时值更小
+			const at = ++seq;
+			const mode = onPut(tag);
+			if (mode === 'fail') throw new ApiError('network', 'fetch', '连不上服务器');
+			if (mode === 'gate') await wait(tag);
+			return { updated_at: at };
+		},
+		async sharedTerms() {
+			return { course_key: null, terms: [] };
+		}
+	};
+	const release = (tag: string | number): void => {
+		const g = gates.get(tag);
+		if (!g) throw new Error(`没有在等的请求：${String(tag)}`);
+		gates.delete(tag);
+		g();
+	};
+	return { api, puts, release, waiting: () => gates.size };
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test('H44：push 在飞时用户又存了一次（新排队已落盘）→ 旧回包不许删掉它', async () => {
+	// 第 1 发挂在网络里，第 2 发立刻失败（就地排队 = 新 pending 落盘）
+	const slow = slowApi({}, (n) => (n === 0 ? 'gate' : 'fail'));
+	const first = pushTerms(slow.api, 'ECON10770', 'old terms');
+	await tick();
+	await saveTermsSynced(slow.api, 'ECON10770', 'new terms');
+	assert.equal(localStorage.getItem(PENDING_PREFIX + 'ECON10770'), 'new terms', '新的一版在排队');
+
+	slow.release(0); // 旧的那一发成功了
+	await first;
+	assert.equal(
+		localStorage.getItem(PENDING_PREFIX + 'ECON10770'),
+		'new terms',
+		'旧的删了就会让最新改动永远补推不上去'
+	);
+
+	// 下一次补推把最新的那份送上去
+	const later = slowApi({}, () => 'ok');
+	await retryPendingTerms(later.api);
+	assert.deepEqual(later.puts.map((p) => p.text), ['new terms']);
+	assert.equal(localStorage.getItem(PENDING_PREFIX + 'ECON10770'), null);
+});
+
+test('H44：retryPendingTerms 在飞时又存了一次 → 成功回来只删自己发的那份', async () => {
+	localStorage.setItem('cl.terms.econ10770', 'queued');
+	localStorage.setItem(PENDING_PREFIX + 'ECON10770', 'queued');
+	const slow = slowApi({}, (n) => (n === 0 ? 'gate' : 'fail'));
+	const retrying = retryPendingTerms(slow.api);
+	await tick();
+	await saveTermsSynced(slow.api, 'ECON10770', 'newer');
+	assert.equal(localStorage.getItem(PENDING_PREFIX + 'ECON10770'), 'newer');
+
+	slow.release(0);
+	assert.equal(await retrying, 1);
+	assert.equal(localStorage.getItem(PENDING_PREFIX + 'ECON10770'), 'newer', '最新的改动还在排队');
+});
+
+test('H44：晚到的旧 updated_at 不把 meta 往回拨（否则下次 pull 判 remote 回滚本机）', async () => {
+	const slow = slowApi();
+	const first = pushTerms(slow.api, 'ECON10770', 'older'); // updated_at 101
+	await tick();
+	const second = pushTerms(slow.api, 'ECON10770', 'newer'); // updated_at 102
+	await tick();
+
+	slow.release(1); // 新的先回
+	await second;
+	assert.equal(meta().ECON10770, 1002);
+	slow.release(0); // 旧的后回（值更小）
+	await first;
+	assert.equal(meta().ECON10770, 1002, 'meta 只许往前走：拨回去下次 pull 会拿旧远端盖本机');
+});
+
+test('H45：getTerms 在飞期间存的术语不被旧远端盖掉，回来改推本机那份', async () => {
+	// 这门课对齐过（meta=800）、远端更新（900）→ decide 本来会判 remote 直接盖
+	localStorage.setItem('cl.terms.econ10770', 'mine');
+	localStorage.setItem(META_KEY, JSON.stringify({ ECON10770: 800 }));
+	const slow = slowApi({ ECON10770: { text: 'remote old', updated_at: 900 } }, () => 'ok');
+	const pulling = pullTerms(slow.api);
+	await tick();
+	// 在飞期间用户保存：本机已写、pending 还没落（只是输入框自动保存）
+	localStorage.setItem('cl.terms.econ10770', 'just typed');
+
+	slow.release('get'); // getTerms 回来了
+	await pulling;
+
+	assert.equal(termsText('ECON10770'), 'just typed', '刚敲的那份不能被旧远端盖掉');
+	assert.deepEqual(
+		slow.puts.map((p) => p.text),
+		['just typed'],
+		'本机在这期间变了 → 本机赢，补推'
+	);
+});

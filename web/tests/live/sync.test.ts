@@ -433,3 +433,41 @@ test('下课遇 409 session_ended 也算完成；遇 410 报「已删除」', as
 		sync.stop();
 	}
 });
+
+test('下课前推不完：1 s / 2 s / 4 s 再补推，推上了才报下课；一直推不上最多多等 7 s 照样下课', async () => {
+	/** 假时钟按 100 ms 一步走，直到 end 完成；返回走了多久 */
+	const runUntil = async (clk: ReturnType<typeof fakeClock>, p: Promise<void>, maxMs: number) => {
+		let over = false;
+		void p.then(() => (over = true));
+		const t0 = clk.now();
+		while (!over && clk.now() - t0 < maxMs) await clk.advance(100);
+		await p;
+		return clk.now() - t0;
+	};
+	// 一抖就好：第一次断网，1 s 后补推成功 → endSession 前本机已没有待推的
+	{
+		const store = memoryStore({ now: () => 0 });
+		for (const s of [1, 2, 3]) await store.append(line(s));
+		const clk = fakeClock();
+		const { api, puts, ends } = fakeApi({ put: ['offline', 'ok', 'ok'] });
+		const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api, clock: clk.clock });
+		const took = await runUntil(clk, sync.end(), 20_000);
+		assert.ok(took >= 1000 && took < 2000, `took=${took}`);
+		assert.equal((await store.pending(LOCAL)).length, 0);
+		assert.ok(puts.length >= 2);
+		assert.equal(ends.length, 1);
+		sync.stop();
+	}
+	// 一直断：等满 1+2+4 s 后照样报下课（不把人卡在上课页）
+	{
+		const store = memoryStore({ now: () => 0 });
+		await store.append(line(1));
+		const clk = fakeClock();
+		const { api, ends } = fakeApi({ put: Array(50).fill('offline') });
+		const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api, clock: clk.clock });
+		const took = await runUntil(clk, sync.end(), 20_000);
+		assert.ok(took >= 7000 && took < 8000, `took=${took}`);
+		assert.equal(ends.length, 1);
+		sync.stop();
+	}
+});

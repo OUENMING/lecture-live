@@ -52,11 +52,60 @@
 		const a = live?.audio;
 		if (!a?.switchDevice) return false;
 		const ok = await a.switchDevice(id);
-		if (ok) micNote = '';
+		if (ok) {
+			micNote = '';
+			micCur = id;
+		}
 		return ok;
+	}
+	/**
+	 * 说话人分离（2026-12-02 Owen：做成开关、默认关）。同一段嘈杂教室录音，开着多出 50 句老师没说的
+	 * 「Okay / Yeah」（模型把底噪当第二个人）；安静时两者一样。记在 cl.diarize，下节课沿用。
+	 */
+	let diarize = $state(false);
+	function savedDiarize(): boolean {
+		try {
+			return localStorage.getItem('cl.diarize') === '1';
+		} catch {
+			return false;
+		}
+	}
+	function toggleDiarize() {
+		const on = !diarize;
+		diarize = on;
+		persist('cl.diarize', on ? '1' : '0');
+		live?.setDiarize(on);
+	}
+	/** 现在用的麦克风（空 = 系统默认）：上次在「换麦克风」里选的那只记在 cl.mic，开课后换过去 */
+	let micCur = $state('');
+	async function useSavedMic(h: LiveHandle) {
+		let want = '';
+		try {
+			want = localStorage.getItem('cl.mic') ?? '';
+		} catch {
+			return;
+		}
+		// 拔掉了 / 换了电脑：换不成就留在系统默认，不提示（开课本身已经好了）
+		if (want && h.audio.switchDevice && (await h.audio.switchDevice(want).catch(() => false))) micCur = want;
 	}
 
 	const src = $derived(live?.session ?? demo);
+	/** 接回的课：刷新前那页的字幕（从本机读回，Owen 2026-12-02：刷新后屏幕别清空）。
+	 *  句号用「服务端序号 − seq_base」（≤ 0），本页新句是 1、2、3…，加上 seq_base 都是服务端序号 —— 标记的换算两边一样。 */
+	let prior = $state.raw<CapRow[]>([]);
+	const rows = $derived(prior.length ? prior.concat(src.rows) : src.rows);
+	/** 给小窗的字幕源：同主页面（含刷新前的） */
+	const shown = {
+		get rows() {
+			return rows;
+		},
+		get draftEn() {
+			return src.draftEn;
+		},
+		get draftZh() {
+			return src.draftZh;
+		}
+	};
 	const sess = $derived(live?.session ?? null);
 	const STATUS_TEXT: Record<string, string> = {
 		starting: '正在连接',
@@ -127,25 +176,45 @@
 	const arrived = new Map<number, number>();
 	const at = (id: number) => arrived.get(id) ?? 0;
 	$effect.pre(() => {
-		for (const r of src.rows) if (!arrived.has(r.id)) arrived.set(r.id, live ? r.t : elapsed);
+		// 时刻按整节课算（接回的课加上之前那页），和刷新前那页读回来的句子同一把尺
+		for (const r of src.rows) if (!arrived.has(r.id)) arrived.set(r.id, live ? r.t + live.t_base : elapsed);
 	});
 	const fmt = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+
+	/** 接回后把刷新前那页的字幕和标记放回屏幕（读不到就算了：课后页照样有全部） */
+	async function restorePrior(h: LiveHandle) {
+		const base = h.seq_base;
+		if (!base || !h.store) return;
+		try {
+			const lines = (await h.store.linesOf(h.session_id)).filter((l) => l.seq <= base).sort((a, b) => a.seq - b.seq);
+			const back = lines.map((l): CapRow => ({ id: l.seq - base, en: l.en, zh: l.zh, t: l.t_s }));
+			for (const r of back) arrived.set(r.id, r.t);
+			const ids = new Set(back.map((r) => r.id));
+			const old = marksOf(h.session_id).filter((x) => x <= base && ids.has(x - base));
+			const oldRows = back.filter((r) => old.includes(r.id + base));
+			if (oldRows.length) marks = [...oldRows, ...marks].sort((a, b) => a.id - b.id);
+			prior = back;
+		} catch {
+			/* 本机读不出来：屏幕从接回那刻起，课后页仍有全部 */
+		}
+	}
 
 	function toggleMark(row: CapRow) {
 		marks = markedIds.has(row.id) ? marks.filter((m) => m.id !== row.id) : [...marks, row].sort((a, b) => a.id - b.id);
 		if (live) {
 			// 接回过的课：页内句号 + seq_base 才是服务端 / 课后页认的序号；接回前标的（≤ seq_base）原样保留
 			const base = live.seq_base;
-			const kept = base ? marksOf(live.session_id).filter((x) => x <= base) : [];
+			// 屏幕上有的（刷新前读回来的那些）以 marks 为准，没读回来的旧标记照留
+			const kept = base ? marksOf(live.session_id).filter((x) => x <= base && !rowOnScreen(x - base)) : [];
 			saveMarks(live.session_id, [...kept, ...marks.map((m) => m.id + base)]);
 		}
 	}
 	function markLatest() {
-		const last = src.rows.at(-1);
+		const last = rows.at(-1);
 		if (last && !markedIds.has(last.id)) toggleMark(last);
 	}
 	function jump(id: number) {
-		if (src.rows.some((r) => r.id === id)) stream?.jumpTo(id);
+		if (rows.some((r) => r.id === id)) stream?.jumpTo(id);
 	}
 
 	// 实时总结：服务器（VPS runner）每 20 s 看一眼这节课、写一版章节；这里同节奏去读。
@@ -193,7 +262,7 @@
 					: ''
 	);
 	const rowTime = (seq: number) => (arrived.has(seq) ? fmt(arrived.get(seq) ?? 0) : null);
-	const rowOnScreen = (seq: number) => src.rows.some((r) => r.id === seq);
+	const rowOnScreen = (seq: number) => rows.some((r) => r.id === seq);
 	function setRailTab(t: RailTab) {
 		railTab = t;
 	}
@@ -218,7 +287,7 @@
 
 	const pipSupported = typeof globalThis !== 'undefined' && 'documentPictureInPicture' in globalThis;
 	const clock = $derived(
-		`${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`
+		`${String(Math.floor(classS() / 60)).padStart(2, '0')}:${String(classS() % 60).padStart(2, '0')}`
 	);
 
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -285,15 +354,23 @@
 			frameUnsubs.push(() => document.removeEventListener('visibilitychange', onVis));
 		}
 		if (phase === 'live') {
-			connectLive(courseRaw)
+			diarize = savedDiarize();
+			connectLive(courseRaw, { diarize })
 				.then((h) => {
 					if (gone) {
 						void h.end();
 						return;
 					}
 					live = h;
-					if (h.resumed) micNote = '已接回刚才这节课。刷新前的字幕存在本机，课后页里能看到。';
-					h.audio.onDeviceLost?.(() => (micNote = '刚才的麦克风断开了，已换回系统默认麦克风'));
+					if (h.resumed) {
+						micNote = '已接回刚才这节课，接着上。';
+						void restorePrior(h);
+					}
+					h.audio.onDeviceLost?.(() => {
+						micNote = '刚才的麦克风断开了，已换回系统默认麦克风';
+						micCur = '';
+					});
+					void useSavedMic(h);
 					// ⭐ 2026-11-26：接线孤儿 autoend —— tick 挂音频帧节拍（仓库规矩：逻辑不靠 setInterval 推时钟；
 					// 页签隐藏时 AudioWorklet 不受 timer 节流，判据又是墙钟差，tick 稀一点不影响正确性）
 					autoEnd = createAutoEnd();
@@ -472,7 +549,7 @@
 		const app = mount(PipCaptions, {
 			target: w.document.body,
 			props: {
-				player: src,
+				player: shown,
 				theme: () => theme,
 				// 小窗是学生真正盯着的那块：状态出岔子要在这里也看得见，字号 / 模式跟主页面走
 				view: () => ({ status: statusText, ok: statusOk, scale: SCALES[scaleIdx], mode, marked: markedIds, note: pipNote() }),
@@ -569,7 +646,8 @@
 	onpointerdown={userActive}
 	onbeforeunload={(e) => {
 		// 上课中关标签页 / 刷新：浏览器弹一句确认。字幕已逐句存好，拦的是「不小心关掉、这节课就断了」
-		if (live && !ending && sess?.status !== 'ended') e.preventDefault();
+		// 点了顶上「网页有新版本 → 刷新」的不拦：那是有意的，刷新后会接回这节课（UpdateBar 置的标记）
+		if (live && !ending && sess?.status !== 'ended' && !(globalThis as { __clReload?: boolean }).__clReload) e.preventDefault();
 	}}
 />
 
@@ -614,7 +692,29 @@
 				{/each}
 			</div>
 			{#if phase === 'live' && live}
-				<MicMenu onpick={pickMic} />
+				<MicMenu onpick={pickMic} current={micCur} />
+				<span class="tipped opt">
+					<button
+						class="tool"
+						type="button"
+						onclick={toggleDiarize}
+						aria-pressed={diarize}
+						aria-label="区分说话人"
+						aria-describedby="diar-tip"
+					>
+						<svg viewBox="0 0 16 16" aria-hidden="true"
+							><circle cx="5.5" cy="5.5" r="2.2" /><path d="M1.8 13.5a3.7 3.7 0 0 1 7.4 0" /><circle cx="11" cy="6" r="1.8" /><path
+								d="M10.4 10.1a3.1 3.1 0 0 1 3.8 3.4"
+							/></svg
+						>
+					</button>
+					<span class="tip" id="diar-tip" role="tooltip">
+						<b>区分说话人 · {diarize ? '开着' : '关着'}</b>
+						<span>开了会在换人说话时标出 A / B。</span>
+						<span>教室吵的时候，开着会冒出老师没说的「Okay」「Yeah」，平时建议关着。</span>
+						<span>点一下就切，识别会重连一下（约 1 秒）。</span>
+					</span>
+				</span>
 			{/if}
 			{#if pipSupported}
 				<button class="tool wide" type="button" onclick={togglePip} aria-pressed={!!pipWin}>
@@ -679,18 +779,18 @@
 	{/if}
 
 	<main class="stage">
-		{#if phase === 'live' && (liveError || sess?.status === 'error')}
+		{#if phase === 'live' && (liveError || (sess?.status === 'error' && rows.length === 0))}
 			<div class="empty">
 				<p class="big">{liveError ? '这节课没开成' : '出错了'}</p>
 				<p class="small">{liveError || sess?.message}</p>
 				<button class="soft" type="button" onclick={() => goto('/')}>回开课页（可换通行码）</button>
 			</div>
-		{:else if phase === 'live' && src.rows.length === 0 && !src.draftEn}
+		{:else if phase === 'live' && rows.length === 0 && !src.draftEn}
 			<div class="empty">
 				{#if sess?.status === 'silent'}
 					<p class="big">6 秒没听到声音</p>
 					<p class="small">检查麦克风有没有选对、被静音。</p>
-					<div><MicMenu onpick={pickMic} compact={false} /></div>
+					<div><MicMenu onpick={pickMic} current={micCur} compact={false} /></div>
 				{:else if sess?.status === 'reconnecting'}
 					<p class="big">网断了，正在重连</p>
 					<p class="small">连上后接着出。</p>
@@ -736,7 +836,7 @@
 			<Stream
 				bind:this={stream}
 				bind:following
-				rows={src.rows}
+				{rows}
 				draftEn={src.draftEn}
 				draftZh={src.draftZh}
 				{mode}
@@ -1409,6 +1509,54 @@
 	.more-btn {
 		display: none;
 	}
+	/* 悬停 / 键盘聚焦时的说明卡（原生 title 要等一秒多、还写不下三行）：同工具条的毛玻璃 */
+	.tipped {
+		position: relative;
+		display: inline-flex;
+	}
+	.tip {
+		position: absolute;
+		top: calc(100% + 10px);
+		left: 50%;
+		z-index: 30;
+		width: max-content;
+		max-width: 264px;
+		padding: 10px 12px;
+		border: 1px solid var(--glass-line);
+		border-radius: var(--radius-s);
+		background: color-mix(in oklch, var(--glass-ground) 96%, transparent);
+		-webkit-backdrop-filter: var(--glass-blur);
+		backdrop-filter: var(--glass-blur);
+		box-shadow: var(--glass-shadow);
+		color: var(--on-glass-2);
+		font-size: var(--fs-xs);
+		line-height: 1.6;
+		text-align: left;
+		pointer-events: none;
+		opacity: 0;
+		visibility: hidden;
+		transform: translate(-50%, -3px);
+		transition:
+			opacity var(--fast) var(--ease),
+			transform var(--fast) var(--ease),
+			visibility 0s linear var(--fast);
+	}
+	.tip b {
+		display: block;
+		margin-bottom: 4px;
+		color: var(--on-glass);
+		font-weight: 600;
+	}
+	.tip span {
+		display: block;
+	}
+	.tipped:hover .tip,
+	.tipped:has(:focus-visible) .tip {
+		opacity: 1;
+		visibility: visible;
+		transform: translate(-50%, 0);
+		transition-delay: 120ms, 120ms, 0s;
+	}
 
 	@media (max-width: 1100px) {
 		.tool.wide span {
@@ -1462,6 +1610,9 @@
 	@media (prefers-reduced-motion: reduce) {
 		.dot.on {
 			animation: none;
+		}
+		.tip {
+			transition: none;
 		}
 	}
 </style>

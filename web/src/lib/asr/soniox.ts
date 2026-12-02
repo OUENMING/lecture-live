@@ -63,6 +63,12 @@ export interface SonioxOptions {
 	model?: string;
 	/** 可选上下文，原样进 config.context */
 	context?: unknown;
+	/**
+	 * 说话人分离（`enable_speaker_diarization`）。**默认关**（2026-12-02）：同一段嘈杂教室录音，开着多出
+	 * 50 句老师没说的「Okay / Yeah」、WER 17.5% → 25.6%（模型把底噪当第二个人、替他补附和）。
+	 * 传函数 = 每条新流开流时现读（上课中途切换：调用方改值后 `restart()`；续接旧流不重发 config，不受影响）。
+	 */
+	diarize?: boolean | (() => boolean);
 	/** 多久没发音频发一次 ping（pong 兼做掉线判检测）；默认 5 s = 官方 idle/4 */
 	keepaliveMs?: number;
 	/** keepalive 检查节拍；默认 500 ms（S2） */
@@ -107,14 +113,14 @@ function buildConfig(opts: SonioxOptions): Record<string, unknown> {
 		endpoint_latency_adjustment_level: 2,
 		endpoint_sensitivity: 0.3,
 		max_endpoint_delay_ms: 1500,
-		// 说话人分离（桌面 `stream_asr.DIARIZE`，3.13.0）：实测不加延迟；换人断句、字母在 rt.py 发
-		enable_speaker_diarization: true,
 		// ⭐ stream reconnect（docs/stt/rt/stream-reconnect）：不开就收不到 reconnect 凭证，
 		// 掉线只能新开流 —— 新 key + 整段 outbox 重发（重复计费）。审计抓过漏配（第一版只写了
 		// 重连逻辑、忘了开总开关，全部重连路径变死代码）。
 		enable_reconnect: true,
 	};
 	if (opts.context) cfg.context = opts.context;
+	// 说话人分离（桌面 `stream_asr.DIARIZE`）：开了才带这个键 —— 关 = 与加分离之前逐字相同的 config
+	if (typeof opts.diarize === 'function' ? opts.diarize() : opts.diarize) cfg.enable_speaker_diarization = true;
 	return cfg;
 }
 
@@ -142,7 +148,6 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	/** 续接阶段的重试间隔（官方：5 s 没 reconnected 就同 token 再试）；用完停在最后一档 */
 	const RESUME_RETRY_MS: readonly number[] = [0, 250, 500];
 	const createSocket = opts.createSocket ?? browserSocket;
-	const configJson = JSON.stringify(buildConfig(opts));
 
 	let state: AsrConn = 'idle';
 	let socket: SocketLike | null = null;
@@ -484,7 +489,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 		await wireSocket(my, ws, () => {
 			setState('open');
 			try {
-				ws.send(configJson);
+				ws.send(JSON.stringify(buildConfig(opts))); // 每条新流现拼：说话人分离可能刚切过
 			} catch (e) {
 				try {
 					ws.close(4000);

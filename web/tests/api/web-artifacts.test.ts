@@ -96,6 +96,17 @@ test('嵌入：KaTeX 改钉版本 CDN、data-theme 换成本页的、样式进 h
 	assert.equal(portableNote(SAMPLE).includes('data-theme="light"'), true); // 下载版不动主题
 });
 
+test('heti / markmap 的相对路径改成本站同源（导图、排版增强在网页上也取得到）', () => {
+	const html =
+		'<link rel="stylesheet" href=".classlive-assets/heti/0.9.6/heti.min.css">' +
+		'<script defer src=".classlive-assets/markmap/0.18.12/d3.min.js"></script><script defer src=".classlive-assets/markmap/0.18.12/markmap-view.js"></script>';
+	const out = portableNote(html, 'https://class.example');
+	assert.ok(out.includes('https://class.example/note-assets/heti/0.9.6/heti.min.css'));
+	assert.ok(out.includes('https://class.example/note-assets/markmap/0.18.12/d3.min.js'));
+	assert.ok(out.includes('https://class.example/note-assets/markmap/0.18.12/markmap-view.js'));
+	assert.ok(!out.includes('.classlive-assets'));
+});
+
 test('父页只认两种消息', () => {
 	assert.ok(isNoteMessage({ cl: 'note-h', h: 10 }));
 	assert.ok(isNoteMessage({ cl: 'note-y', y: 10 }));

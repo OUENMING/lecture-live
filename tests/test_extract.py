@@ -293,6 +293,52 @@ def main() -> int:
               rn.status == "unreadable" and "document.xml" in rn.error,
               f"{rn.status} {rn.error}")
 
+        print("\n10a. ⭐ DOCX 嵌套表格不重复计数（2026-12-02）")
+        # ⚠️ 与 3b（pptx）同一条教训：`el.iter(w:tr)` + `tr.iter(w:tc)` 都是递归的，
+        #    嵌套表格的内层文字会**进两次块**（去向是术语候选池 → 重复加权）。
+        #    实测过：外层 tc 里有内层 tbl 时，抽出
+        #    `table | OUTER-A INNER-NESTED-TEXT | INNER-NESTED-TEXT | OUTER-B` 与 `table | INNER-NESTED-TEXT`。
+        # ⚠️ 变异验证：两处 `findall` 换回 `iter` -> 这条红（块数 2、INNER 数到 2 次）。
+        nest = tmp / "nest.docx"
+        with zipfile.ZipFile(nest, "w") as z:
+            z.writestr("word/document.xml", f"""<?xml version="1.0"?>
+<w:document xmlns:w="{W}"><w:body><w:tbl>
+<w:tr><w:tc><w:p><w:r><w:t>OUTER-A</w:t></w:r></w:p></w:tc>
+<w:tc><w:tbl><w:tr><w:tc><w:p><w:r><w:t>INNER-NESTED-TEXT</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+</w:tc></w:tr>
+<w:tr><w:tc><w:p><w:r><w:t>OUTER-B</w:t></w:r></w:p></w:tc></w:tr>
+</w:tbl></w:body></w:document>""".encode())
+        rn_tbl = [b.text for b in extract.extract(nest).blocks if b.kind == "table"]
+        check("⭐ DOCX 嵌套表格：顶层两行两块，内层文字只算一次",
+              len(rn_tbl) == 2 and sum(t.count("INNER-NESTED-TEXT") for t in rn_tbl) == 1,
+              f"块={rn_tbl!r}")
+        check("⚠️ 但内层文字不许丢（仍在外层单元格里）",
+              any("INNER-NESTED-TEXT" in t for t in rn_tbl), f"块={rn_tbl!r}")
+
+        print("\n10b. ⭐ 不可信 XML：带 DTD / 实体的成员一律拒收（2026-12-02）")
+        # ⚠️⚠️ 触发：`ET.fromstring` 会展开实体 —— 436 字节的三层嵌套实体炸弹能求值出
+        #    1 亿字符（1 s），再加一层 10 亿；`_MAX_XML_BYTES` 只看解压后体积，完全挡不住。
+        #    课件（docx / pptx）的 OOXML 成员本来没有 DTD，所以判据就是拒收。
+        _evil = (b'<!DOCTYPE x [<!ENTITY a "LOL">]><x><y>&a;</y></x>')
+        try:
+            extract._parse(_evil)
+            check("带 DTD 的 XML 被 _parse 拒收", False, "_parse 没抛，实体被展开了")
+        except ValueError as e:
+            check("带 DTD 的 XML 被 _parse 拒收", "DTD" in str(e) or "实体" in str(e), str(e)[:60])
+        except Exception as e:                                        # noqa: BLE001
+            check("带 DTD 的 XML 被 _parse 拒收", False, f"抛的是 {type(e).__name__}: {e}")
+        # ⭐ 走真入口：几百字节的坏成员**不许**变成整份 unreadable 之外的东西（也不能崩）
+        evil_docx = tmp / "evil.docx"
+        with zipfile.ZipFile(evil_docx, "w") as z:
+            z.writestr("word/document.xml",
+                       b'<?xml version="1.0"?><!DOCTYPE d [<!ENTITY e "EXPANDED">]>'
+                       b'<w:document xmlns:w="' + W.encode() + b'"><w:body>'
+                       b'<w:p><w:r><w:t>&e;</w:t></w:r></w:p></w:body></w:document>')
+        re_ = extract.extract(evil_docx)
+        check("带 DTD 的 docx -> unreadable，实体没被展开",
+              re_.status == "unreadable" and "EXPANDED" not in "".join(b.text for b in re_.blocks),
+              f"{re_.status} {re_.error[:60]}")
+
         print("\n11. expand()：文件夹取一层（拖拽落点用）")
         d = tmp / "mats" / "sub"
         d.mkdir(parents=True)

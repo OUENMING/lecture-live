@@ -11,6 +11,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HubCore, LEASE_MS, MAX_ATTEMPTS, STALE_LIVE_MS } from "./src/runner-hub-core.js";
+import { RunnerHub } from "./src/runner-hub.js";
 
 const T0 = Date.UTC(2026, 10, 20, 9);
 const H = "a".repeat(16);
@@ -298,4 +299,32 @@ test("C5 adminState：计数 + 最近任务不含租约串 + live 标 stale", as
   assert.equal(r.out.counts.running, 1);
   assert.equal(r.out.jobs[0].lease, undefined, "租约串不进看板");
   assert.equal(r.out.live[0].stale, true);
+});
+
+// 2026-12-02（H78）：`#send` 超时后以前把通知 promise 直接丢掉 —— `#send` 是 `await` 的，
+// 丢掉就是游离 I/O，运行时会在 /complete 返回后取消它，网页端任务停在 running、hub 也不会再发。
+test("H9 job_update 超过 2 s：响应不等它，但必须交给 waitUntil 继续跑（不许丢）", async () => {
+  const pending = [];
+  let updateDone = false;
+  const slow = { idFromName: (n) => n, get: () => ({ fetch: async () => {
+    await new Promise((r) => setTimeout(r, 2300));   // 略超 #send 的 2 s 上限
+    updateDone = true;
+    return new Response("{}", { status: 200 });
+  } }) };
+  const hub = new RunnerHub({ storage: memStorage(), waitUntil: (p) => pending.push(p) },
+    { WEB_SESSIONS: slow });
+  // 用真 core 铺一个 running 的任务，好让 /complete 走到「通知」那一段。
+  await hub.core.register({ hash: H, session_id: SID, course: "ECON10740", started_at: new Date(T0).toISOString() });
+  await hub.core.enqueue(ENQ);
+  const claimed = await hub.core.claim({ runner: "r", kinds: ["note"] });
+  const t0 = Date.now();
+  const res = await hub.fetch(new Request("https://runner-hub/complete", { method: "POST",
+    body: JSON.stringify({ job_id: ENQ.job_id, attempt: claimed.out.attempt, lease: claimed.out.lease,
+                           ok: true, commit: true, objects: [] }) }));
+  assert.ok(Date.now() - t0 < 2200, "响应本身只等到 2 s 上限，不等通知跑完");
+  assert.equal(updateDone, false, "响应回来时通知还没跑完（否则这条测试没在测超时分支）");
+  assert.equal(res.status, 200);
+  assert.equal(pending.length, 1, "超时分支要把同一个 promise 交给 waitUntil");
+  await pending[0];
+  assert.equal(updateDone, true, "waitUntil 里的通知真的跑完（没被丢掉取消）");
 });

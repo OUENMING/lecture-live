@@ -96,9 +96,14 @@ await sleep(4000);
 const after = await waitRows(2, 90);
 ok('刷新后会话号不变', after.active?.session_id === before.active?.session_id, `${before.active?.session_id} -> ${after.active?.session_id}`);
 ok('出现「已接回」提示', /已接回/.test(after.banner) || /已接回/.test(await page.evaluate(() => document.body.innerText)), after.banner);
+// 2026-12-02：刷新前那页的字幕放回屏幕（之前接回后屏幕从 0 句起）
+const back = await page.evaluate(() => [...document.querySelectorAll('.stage [data-id]')].map((e) => Number(e.getAttribute('data-id'))));
+ok('刷新后屏幕上还有刷新前的字幕', back.filter((x) => x <= 0).length >= before.rows, `prior=${back.filter((x) => x <= 0).length} before.rows=${before.rows}`);
 await sleep(30000);
 await page.click('button.end');
-await page.click('button.end');
+// 2026-12-02 起点「下课」先弹窗问要不要笔记：选「只要字幕」（不起笔记任务）
+await page.waitForSelector('dialog.ed[open]', { timeout: 5000 });
+await (await page.$$('dialog.ed .pair button'))[0].click();
 await page.waitForFunction(() => location.pathname.startsWith('/after'), { timeout: 30_000 }).catch(() => {});
 await sleep(2000);
 const post = await page.evaluate(() => ({

@@ -49,11 +49,27 @@
 	/** 「11/18 04:43 · 52 分钟」—— 拼成一串，免得模板里块边界吃掉空格 */
 	const when = (m: SessionMeta) => [day(m.started_at), minutes(m) ? `${minutes(m)} 分钟` : ''].filter(Boolean).join(' · ');
 
+	/** 第几次读：列表里 A → B 连点时，A 那次晚回来的结果不许盖掉 B（2026-12-02 审查） */
+	let loadGen = 0;
 	async function load(id: string) {
 		if (!store) return;
-		sessions = await store.listSessions();
-		meta = sessions.find((s) => s.session_id === id) ?? null;
-		lines = id && meta ? await store.linesOf(id) : [];
+		const my = ++loadGen;
+		// 换课先清：不然新课读完之前还显示上一节的标题和字幕，这时点「下载」拿到的是上一节
+		loaded = false;
+		meta = null;
+		lines = [];
+		try {
+			const all = await store.listSessions();
+			const m = all.find((s) => s.session_id === id) ?? null;
+			const ls = id && m ? await store.linesOf(id) : [];
+			if (my !== loadGen) return;
+			sessions = all;
+			meta = m;
+			lines = ls;
+		} catch {
+			// 本机库读不出（被清 / 关了）：当「什么都没有」，别一直停在「正在读本机记录」
+			if (my !== loadGen) return;
+		}
 		loaded = true;
 	}
 

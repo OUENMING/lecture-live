@@ -6,12 +6,17 @@
 
 	let hidden = $state(false);
 	const inClass = $derived(page.url.pathname.startsWith('/class'));
+	// 上课页的离开确认（onbeforeunload）看这个标记放行：点「刷新」是有意的，再弹「确定离开？」只会吓人
+	function reload() {
+		(globalThis as { __clReload?: boolean }).__clReload = true;
+		location.reload();
+	}
 </script>
 
 {#if updated.current && !hidden}
 	<div class="bar" role="status" data-cap="dark">
 		<span>{inClass ? '网页有新版本。刷新一下就是新版，这节课会接着上，字幕不丢。' : '网页有新版本，刷新一下就是新版。'}</span>
-		<button type="button" class="go" onclick={() => location.reload()}>刷新</button>
+		<button type="button" class="go" onclick={reload}>刷新</button>
 		<button type="button" class="x" aria-label="先不刷新" onclick={() => (hidden = true)}>
 			<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
 		</button>

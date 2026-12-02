@@ -346,6 +346,21 @@ export class LiveSession {
 	 * 新流 token 时间从 0 起：偏移由 soniox.ts 平移回本课时间轴（`streamOffsetMs`），这里不用管；
 	 * 代价是重开那一刻还没定稿的半句会丢（新流的 non-final 快照整批替换掉它）。
 	 */
+	/**
+	 * 换一条识别流（上课中途切说话人分离用：config 只在开流时发，改了要新流才生效）。
+	 * 与复读环自愈同一条路（`asr.restart()`）；没这能力的客户端 / 已下课 → false。
+	 */
+	restartAsr(): boolean {
+		const asr = this.#asr;
+		if (this.#ended || !asr?.restart) return false;
+		try {
+			asr.restart();
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	#checkLoop(en: string): void {
 		if (!this.#guard.final(en)) return;
 		if (this.#ended) return;

@@ -61,6 +61,12 @@ def main() -> int:
     h2 = sp.height(sp.rows(**{**BASE, "has_tour": False}))
     check("高度跟行数走：少一行矮一行高", abs((h3 - h2) - sp.ROW_H) < 1e-6)
 
+    gd = sp.rows(**{**BASE, "diarize": False})
+    dr = [r for x in gd for r in x["rows"] if r["key"] == "diarize"]
+    check("区分说话人：给了才出、开关、默认关、带悬停说明（2026-12-02）",
+          len(dr) == 1 and dr[0]["control"] == "switch" and dr[0]["on"] is False
+          and "Okay" in dr[0]["tip"] and "diarize" not in [r["key"] for x in sp.rows(**BASE) for r in x["rows"]])
+
     bad = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} 通过")
     return 1 if bad else 0

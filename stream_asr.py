@@ -225,7 +225,10 @@ MODEL_FALLBACK = "stt-rt-v5"
 
 #: ⭐ S2：给 Soniox 发 `enable_speaker_diarization`（端点检测 / 语种识别 / hints 一律不动）。
 #: 关掉 = 消息里不带这个键 = 与加说话人之前逐字相同的 config。
-DIARIZE = True
+#: ⭐ 2026-12-02 改成**默认关**、可在课上切（`set_diarize`，菜单栏「区分说话人」；默认值在设置窗）：
+#:    同一段嘈杂教室录音重放，开着会多出老师没说的「Okay / Yeah」（模型把底噪当第二个人、替他补附和），
+#:    网页 config 下 50 句 vs 1 句；安静录音两者一样。实验见记忆卡 classlive-filler-root-cause-diarization-20261202。
+DIARIZE = False
 #: ⭐ S2：换人就断句。只看 **final** token（Soniox 实时会临时换人随后稳定；non-final 里
 #: 的临时换人不许切句）。关掉 = 与加说话人之前逐字相同的切句行为。
 SPLIT_ON_SPEAKER = True
@@ -879,8 +882,13 @@ class StreamASR:
                  retry_delays_s: Iterable[float] = RETRY_DELAYS_S,
                  retry_reset_s: float = RETRY_RESET_S, retry_jitter: float = RETRY_JITTER,
                  send_stuck_s: float = SEND_STUCK_S, drop_log: str = DROP_LOG,
-                 side_probe: Callable[[str], dict] | None = side_probe) -> None:
+                 side_probe: Callable[[str], dict] | None = side_probe,
+                 diarize: bool | None = None) -> None:
         self._passcode = (passcode or "").strip()
+        #: 说话人分离开没开（`None` = 模块默认 `DIARIZE`）。课上 `set_diarize` 改它 + 换一条流。
+        self._diarize = DIARIZE if diarize is None else bool(diarize)
+        #: 课上切了说话人分离：当前会话正常收尾（空帧 → 等 final），下一圈立刻按新 config 开流。不算失败。
+        self._restart = False
         self._terms = tuple(str(t).strip() for t in terms if str(t).strip())
         self._general = general or ""
         self._context_text = context_text or ""
@@ -1345,6 +1353,22 @@ class StreamASR:
             self._manual = True
         self.stop()
 
+    def diarize(self) -> bool:
+        with self._lock:
+            return self._diarize
+
+    def set_diarize(self, on: bool) -> bool:
+        """课上切说话人分离（菜单栏）。config 只在开流时发 → 正在连着就收掉这条、马上按新 config 再开一条
+        （同合盖暂停的收尾路径：半句照样封出去；约 1 s 没字幕）。**不阻塞**。返回值变没变。"""
+        on = bool(on)
+        with self._lock:
+            if on == self._diarize:
+                return False
+            self._diarize = on
+            if not (self._stopped or self._finished or self._paused):
+                self._restart = True
+            return True
+
     def pause(self) -> None:
         """合盖（`system_sleep`）：收掉当前会话、**不再重连**，直到 `resume()`。**不阻塞**、可重复调。
 
@@ -1428,7 +1452,11 @@ class StreamASR:
             with self._lock:
                 why = err
                 detail = self._detail
-                if self._paused and not self._stopped and not self._fatal:
+                if self._restart and not self._stopped and not self._fatal:
+                    # 课上切了说话人分离：同合盖暂停，记一条（`why="diarize"`），不算失败，下一圈立刻重开。
+                    self._restart = False
+                    why, detail, paused = "diarize", "", True
+                elif self._paused and not self._stopped and not self._fatal:
                     # 合盖暂停收掉的会话：照常记一条（`why="paused"`），**不算失败**、不进掉线时长。
                     why, detail, paused = "paused", "", True
                 elif self._stopped:
@@ -1806,7 +1834,7 @@ class StreamASR:
                      "sample_rate": SR, "num_channels": 1,
                      "language_hints": ["en"], "enable_endpoint_detection": True,
                      "enable_language_identification": True}
-        if DIARIZE:
+        if self._diarize:
             cfg["enable_speaker_diarization"] = True
         if self._ctx:
             cfg["context"] = self._ctx
@@ -1829,8 +1857,8 @@ class StreamASR:
         carry = np.empty(0, dtype="<i2")
         while True:
             with self._lock:
-                if self._stopped or self._paused:
-                    break                           # 暂停也走正常收尾：空帧 → 等 final → 半句封出去
+                if self._stopped or self._paused or self._restart:
+                    break                           # 暂停 / 切说话人分离也走正常收尾：空帧 → 等 final → 半句封出去
                 if self._fatal:
                     return "error"
             got, fatal, dead = self._drain_events(got, dead)

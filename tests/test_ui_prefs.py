@@ -24,15 +24,15 @@ def check(name: str, ok: bool, info: str = "") -> None:
 
 def main() -> int:
     root = pathlib.Path(tempfile.mkdtemp(prefix="cl-uiprefs-"))
-    check("没有文件 → 默认（在最前 / 双语）", U.read(root=root) == {"on_top": True, "translate": "both"})
+    check("没有文件 → 默认（在最前 / 双语）", U.read(root=root) == {"on_top": True, "translate": "both", "diarize": False})
     check("写 on_top=False → 存下来、读得回", U.write("on_top", False, root=root)
           and U.read(root=root)["on_top"] is False)
     check("写 translate=en → 读得回，另一项不被冲掉", U.write("translate", "en", root=root)
-          and U.read(root=root) == {"on_top": False, "translate": "en"})
+          and U.read(root=root) == {"on_top": False, "translate": "en", "diarize": False})
     check("不认识的值 / 键 → 拒绝（返回 False、盘上不变）",
           U.write("translate", "raw", root=root) is False and U.write("through", True, root=root) is False
           and U.write("on_top", "no", root=root) is False
-          and U.read(root=root) == {"on_top": False, "translate": "en"})
+          and U.read(root=root) == {"on_top": False, "translate": "en", "diarize": False})
     (root / "ui-prefs.json").write_text("{坏的", encoding="utf-8")
     check("文件坏了 → 当默认（宽容方向 = 看得见、在最前、双语）", U.read(root=root) == U.DEFAULTS)
     (root / "ui-prefs.json").write_text('{"on_top": 0, "translate": "zh"}', encoding="utf-8")
@@ -75,6 +75,32 @@ def main() -> int:
     O.Overlay.set_on_top(fake, False)
     O.Overlay.set_on_top(fake, False)
     check("Overlay.set_on_top 只在值不同时翻一次（走菜单同一条路）", flips == [1] and fake._on_top is False)
+
+    # ⭐ 2026-12-02 说话人分离：默认关、存得下、类型不对不收；main 开课读它
+    r3 = pathlib.Path(tempfile.mkdtemp(prefix="cl-diar-"))
+    check("说话人分离默认关", U.read(root=r3)["diarize"] is False and M._diarize_default(root=r3) is False)
+    check("写 diarize=True → 读得回，main 开课按它开", U.write("diarize", True, root=r3)
+          and U.read(root=r3)["diarize"] is True and M._diarize_default(root=r3) is True)
+    check("diarize 只收 bool", U.write("diarize", 1, root=r3) is False and U.read(root=r3)["diarize"] is True)
+
+    # 菜单「区分说话人」：绑定前点不动（没 action）；绑定后点一下 = 调 set_diarize(相反值) + 勾跟着变
+    class _MI:
+        def __init__(self):
+            self.st, self.act = 0, None
+        def state(self):
+            return self.st
+        def setState_(self, v):
+            self.st = v
+        def setAction_(self, a):
+            self.act = a
+    mi, sent = _MI(), []
+    fo = types.SimpleNamespace(_mi_diar=mi, _note=lambda n: None)
+    O.Overlay._toggle_diarize(fo)
+    check("菜单「区分说话人」绑定前点了不调任何东西", sent == [] and mi.act is None)
+    O.Overlay.bind_diarize(fo, lambda on: sent.append(on), False)
+    O.Overlay._toggle_diarize(fo)
+    O.Overlay._toggle_diarize(fo)
+    check("绑定后点两下 = 开 → 关，勾跟着走", mi.act == "clicked:" and sent == [True, False] and mi.st == 0)
 
     bad = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} 通过")

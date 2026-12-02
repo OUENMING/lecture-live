@@ -34,6 +34,11 @@ TEST_MODE_NOTE = "开着时会录下这节课的音频，下课后上传给作�
 DRAFT_NOTE = "实时识别断线时由这台 Mac 接上字幕；关掉更省电"
 ON_TOP_NOTE = "开课时浮在所有窗口上面；课上可从菜单栏临时关"
 SHOW_ZH_NOTE = "关掉后开课只显示英文（已校对）；课上点顶栏胶囊可临时切"
+#: ⭐ 2026-12-02 说话人分离（默认关）：开着在嘈杂教室会冒出老师没说的附和词（重放实测 50 句 vs 1 句）
+DIARIZE_NOTE = "标出谁在说话；教室吵时会多出老师没说的「Okay」"
+DIARIZE_TIP = ("开：换人说话时字幕标出 A / B。\n"
+               "教室吵的时候，开着会冒出老师没说的「Okay」「Yeah」，平时建议关着。\n"
+               "这里是开课时的默认；课上可从菜单栏「区分说话人」临时切（识别重连约 1 秒）。")
 
 
 def _short_path(p: str | None) -> str:
@@ -47,14 +52,15 @@ def rows(*, vault: str | None, engine_text: str, engine_ok: bool, models_text: s
          models_action: str, cloud_on: bool, cloud_locked: bool, cloud_tip: str,
          test_on: bool | None, has_tour: bool, draft_on: bool | None = None,
          draft_ready: bool = True, on_top: bool | None = None,
-         show_zh: bool | None = None) -> list[dict]:
+         show_zh: bool | None = None, diarize: bool | None = None) -> list[dict]:
     """设置窗的内容。**纯函数**。
 
     返回分组列表：`[{"title": 组名, "rows": [行, …]}, …]`；每行
     `{key, title, note, control: "button"|"switch", label?(按钮字), on?(开关), enabled}`。
     `models_action`：`""` = 模型齐了（这一行只有说明、没有按钮）；否则是按钮上的字。
     `test_on=None` = 不出测试模式那一行（上课中从菜单栏开的面板：这节课早在录了，开关没意义）。
-    `draft_on` / `on_top` / `show_zh` 为 `None` = 不出那一行（调用方不支持时）。
+    `draft_on` / `on_top` / `show_zh` / `diarize` 为 `None` = 不出那一行（调用方不支持时）。
+    行可带 `tip`：鼠标停在这一行上时的完整说明（`note` 一行放不下的）。
     `draft_ready=False` = 本地识别模型还没装：开关照样能拨（记住偏好），说明写清现在不起作用。
     """
     general = [{"key": "vault", "title": "笔记库", "note": _short_path(vault),
@@ -73,6 +79,9 @@ def rows(*, vault: str | None, engine_text: str, engine_ok: bool, models_text: s
         asr.append({"key": "draft", "title": "本地草稿识别",
                     "note": (DRAFT_NOTE if draft_ready else "识别模型还没装 —— 装好后才起作用"),
                     "control": "switch", "on": bool(draft_on), "enabled": True})
+    if diarize is not None:
+        asr.append({"key": "diarize", "title": "区分说话人", "note": DIARIZE_NOTE, "tip": DIARIZE_TIP,
+                    "control": "switch", "on": bool(diarize), "enabled": True})
     cap = []
     if on_top is not None:
         cap.append({"key": "on_top", "title": "保持在最前", "note": ON_TOP_NOTE,
@@ -167,6 +176,8 @@ def build(groups: list[dict], actions: dict, *, over=None):
                     sw.setTarget_(tg)
                     sw.setAction_("clicked:")
                     targets.append(tg)
+                    if r.get("tip"):
+                        sw.setToolTip_(r["tip"])
                     well.addSubview_(sw)
                     ctl_w = 40.0
                 elif r["control"] == "button" and r.get("label"):
@@ -191,10 +202,13 @@ def build(groups: list[dict], actions: dict, *, over=None):
                     well.addSubview_(b)
                     ctl_w = bw
                 tw = inner - 28.0 - ctl_w - 12.0
-                well.addSubview_(panel.make_label(r["title"], NSMakeRect(14.0, ry + 27.0, tw, 18.0), 13.0))
+                title = panel.make_label(r["title"], NSMakeRect(14.0, ry + 27.0, tw, 18.0), 13.0)
+                if r.get("tip"):
+                    title.setToolTip_(r["tip"])
+                well.addSubview_(title)
                 note = panel.make_label(r.get("note") or "", NSMakeRect(14.0, ry + 9.0, tw, 16.0),
                                         11.0, alpha=0.6)
-                note.setToolTip_(r.get("note") or "")
+                note.setToolTip_(r.get("tip") or r.get("note") or "")
                 well.addSubview_(note)
             y -= ROW_H * n
 

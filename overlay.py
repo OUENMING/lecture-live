@@ -2096,6 +2096,20 @@ class Overlay:
             self._mi_top.setState_(1)
             self._mi_top.setToolTip_("关掉后别的窗口可以盖住字幕；想找回它点「显示字幕」")
             menu.addItem_(self._mi_top)
+            # ⭐ 2026-12-02「区分说话人」课上开关（默认关）：Soniox 连上后 `bind_diarize` 才点得动
+            #    （没走云端识别的课 = 灰着）。只管这一节；默认值在设置窗（同「保持在最前」的规矩）。
+            self._mi_diar = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                "区分说话人", None, "")
+            t7 = _make_button_target(self._toggle_diarize)
+            self._targets.append(t7)
+            # ⚠️ 灰着靠「不给 action」（同「实时总结」那项：setEnabled 会被 autoenable 覆盖）
+            self._mi_diar.setTarget_(t7); self._mi_diar.setAction_(None)
+            self._mi_diar.setState_(0)
+            self._mi_diar.setToolTip_(
+                "开：换人说话时字幕标出 A / B。\n"
+                "教室吵的时候，开着会冒出老师没说的「Okay」「Yeah」，平时建议关着。\n"
+                "切换时识别重连一下（约 1 秒）；只管这一节，默认值在「设置」里。")
+            menu.addItem_(self._mi_diar)
             menu.addItem_(NSMenuItem.separatorItem())
 
             self._mi_through = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
@@ -7002,6 +7016,27 @@ class Overlay:
         mi = getattr(self, "_mi_top", None)
         if mi is not None:
             mi.setState_(1 if self._on_top else 0)
+
+    def bind_diarize(self, fn, on: bool) -> None:
+        """Soniox 连上后由 `main` 调：菜单「区分说话人」点了就 `fn(新状态)`（`StreamASR.set_diarize`，不阻塞）。"""
+        self._diar_fn = fn
+        mi = getattr(self, "_mi_diar", None)
+        if mi is not None:
+            mi.setState_(1 if on else 0)
+            mi.setAction_("clicked:")               # 有 action 才点得动（autoenable 的规矩）
+
+    def _toggle_diarize(self):
+        mi = getattr(self, "_mi_diar", None)
+        fn = getattr(self, "_diar_fn", None)
+        if mi is None or fn is None:
+            return
+        on = not bool(mi.state())
+        try:
+            fn(on)
+        except Exception:                           # noqa: BLE001
+            return
+        mi.setState_(1 if on else 0)
+        self._note("diarize_on" if on else "diarize_off")
 
     def set_on_top(self, on: bool) -> None:
         """开课时按设置窗的默认值落位（`ui_prefs`）。和菜单「保持在最前」同一条路，只是不翻转。"""

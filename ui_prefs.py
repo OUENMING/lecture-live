@@ -14,7 +14,8 @@ import json
 
 import paths
 
-DEFAULTS = {"on_top": True, "translate": "both"}
+#: `diarize` —— 说话人分离（2026-12-02 默认关：嘈杂教室里开着会多出老师没说的附和词）
+DEFAULTS = {"on_top": True, "translate": "both", "diarize": False}
 TRANSLATE_MODES = ("both", "en")
 
 
@@ -30,12 +31,14 @@ def read(*, root=None) -> dict:
         out["on_top"] = d["on_top"]
     if d.get("translate") in TRANSLATE_MODES:
         out["translate"] = d["translate"]
+    if isinstance(d.get("diarize"), bool):
+        out["diarize"] = d["diarize"]
     return out
 
 
 def write(key: str, value, *, root=None) -> bool:
     """改一项，**返回存没存下来**（设置窗靠它决定开关要不要弹回去）。不认识的键 / 值 → False。"""
-    if key == "on_top" and not isinstance(value, bool):
+    if key in ("on_top", "diarize") and not isinstance(value, bool):
         return False
     if key == "translate" and value not in TRANSLATE_MODES:
         return False

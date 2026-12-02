@@ -3543,6 +3543,9 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         def set_show_zh(on: bool) -> bool:
             return ui_prefs.write("translate", "both" if on else "en", root=state_root)
 
+        def set_diarize(on: bool) -> bool:
+            return ui_prefs.write("diarize", bool(on), root=state_root)
+
         eng = ready_by_key.get("engine") or {}
         mod = ready_by_key.get("models") or {}
         if mod.get("state") == "todo":
@@ -3562,12 +3565,12 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
             cloud_tip="定稿英文送云端识别，更准；关掉后音频不出这台 Mac",
             test_on=tm_on[0] if on_test_mode is not None else None, has_tour=True,
             draft_on=_draft_read(), draft_ready=_draft_model_ready(),
-            on_top=prefs["on_top"], show_zh=prefs["translate"] == "both")
+            on_top=prefs["on_top"], show_zh=prefs["translate"] == "both", diarize=prefs["diarize"])
         card = settings_panel.build(groups, {
             "vault": _open_vault_picker, "engine": _open_key_entry, "models": models_fix,
             "cloud": set_cloud, "test": set_test if on_test_mode is not None else None,
             "tour": lambda: show_tour(root=state_root),
-            "draft": set_draft, "on_top": set_on_top, "show_zh": set_show_zh,
+            "draft": set_draft, "on_top": set_on_top, "show_zh": set_show_zh, "diarize": set_diarize,
         }, over=win)
         if card:
             S["settings_card"] = card

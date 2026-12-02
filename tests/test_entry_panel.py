@@ -1780,7 +1780,12 @@ def _cloud_asr_section() -> None:
                     check("⭐⭐ 三个都拨关 → 回调报存下来；.draft-engine=off、ui-prefs 里 on_top=False / translate=en",
                           _ok == [True, True, True]
                           and _EP_draft.DRAFT_CFG.read_text(encoding="utf-8") == "off"
-                          and _pr == {"on_top": False, "translate": "en"}, f"{_ok} {_pr}")
+                          and _pr == {"on_top": False, "translate": "en", "diarize": False}, f"{_ok} {_pr}")
+                    # ⭐ 2026-12-02 区分说话人：设置窗里有这行、默认关，拨开存得下
+                    check("⭐ 区分说话人：默认关，拨开 → ui-prefs diarize=True",
+                          "diarize" in _r3 and _r3["diarize"]["on"] is False
+                          and _a3["diarize"](True) is True and _UP.read(root=_st1)["diarize"] is True,
+                          str((_r3.get("diarize") or {}).get("on")))
                     _r4 = _settings_of(h)[0]
                     check("⭐ 再开设置 → 三个都显示关（读的是盘，不是缓存）",
                           not _r4["draft"]["on"] and not _r4["on_top"]["on"] and not _r4["show_zh"]["on"])

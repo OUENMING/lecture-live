@@ -821,21 +821,47 @@ def t_speaker_off_is_byte_identical() -> None:
 
 
 def t_speaker_config_switch() -> None:
-    """S2：`DIARIZE` 开 → config 带 `enable_speaker_diarization`；关 → 整个键都不出现。"""
+    """S2 / 2026-12-02：默认**关** → config 里整个键都不出现；`set_diarize(True)` → 带 `enable_speaker_diarization`。"""
     son = FakeSoniox()
     wk = FakeWorker(son.url)
     s = make_asr(wk, son)
     try:
-        cfg = s._config()
-        assert cfg["enable_speaker_diarization"] is True, cfg
-        assert cfg["enable_endpoint_detection"] is True, cfg
-        assert cfg["enable_language_identification"] is True, cfg
-        assert cfg["language_hints"] == ["en"], cfg
-        with mock.patch.object(stream_asr, "DIARIZE", False):
-            off = s._config()
+        off = s._config()
         assert "enable_speaker_diarization" not in off, off
-        assert off == {k: v for k, v in cfg.items()
-                       if k != "enable_speaker_diarization"}, off
+        assert off["enable_endpoint_detection"] is True, off
+        assert off["enable_language_identification"] is True, off
+        assert off["language_hints"] == ["en"], off
+        assert s.set_diarize(True) is True
+        assert s.set_diarize(True) is False, "没变不重开"
+        on = s._config()
+        assert on["enable_speaker_diarization"] is True, on
+        assert {k: v for k, v in on.items() if k != "enable_speaker_diarization"} == off, on
+    finally:
+        s.stop()
+        son.close()
+        wk.close()
+
+
+def t_diarize_switch_mid_class_reopens_stream() -> None:
+    """⭐ 2026-12-02 课上切说话人分离：收掉当前会话 → 立刻按新 config 开新流；记 `why="diarize"`、不算失败。"""
+    son = FakeSoniox()
+    wk = FakeWorker(son.url)
+    s = make_asr(wk, son)
+    try:
+        assert wait_until(s.alive)
+        s.feed(silence(SR // 10))
+        assert wait_until(lambda: son.connections and son.connections[0]["config"] is not None)
+        assert "enable_speaker_diarization" not in son.connections[0]["config"], son.connections[0]["config"]
+        # 半句封出去走的是合盖暂停同一条收尾路（那条判据钉着）；这里只钉「马上换流」
+        assert s.set_diarize(True) is True
+        # ⚠️ 1.2 s 内（< response_timeout 1.5 s）：不能是「旧流没收、等超时判死才重连」碰巧开出来的
+        assert wait_until(lambda: len(son.connections) >= 2 and son.connections[1]["config"] is not None, timeout=1.2), \
+            "切了要马上开新流"
+        assert son.connections[1]["config"].get("enable_speaker_diarization") is True, son.connections[1]["config"]
+        assert wait_until(s.alive)
+        m = s.metrics()
+        assert m["failed_sessions"] == 0, m
+        assert any(x.get("why") == "diarize" for x in m.get("sessions", [])), m.get("sessions")
     finally:
         s.stop()
         son.close()
@@ -2312,6 +2338,7 @@ def main() -> int:
         ("core: non-final / 空 speaker 不切（S2）", t_speaker_split_ignores_nonfinal_and_empty),
         ("core: 开关关掉逐字相同（S2）", t_speaker_off_is_byte_identical),
         ("transport: config 开关说话人分离（S2）", t_speaker_config_switch),
+        ("transport: 课上切说话人分离 → 收尾 + 新流（12-02）", t_diarize_switch_mid_class_reopens_stream),
         ("transport: 有待封口 token → 定期 finalize（11-09）", t_finalize_sent_when_pending),
         ("transport: 无待封口 token 也重置 finalize 计时（11-09）", t_finalize_timer_not_stale_after_silence),
         ("transport: <fin> 强制封口半句（11-09）", t_fin_seals_open_sentence),

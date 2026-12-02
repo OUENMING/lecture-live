@@ -3276,7 +3276,15 @@ def run(args) -> None:
                 # ⭐ 3.11 端点换行：Soniox 语义端点（`<end>`）→ 悬浮窗定下一句另不另起一行；
                 #    先于下一句的草稿到（同一条 Soniox 流里 `<end>` 排在下一句的词前面）。
                 on_endpoint=lambda b: streamq.put(("ep", bool(b))),
-                region=region)
+                region=region,
+                # ⭐ 2026-12-02 说话人分离默认关（设置窗改默认；菜单栏课上切，见 `stream_asr.DIARIZE`）
+                diarize=_diarize_default())
+            _bind = getattr(ui, "bind_diarize", None)
+            if callable(_bind):
+                try:
+                    _bind(stream.set_diarize, stream.diarize())
+                except Exception:                              # noqa: BLE001
+                    pass
             # ⚠️ 截了多少条**不许静默**（进 context 的与没进的都要在启动行上看得见）。
             _m = stream.metrics()
             _cut = "" if not _m["terms_dropped"] else f"（截 {_m['terms_dropped']} 条）"
@@ -5545,6 +5553,15 @@ def _fmt_gap_s(s: float) -> str:
         return f"{m} 分 {sec} 秒" if sec else f"{m} 分"
     h, mn = divmod(m, 60)
     return f"{h} 小时 {mn} 分" if mn else f"{h} 小时"
+
+
+def _diarize_default(*, root=None) -> bool:
+    """开课时说话人分离开不开（设置窗写的 `ui_prefs.diarize`，默认关）。**绝不抛**。"""
+    try:
+        import ui_prefs
+        return bool(ui_prefs.read(root=root).get("diarize", False))
+    except Exception:                                     # noqa: BLE001
+        return False
 
 
 def _apply_ui_prefs(ui, on_mode, *, root=None) -> None:

@@ -32,6 +32,7 @@ def main() -> int:
     check("12-11 不播", not xmas.should_play(D(2026, 12, 11), None))
     check("今天播过（带换行）不再播", not xmas.should_play(D(2026, 12, 3), "2026-12-03\n"))
     check("昨天播过今天照播", xmas.should_play(D(2026, 12, 3), "2026-12-02"))
+    check("已自动播过 2 次 → 不再自动播", not xmas.should_play(D(2026, 12, 5), "2026-11-30\n2026-12-02"))
     check("🎄 重播按钮：11-30 ~ 12-26 出现", xmas.replay_ok(D(2026, 11, 30)) and xmas.replay_ok(D(2026, 12, 26)))
     check("🎄 重播按钮：11-29 / 12-27 不出现", not xmas.replay_ok(D(2026, 11, 29)) and not xmas.replay_ok(D(2026, 12, 27)))
     check("🎄 季节外点了也不起进程", xmas.replay(today=D(2027, 1, 5)) is None)
@@ -47,8 +48,12 @@ def main() -> int:
             check("标记写成当天", flag.read_text() == "2026-12-01")
             check("同一天第二次不起",
                   xmas.launch(today=D(2026, 12, 1), flag=flag) is None and len(calls) == 1)
+            check("第二天再播一次，标记记两天",
+                  xmas.launch(today=D(2026, 12, 2), flag=flag) == "proc" and flag.read_text() == "2026-12-01\n2026-12-02")
+            check("满 2 次后第三天不起",
+                  xmas.launch(today=D(2026, 12, 3), flag=flag) is None and len(calls) == 2)
             check("窗口外不起",
-                  xmas.launch(today=D(2026, 12, 20), flag=tmp / "x") is None and len(calls) == 1)
+                  xmas.launch(today=D(2026, 12, 20), flag=tmp / "x") is None and len(calls) == 2)
     finally:
         subprocess.Popen = real                                    # type: ignore[assignment]
 

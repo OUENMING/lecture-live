@@ -2,6 +2,7 @@
 
 ⭐ Owen 2026-11-29 定：
   · 只在 2026-11-30 ～ 2026-12-10 播，每天第一次打开面板时播一次（`should_play`）
+  · ⭐ Owen 2026-12-02 改：**每个用户最多自动播 2 次**（两个不同的日子），之后只有点 🎄 才播
   · **单独一个进程**播（`player.py`，同一个 Python）：动画出错、卡住、被杀都碰不到面板和录课；
     主进程只负责「该不该播」+ 起进程 + 等它退出
   · 节日过了要下线：删掉这个文件夹、`entry_panel` 里 `_queue_xmas` 和标题行 🎄（`_xmas_replay`）那几行、`paths.xmas_played`
@@ -20,13 +21,22 @@ LAST_DAY = _dt.date(2026, 12, 10)
 #: 面板标题行那颗 🎄（点了重播）留到圣诞节过完 —— 自动播只到 12-10，想再看的人自己点。
 REPLAY_LAST_DAY = _dt.date(2026, 12, 26)
 HERE = pathlib.Path(__file__).resolve().parent
+#: 每个用户最多自动播几次（Owen 2026-12-02：「播放一次或者两次之后，除非用户自己再点就不自动播放了」）
+AUTO_MAX = 2
+
+
+def _played_days(flag_text: str | None) -> list[str]:
+    """标记文件 = 自动播过的日子，一行一个 ISO 日期（旧版只存一个日期 = 一行，照样读）。"""
+    return [x.strip() for x in (flag_text or "").splitlines() if x.strip()]
 
 
 def should_play(today: _dt.date, last_played: str | None) -> bool:
-    """播放窗口内（含首尾两天）、且今天还没播过。`last_played` 是标记文件里的 ISO 日期（没有 = None）。"""
+    """播放窗口内（含首尾两天）、今天还没播过、且总共自动播过不到 `AUTO_MAX` 次。
+    `last_played` 是标记文件的全文（没有 = None）。"""
     if not (FIRST_DAY <= today <= LAST_DAY):
         return False
-    return (last_played or "").strip() != today.isoformat()
+    days = _played_days(last_played)
+    return today.isoformat() not in days and len(days) < AUTO_MAX
 
 
 def replay_ok(today: _dt.date | None = None) -> bool:
@@ -70,7 +80,7 @@ def launch(*, today: _dt.date | None = None, flag: pathlib.Path | None = None):
         return None
     try:
         flag.parent.mkdir(parents=True, exist_ok=True)
-        flag.write_text(today.isoformat(), encoding="utf-8")
+        flag.write_text("\n".join([*_played_days(last), today.isoformat()]), encoding="utf-8")
         return _spawn()
     except OSError:
         return None

@@ -31,7 +31,9 @@ non-final 里句末标点**连续存在** 0.3 s 即判一句结束；先变 fina
 
 - 开课领 key 失败（没通行码 / 429 额度 / 403 / 503 / 网络 / 502）→ 一开始就是本地模式；
 - 课中**致命类**（401/400/402/403/413、`temp_api_key_session_expired`）→ 立即退回，不重连；
-- **网络类**（408/429/500/503、连接断、写失败、15 s 无响应）→ **重领 key 重连一次**，
+- ⭐ **连接没了**（pong 超时 / 连接断 / 无响应）→ 先**续接同一条流**（2026-12-02，官方 stream reconnect：
+  `reconnect_token` + 补发没确认的消息，不领 key、时间轴不断、不丢音频；见 `_resume`）。续不上才走下一条。
+- **网络类**（408/429/500/503、连接断、写失败、15 s 无响应）→ **重领 key 开新流**（按 `RETRY_DELAYS_S` 退避），
   再失败才退回（`single_use` 的 key：重试必须先领新的，绝不复用）。
 - 退回后 `alive()` 永远 False（`_finished` 一次性），`reason()` 记原因，
   调用方照 `notice_text()` 出一次提示、下一段开始走本地。
@@ -138,6 +140,24 @@ RETRY_JITTER = 0.2
 #: 这期间 `alive()` 仍为真 → 本地定稿被闸住、音频队列满了丢最旧 = 内容永久丢失
 #: （10-29 第 1 节 3 个 >30 s 长洞、dropped 596 s）。
 SEND_STUCK_S = 5.0
+#: ⭐ 2026-12-02 Soniox「流续接」（docs.soniox.com/stt/rt/stream-reconnect，同日核对原文）：
+#: 掉线后拿 `reconnect_token` 接回**同一条流** —— 不领新 key、时间轴不重置、掉线期间的音频补发不丢。
+#: 接不回（被拒 / 超窗 / 没凭证）才走老路：领新 key 开新流（`_attempts` 的退避表，续接失败不占它的预算）。
+#: 自己发 `{"type":"ping","id":n}` 的间隔（官方：idle_timeout/4 = 5 s，**发音频时也要发**）。
+PING_S = 5.0
+#: 最早那个没回的 ping 超过这么久 → 判断线（官方：pong 超 5 s 没回 = 连接没了）。
+#: ⚠️ 只在收到 `reconnect` 消息**之后**才算（开流之后发的 ping 要等流真开始服务端才回）。
+PONG_TIMEOUT_S = 5.0
+#: 续接窗口：服务端最后一条消息之后这么久还没接上就放弃（官方窗口 = idle timeout 20 s，
+#: 服务端可能从它**最后收到消息**时就开始算 —— 留 2 s 余量）。
+RESUME_WINDOW_S = 18.0
+#: 单次续接尝试（建连 + 等 `reconnected`）给多久（官方 idle/4 = 5 s）；等不到就丢掉这条、
+#: **同一个 token** 再试（没到服务端或被拒的尝试不消耗 token）。
+RESUME_TIMEOUT_S = 5.0
+#: 已发消息缓冲到 pong 确认为止（续接后从 `last_request+1` 补发）。上限按秒音频算。
+OUTBOX_S = 30.0
+#: 续接后发现采集队列有洞（掉线期间队列满丢过最旧）→ 补这么多秒以内的静音，保住时间轴。
+PAD_GAP_MAX_S = 20.0
 #: `metrics()["sessions"]` 最多记这么多条（30 s 一次的长期重连也撑得住一整天，不会无限长）。
 SESS_LOG_MAX = 120
 #: ⭐ 2026-11-16 断线探针（中国用户：7 节课 28 次断线、12 次死在连上 112–128 s）。
@@ -879,6 +899,9 @@ class StreamASR:
                  retry_delays_s: Iterable[float] = RETRY_DELAYS_S,
                  retry_reset_s: float = RETRY_RESET_S, retry_jitter: float = RETRY_JITTER,
                  send_stuck_s: float = SEND_STUCK_S, drop_log: str = DROP_LOG,
+                 ping_s: float = PING_S, pong_timeout_s: float = PONG_TIMEOUT_S,
+                 resume_window_s: float = RESUME_WINDOW_S,
+                 resume_timeout_s: float = RESUME_TIMEOUT_S, outbox_s: float = OUTBOX_S,
                  side_probe: Callable[[str], dict] | None = side_probe) -> None:
         self._passcode = (passcode or "").strip()
         self._terms = tuple(str(t).strip() for t in terms if str(t).strip())
@@ -907,6 +930,34 @@ class StreamASR:
         self._retry_reset_s = float(retry_reset_s)
         self._retry_jitter = max(0.0, float(retry_jitter))
         self._send_stuck_s = float(send_stuck_s)
+        #: ⭐ 2026-12-02 流续接（见 `PING_S` 那组常量）。下面这组字段**只有控制线程**读写，
+        #:    除非注明「锁内」（收线程也碰）。
+        self._ping_s = max(0.05, float(ping_s))
+        self._pong_timeout_s = float(pong_timeout_s)
+        self._resume_window_s = float(resume_window_s)
+        self._resume_timeout_s = float(resume_timeout_s)
+        #: 已发、还没被 pong 确认的编号消息 `(n, data)`（config / 音频 / keepalive / finalize / 收尾空帧；
+        #: ping 不编号）。满了丢最旧 —— 丢了没确认的就续不了，`_replay_ok` 会判出来走新流。
+        self._outbox: "collections.deque[tuple[int, object]]" = collections.deque()
+        self._outbox_max = max(64, int(float(outbox_s) / max(1e-3, float(chunk_s))) + 64)
+        self._msg_n = 0                             # 最近一个编号（同一条流续接多少次都接着数）
+        self._pings: dict[int, tuple[float, int]] = {}   # 没回的 ping：id -> (发出时刻, 当时的 _msg_n)
+        self._ping_id = 0
+        self._last_ping = 0.0
+        self._carry = np.empty(0, dtype="<i2")      # 不满一块的尾巴（跨续接保留，时间轴才对得上）
+        self._next_pos: int | None = None           # 下一块应从流的第几个样本开始（续接后补洞用）
+        self._pad_gaps = False
+        #: 锁内：服务端给的续接凭证 + **开这条流的那把 key**；`""` = 这条流续不了。
+        self._rc_token = ""
+        self._rc_url = ""
+        self._rc_key = ""
+        self._last_seq = 0                          # 锁内：最后一条**已入队**响应的 seq
+        self._stream_live = False                   # 锁内：收到过 `reconnect` 消息（才开始 ping / 算 pong）
+        self._ws_gen = 0                            # 锁内：当前连接的代号；旧连接的收线程据此闭嘴
+        self._resumes = 0                           # 续接成功次数
+        self._resume_fail = 0                       # 续接放弃次数（被拒 / 超窗 / 缓冲有洞）
+        self._resume_tries = 0                      # 续接建连尝试次数
+        self._resume_s = 0.0                        # 续接累计耗时（从判断线到补发完）
         #: 正在 `ws.send` 里的起始时刻（`None` = 没在发）。看门狗线程读，只有发送线程写。
         self._send_since: float | None = None
         #: ⭐ 逐会话记录（P3）：每个会话结束记一条，进 `metrics()["sessions"]`。
@@ -1123,6 +1174,8 @@ class StreamASR:
             model_fb = bool(self._force_v5)
             ep_n = self._ep_n
             ep_between = self._ep_between
+            resume = {"resumes": self._resumes, "resume_fail": self._resume_fail,
+                      "resume_tries": self._resume_tries, "resume_s": round(self._resume_s, 1)}
         st = self._ctx_stats
         return {"engine": ENGINE,
                 #: ⭐ 3.10.6：模型名 —— 报告要能分清 v5 / v6（换模型前后对比用）。
@@ -1169,6 +1222,9 @@ class StreamASR:
                       "s": round(float(v[1]) / float(SR), 1)}
                      for k, v in buckets.items()),
                     key=lambda d: (d["sess"], d["at"])),
+                #: ⭐ 2026-12-02 流续接：接回同一条流几次 / 放弃几次（放弃 = 走了开新流）/
+                #:    建连试了几次 / 从判断线到补发完一共花了几秒。`reconnects` 只数开新流。
+                **resume,
                 "terms_n": int(st.get("terms_n") or 0),
                 "terms_dropped": int(st.get("terms_dropped") or 0),
                 #: 每个会话一条：`at` 开始于第几秒 / `ran_s` 跑了多久 / `why` 怎么结束的 / `detail` close code 等
@@ -1604,6 +1660,18 @@ class StreamASR:
             self._last_msg_at = time.monotonic()
             self._last_drain_at = 0.0
             self._send_since = None
+            # ⭐ 流续接：新流 = 编号从头、凭证作废、缓冲清空（续接走 `_resume`，不经过这里）。
+            self._outbox.clear()
+            self._msg_n = 0
+            self._pings.clear()
+            self._last_ping = 0.0
+            self._carry = np.empty(0, dtype="<i2")
+            self._next_pos = None
+            self._pad_gaps = False
+            self._rc_token = self._rc_url = ""
+            self._rc_key = str(key.get("api_key") or "")
+            self._last_seq = 0
+            self._stream_live = False
         if skip:
             dropped = 0
             while True:
@@ -1624,12 +1692,14 @@ class StreamASR:
         with self._lock:
             self._pending = ""                      # 上次的死因作废
             self._sess_off_ms = None                # 新连接的 0 ms 等第一块音频定
+            self._ws_gen += 1                       # 上一条连接的收线程从此闭嘴
+            gen = self._ws_gen
             while True:
                 try:
                     self._events.get_nowait()
                 except queue.Empty:
                     break
-        recv = threading.Thread(target=self._recv_loop, args=(ws,), name="stream-asr-recv",
+        recv = threading.Thread(target=self._recv_loop, args=(ws, gen), name="stream-asr-recv",
                                 daemon=True)
         recv.start()
         # ⚠️ 看门狗要在**第一次 send 之前**起来：config 帧和收尾空帧同样是会卡在 `sendall` 里的
@@ -1638,11 +1708,38 @@ class StreamASR:
         threading.Thread(target=self._send_watchdog, args=(ws, wd_stop), name="stream-asr-wd",
                          daemon=True).start()
         try:
-            self._timed_send(ws, json.dumps(self._config()))
+            self._send_num(ws, json.dumps(self._config()))
             with self._lock:
                 self._alive = True
                 self._close_down_segment()
             err = self._send_loop(ws)
+            # ⭐ 2026-12-02 流续接：网断了先试接回**同一条流**（`alive()` 这几秒保持为真 ——
+            #    接上后掉线期间的音频会补发、照常出词；本地兜底此时插进来反而出两遍）。
+            #    接不回才落到下面的老路：收尾这一条 → `_attempts` 领新 key 开新流。
+            while self._can_resume(err):
+                wd_stop.set()
+                t_drop = time.monotonic()
+                with self._lock:
+                    self._ws_gen += 1               # 旧连接的收线程闭嘴（它晚到的消息不能再进队）
+                try:
+                    ws.close_socket()               # ⚠️ 官方：丢掉的连接**绝不能用 1000 关**（= 结束流）
+                except Exception:                   # noqa: BLE001
+                    pass
+                got_back = self._resume()
+                self._resume_s += time.monotonic() - t_drop
+                if got_back is None:
+                    if time.monotonic() - t_drop >= RETRY_SKIP_AFTER_S:
+                        with self._lock:
+                            self._skip_next = True  # 试续接已经耗了几秒：新流跳到实时
+                    break
+                ws, gen = got_back
+                recv = threading.Thread(target=self._recv_loop, args=(ws, gen),
+                                        name="stream-asr-recv", daemon=True)
+                recv.start()
+                wd_stop = threading.Event()
+                threading.Thread(target=self._send_watchdog, args=(ws, wd_stop),
+                                 name="stream-asr-wd", daemon=True).start()
+                err = self._send_loop(ws)
         except Exception:                           # noqa: BLE001
             err = "disconnected"
         finally:
@@ -1679,6 +1776,200 @@ class StreamASR:
             ws.send(data)
         finally:
             self._send_since = None
+
+    # ---- 流续接（2026-12-02，官方 stream-reconnect；字段说明见 `PING_S` 那组常量）
+
+    def _send_num(self, ws, data) -> None:
+        """发一条**编号**消息：先进缓冲再发（发失败也留着，续接后按 `last_request` 决定补不补）。"""
+        self._msg_n += 1
+        self._outbox.append((self._msg_n, data))
+        while len(self._outbox) > self._outbox_max:
+            self._outbox.popleft()                  # 丢了没确认的 → `_replay_ok` 判续不了
+        self._timed_send(ws, data)
+
+    def _outbox_ack(self, cut: int) -> None:
+        """服务端已收到 ≤ `cut` 号（pong 或 `reconnected.last_request` 说的）→ 从缓冲里拿掉。"""
+        while self._outbox and self._outbox[0][0] <= cut:
+            self._outbox.popleft()
+
+    def _replay_ok(self, last_req: int) -> bool:
+        """`last_req+1 … _msg_n` 是不是都还在缓冲里（中间缺一条就不能续：服务端要按号连续收）。"""
+        if last_req < 0 or last_req > self._msg_n:
+            return False
+        if last_req == self._msg_n:
+            return True
+        return bool(self._outbox) and self._outbox[0][0] <= last_req + 1
+
+    def _can_resume(self, err: str) -> bool:
+        """这次掉线值不值得试续接：只认「连接没了」类（`timeout` / `disconnected`），且手上有凭证。
+
+        ⚠️ `stale`（服务端在回、但跟不上 / 不出词）不续：续回去还是同一条卡住的流，开新流才治。
+        """
+        if err not in ("timeout", "disconnected"):
+            return False
+        with self._lock:
+            if self._stopped or self._paused or self._fatal:
+                return False
+            return bool(self._rc_token and self._rc_url and self._rc_key)
+
+    def _resume(self):
+        """接回同一条流。成功回 `(新 ws, 代号)`；放弃回 `None`（调用方走开新流的老路）。
+
+        官方步骤：只开**一条**新连接到 `reconnect_url`（同一把 key）→ 第一条且唯一一条先发
+        `reconnect`（最新 token + 最后收到的 seq）→ 5 s 内等 `reconnected` → 从 `last_request+1`
+        补发。等不到就丢掉这条、**同一个 token** 再试；被拒（错误帧，没有 `type` 字段）就放弃。
+        """
+        import ws_compat
+        try:
+            from websockets.exceptions import InvalidStatus
+        except ImportError:                         # pragma: no cover
+            InvalidStatus = ()                      # noqa: N806
+        with self._lock:
+            token, url, key = self._rc_token, self._rc_url, self._rc_key
+            last_seq = self._last_seq
+            deadline = (self._last_msg_at or time.monotonic()) + self._resume_window_s
+        t0 = time.monotonic()
+        why = "window"
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0.3:
+                break
+            with self._lock:
+                if self._stopped or self._paused or self._fatal:
+                    why = "stopped"
+                    break
+                self._resume_tries += 1
+            until = time.monotonic() + min(self._resume_timeout_s, left)
+            try:
+                ws, _route = ws_compat.connect(
+                    url, additional_headers={"Authorization": f"Bearer {key}"},
+                    open_timeout=max(0.3, until - time.monotonic()), close_timeout=1.0,
+                    ping_interval=20.0, legacy=True)
+            except InvalidStatus as e:              # 服务端回了 HTTP 拒绝：路是通的，再试也一样
+                self._note_detail(e)
+                why = "http"
+                break
+            except Exception as e:                  # noqa: BLE001  网还没回来：歇一下同 token 再试
+                self._note_detail(e)
+                if not self._wait(max(0.0, min(0.5, until - time.monotonic()))):
+                    why = "stopped"
+                    break
+                continue
+            got = self._resume_handshake(ws, token, last_seq, until)
+            if got is None or got == "rejected":
+                try:
+                    ws.close_socket()
+                except Exception:                   # noqa: BLE001
+                    pass
+                if got == "rejected":
+                    why = "rejected"
+                    break
+                continue                            # 超时 / 连接又断：同 token 再试
+            token, last_req = got
+            with self._lock:
+                self._rc_token = token              # ⚠️ 立刻换：旧 token 在新 token 用过之后作废
+            self._outbox_ack(last_req)
+            if not self._replay_ok(last_req):
+                try:
+                    ws.close_socket()
+                except Exception:                   # noqa: BLE001
+                    pass
+                why = "gap"
+                break
+            try:
+                replay = [d for n, d in self._outbox if n > last_req]
+                for d in replay:
+                    self._timed_send(ws, d)
+            except Exception as e:                  # noqa: BLE001  补发到一半又断：拿新 token 再来
+                self._note_detail(e)
+                try:
+                    ws.close_socket()
+                except Exception:                   # noqa: BLE001
+                    pass
+                continue
+            now = time.monotonic()
+            with self._lock:
+                self._ws_gen += 1
+                gen = self._ws_gen
+                self._stream_live = True
+                self._pending = ""                  # 判死时记下的死因作废：同一条流接着跑
+                self._skip_next = False
+                self._resumes += 1
+                self._sp["resumes"] = int(self._sp.get("resumes") or 0) + 1
+                self._last_msg_at = now
+                # 旧连接死前已入队的**词要留着**（seq 已经算过，服务端不会再发）；
+                # 只拿掉它的「dead」—— 不然新连接第一圈就被判死。
+                keep = []
+                while True:
+                    try:
+                        ev = self._events.get_nowait()
+                    except queue.Empty:
+                        break
+                    if ev[0] != "dead":
+                        keep.append(ev)
+                for ev in keep:
+                    self._events.put(ev)
+            self._pings.clear()
+            self._last_ping = now
+            self._pad_gaps = True
+            self._backlog_since = None              # 「多久了」类判据从现在重新计时
+            self._zero_proc_since = None
+            self._no_tok_since = None
+            self._log_resume(True, now - t0, len(replay))
+            return ws, gen
+        with self._lock:
+            self._resume_fail += 1
+            self._sp["resume_fail"] = why
+        self._log_resume(False, time.monotonic() - t0, 0, why)
+        return None
+
+    def _resume_handshake(self, ws, token: str, last_seq: int, until: float):
+        """发 `reconnect`、等回音。回 `(新 token, last_request)` / `"rejected"` / `None`（超时或断了）。"""
+        try:
+            self._timed_send(ws, json.dumps({"type": "reconnect", "reconnect_token": token,
+                                             "last_seq": int(last_seq)}))
+            while True:
+                left = until - time.monotonic()
+                if left <= 0:
+                    return None
+                raw = ws.recv(timeout=left)
+                try:
+                    m = json.loads(raw)
+                except (ValueError, TypeError, UnicodeDecodeError):
+                    continue
+                if not isinstance(m, dict):
+                    continue
+                if m.get("type") == "reconnected":
+                    lr = m.get("last_request")
+                    if not isinstance(lr, int) or isinstance(lr, bool):
+                        return "rejected"           # 不知道补哪几条 = 补不对，宁可开新流
+                    nt = m.get("reconnect_token")
+                    return (nt if isinstance(nt, str) and nt else token), lr
+                et = m.get("error_type")
+                ec = m.get("error_code")
+                if (isinstance(et, str) and et) or (isinstance(ec, int) and not isinstance(ec, bool)):
+                    # ⚠️ 官方错误帧**没有 `type` 字段**：`{"tokens":[],"error_code":400,
+                    #    "error_type":"reconnect_failed",...}`（网页版就栽在只认 type 上）。
+                    with self._lock:
+                        self._detail = f"resume: {et or ec}"[:120]
+                    return "rejected"
+        except Exception:                           # noqa: BLE001  TimeoutError / 连接关了
+            return None
+
+    def _log_resume(self, ok: bool, took: float, replayed: int, why: str = "") -> None:
+        """续接结果：一行 stdout（与掉线那行同一处看）+ 一条宽事件。永不抛。"""
+        try:
+            if self._drop_log:
+                print(f"[Soniox] 断线续接{'成功' if ok else '放弃（' + why + '）→ 开新流'}"
+                      f" · {took:.1f}s" + (f" · 补发 {replayed} 条" if ok else ""), flush=True)
+        except Exception:                           # noqa: BLE001
+            pass
+        try:
+            import telemetry as _tel
+            _tel.emit("ws.resume", {"ok": bool(ok), "s": round(took, 2), "replayed": int(replayed),
+                                    "why": why}, component="asr")
+        except Exception:                           # noqa: BLE001
+            pass
 
     def _fire_side_probe(self, key: str) -> None:
         """在**另一条线程**里跑一次旁路探针，结果写进这一个连接的记录 `self._sp[key]`。永不抛、不阻塞。
@@ -1810,6 +2101,10 @@ class StreamASR:
             cfg["enable_speaker_diarization"] = True
         if self._ctx:
             cfg["context"] = self._ctx
+        if not self._force_v5:
+            # ⭐ 2026-12-02 流续接（官方 stream-reconnect）。v5 兜底不开：它本来就是少见的退路，
+            #    官方页只写了当前模型，不拿一个没核过的字段去冒「整节课连不上」的险。
+            cfg["enable_reconnect"] = True
         return cfg
 
     def _send_loop(self, ws) -> str:
@@ -1826,7 +2121,6 @@ class StreamASR:
         got = time.monotonic()
         dead = False
         chunk_samples = max(1, int(self._chunk_s * SR))
-        carry = np.empty(0, dtype="<i2")
         while True:
             with self._lock:
                 if self._stopped or self._paused:
@@ -1920,13 +2214,33 @@ class StreamASR:
                 return "stale"
             if dead:                                # 收线程死了
                 return "disconnected"
+            # ⭐ 2026-12-02 流续接的心跳：收到 `reconnect` 之后每 5 s 一个 ping（**发音频时也发**），
+            #    最早那个没回的超过 5 s = 连接没了（官方判据；比「8 s 没消息」早，续接窗口才够用）。
+            with self._lock:
+                live = self._stream_live
+            if live:
+                now = time.monotonic()
+                if self._pings and now - min(a for a, _ in self._pings.values()) > self._pong_timeout_s:
+                    with self._lock:
+                        self._pending = "timeout"
+                        self._skip_next = True      # 续接成功会清掉；续不上才跳到实时
+                        self._detail = f"pong >{self._pong_timeout_s:g}s"
+                    return "timeout"
+                if now - self._last_ping >= self._ping_s:
+                    self._ping_id += 1
+                    self._pings[self._ping_id] = (now, self._msg_n)
+                    try:
+                        self._timed_send(ws, json.dumps({"type": "ping", "id": self._ping_id}))
+                    except Exception:               # noqa: BLE001
+                        return "disconnected"
+                    self._last_ping = now
             try:
                 start, pcm = self._audio.get(timeout=0.2)
             except queue.Empty:
                 now = time.monotonic()
                 if now - last_audio > self._keepalive_s and now - last_send > self._keepalive_s:
                     try:                            # ⚠️ 发送失败按断线处理，绝不停在这
-                        self._timed_send(ws, json.dumps({"type": "keepalive"}))
+                        self._send_num(ws, json.dumps({"type": "keepalive"}))
                     except Exception:               # noqa: BLE001
                         return "disconnected"
                     last_send = now
@@ -1934,8 +2248,17 @@ class StreamASR:
             last_audio = time.monotonic()
             if self._sess_off_ms is None:           # 只有本线程写；收线程不碰
                 self._sess_off_ms = start * 1000 // SR
+            n_in = len(pcm) // 2
+            if self._pad_gaps and self._next_pos is not None:
+                # ⭐ 续接过：掉线那几秒采集队列满了丢过最旧 → 流里少了一截。补同样长的静音，
+                #    否则之后每个 token 的时刻都整体提前（段号对错、封口延迟全歪）。
+                gap = start - self._next_pos
+                if 0 < gap <= int(PAD_GAP_MAX_S * SR):
+                    pcm = bytes(gap * 2) + pcm
+            self._next_pos = start + n_in
             try:
                 buf = np.frombuffer(pcm, dtype="<i2")
+                carry = self._carry
                 if carry.size:
                     buf = np.concatenate((carry, buf))
                 # ⭐ 3.11.1：「近期有没有信号」—— 静音课堂里没有 token 是正常的，
@@ -1943,12 +2266,17 @@ class StreamASR:
                 if buf.size and float(np.abs(buf).mean()) >= NO_TOKEN_LOUD_MEAN * 32768.0:
                     self._loud_at = time.monotonic()
                 i = 0
-                while i + chunk_samples <= buf.size:
-                    self._timed_send(ws, buf[i:i + chunk_samples].tobytes())
-                    self._sent_samples += chunk_samples
-                    last_send = time.monotonic()
-                    i += chunk_samples
-                carry = buf[i:].copy()
+                # ⚠️ 没发出去的尾巴（含发到一半断掉时剩下的）留给下一圈 —— 续接后接着发；
+                #    丢了它，续接后的时间轴会整体错开最多一块的长度。
+                try:
+                    while i + chunk_samples <= buf.size:
+                        piece = buf[i:i + chunk_samples].tobytes()
+                        i += chunk_samples              # 进了缓冲就算发出（续接会补发）
+                        self._sent_samples += chunk_samples
+                        self._send_num(ws, piece)
+                        last_send = time.monotonic()
+                finally:
+                    self._carry = buf[i:].copy()
                 # ⭐ 3.11.1：手动收口。官方 `{"type":"finalize"}` 会把手上音频全部
                 #    标 final 并回 `<fin>`；没有它，Soniox 的 endpoint 一直不来时
                 #    整段永远封不了口（2026-11-09 美国用户课 12 分钟全丢）。
@@ -1957,7 +2285,7 @@ class StreamASR:
                     with self._lock:
                         pend = self._core.pending()
                     if pend:
-                        self._timed_send(ws, json.dumps({"type": "finalize"}))
+                        self._send_num(ws, json.dumps({"type": "finalize"}))
                     # ⚠️ **没有 pending 也要重置**：否则静音超过 `finalize_s` 后计时一直
                     #    处于过期状态，老师一开口、第一个 token 到手就立刻 finalize，
                     #    把刚出口的几个词切成独立一句（OCR 第三轮第 3 条）；顺带避免
@@ -2063,6 +2391,14 @@ class StreamASR:
                         cb(between)
                     except Exception:               # noqa: BLE001
                         pass                        # 调用方的错不该打死收线程
+            elif kind == "pong":
+                # ⭐ 流续接：pong = 服务端已收到这个 ping 之前发的所有消息 → 缓冲里这些可以丢了。
+                cut = -1
+                if isinstance(payload, int) and not isinstance(payload, bool):
+                    for k in [k for k in self._pings if k <= payload]:
+                        cut = max(cut, self._pings.pop(k)[1])
+                if cut >= 0:
+                    self._outbox_ack(cut)
             elif kind == "fin":
                 # ⭐ 3.11.1：`{"type":"finalize"}` 的回执 —— 把手上的半句强制封出去。
                 #    不计 seal_latency：这是我们主动收口，不是「等服务端出词」的延迟。
@@ -2083,7 +2419,21 @@ class StreamASR:
         for s in sealed:
             self._fire(s)
 
-    def _recv_loop(self, ws) -> None:
+    def _recv_loop(self, ws, gen: int | None = None) -> None:
+        """收线程：只解析、入队。`gen` = 这条连接的代号 —— 续接 / 开新流之后旧连接的消息一律不进队。
+
+        ⚠️ 「记 seq」和「入队」在**同一把锁**里做：先记 seq 后被丢掉的消息，服务端续接时不会再发 ——
+           那几个词就永远丢了。
+        """
+        def put(ev, seq=None) -> bool:
+            with self._lock:
+                if gen is not None and gen != self._ws_gen:
+                    return False
+                if isinstance(seq, int) and not isinstance(seq, bool) and seq > self._last_seq:
+                    self._last_seq = seq
+                self._events.put(ev)
+                return True
+
         try:
             for raw in ws:
                 if not isinstance(raw, (str, bytes)):
@@ -2094,12 +2444,33 @@ class StreamASR:
                     continue
                 if not isinstance(msg, dict):
                     continue
+                seq = msg.get("seq")
+                typ = msg.get("type")
+                if typ == "reconnect":
+                    # ⭐ 流续接凭证（不透明，原样存）。收到它 = 流真开始了：从此 ping / 算 pong。
+                    tk, url = msg.get("reconnect_token"), msg.get("reconnect_url")
+                    with self._lock:
+                        if gen is not None and gen != self._ws_gen:
+                            return
+                        if isinstance(tk, str) and tk and isinstance(url, str) and url:
+                            self._rc_token, self._rc_url = tk, url
+                            self._stream_live = True
+                    put(("ctl", None), seq)
+                    continue
+                if typ == "pong":
+                    put(("pong", msg.get("id")), seq)
+                    continue
+                if typ in ("reconnected", "finished"):
+                    put(("ctl", None), seq)
+                    continue
                 et = msg.get("error_type")
                 if not (isinstance(et, str) and et):
                     ec = msg.get("error_code")         # 只给数字码的错误帧：按数字串分类
                     et = str(ec) if isinstance(ec, int) and not isinstance(ec, bool) else ""
+                if et == "connection_replaced":
+                    return                              # 官方：被新连接接管的旧连接，安静丢掉
                 if et:
-                    self._events.put(("err", et))
+                    put(("err", et), seq)
                     continue
                 toks = msg.get("tokens")
                 if not isinstance(toks, list):
@@ -2117,24 +2488,25 @@ class StreamASR:
                 #    空 non-final 快照会把当前半句清掉（`<fin>` 那条会先把词擦掉再封口）。
                 # 进度读数也要进队（`_proc_rel_ms` / `_proc_seq` 靠它），
                 # 但「空 token 不喂 core」的判据在 `_drain_events` 里（OCR 第二轮第 1 条）。
-                self._events.put(("msg", (fin, nf, tot)))
+                if not put(("msg", (fin, nf, tot)), seq):
+                    return
                 # ⭐ 3.11：`<end>` 在 `parse_tokens` 里被当控制帧丢了 —— 这里单独报一声
                 #    （排在这条消息的词之后：先吃完它之前的词，再判是不是在两句之间）。
                 if any(isinstance(t, dict) and t.get("text") == "<end>" for t in toks):
-                    self._events.put(("end", None))
+                    put(("end", None))
                 # ⭐ 3.11.1：手动收口完成的标记 `<fin>`（`{"type":"finalize"}` 的回复）。
                 #    同样先吃完词再封口；`<fin>` 之前那批 token 已经是 final。
                 if any(isinstance(t, dict) and t.get("text") == "<fin>" for t in toks):
-                    self._events.put(("fin", None))
+                    put(("fin", None))
         except Exception:                           # noqa: BLE001
             pass
         finally:
-            self._events.put(("dead", None))
+            put(("dead", None))
 
     def _finish_stream(self, ws) -> str:
         """收尾：空文本帧 → 等最后的 final → 关。"""
         try:
-            self._timed_send(ws, "")
+            self._send_num(ws, "")
         except Exception:                           # noqa: BLE001
             return "disconnected"
         deadline = time.monotonic() + self._finish_wait_s

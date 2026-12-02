@@ -38,6 +38,19 @@
 	let liveError = $state('');
 	let ending = $state(false);
 	let micNote = $state('');
+	let micNoteTimer: ReturnType<typeof setTimeout> | undefined;
+	/**
+	 * 一次性提示（已接回 / 麦克风断开）10 s 后自己收起。
+	 * 2026-12-02：原来一直挂着，而横幅一次只显示一条、它排在「网断了 / 额度用完 / 6 秒没声音」前面 ——
+	 * 刷新接回之后整节课都看不到这些状态提示。
+	 */
+	function showMicNote(msg: string) {
+		micNote = msg;
+		clearTimeout(micNoteTimer);
+		micNoteTimer = setTimeout(() => {
+			if (micNote === msg) micNote = '';
+		}, 10_000);
+	}
 	// ⭐ 2026-11-26：合盖 / 长时间切走回来后的确认弹窗 + 忘关网页的自动下课
 	let backAsk = $state<{ awayS: number; leftS: number } | null>(null);
 	let autoNote = $state('');
@@ -363,11 +376,11 @@
 					}
 					live = h;
 					if (h.resumed) {
-						micNote = '已接回刚才这节课，接着上。';
+						showMicNote('已接回刚才这节课，接着上。');
 						void restorePrior(h);
 					}
 					h.audio.onDeviceLost?.(() => {
-						micNote = '刚才的麦克风断开了，已换回系统默认麦克风';
+						showMicNote('刚才的麦克风断开了，已换回系统默认麦克风');
 						micCur = '';
 					});
 					void useSavedMic(h);

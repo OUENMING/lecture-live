@@ -35,6 +35,13 @@ test('H13：合并（改名并草稿术语）也按 80 字剔除，写进去的�
 	assert.deepEqual(termsText('ECON10770').split('\n'), [ok]);
 });
 
+test('合并不删本机已存的长条（81–200 字是 1.3.0 前存下的，整体覆写时要原样留着）', () => {
+	const old = 'e'.repeat(120);
+	localStorage.setItem('cl.terms.econ10770', old);
+	assert.equal(mergeTermsInto('ECON10770', 'fresh'), 1);
+	assert.deepEqual(termsText('ECON10770').split('\n'), [old, 'fresh']);
+});
+
 test('H14：改名合并时 >100 条的课不截断（展示上限不是存储上限，服务端允许 500）', () => {
 	const many = Array.from({ length: 150 }, (_, i) => `term${i}`);
 	localStorage.setItem('cl.terms.econ10770', many.join('\n'));

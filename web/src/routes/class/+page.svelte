@@ -371,7 +371,8 @@
 			connectLive(courseRaw, { diarize })
 				.then((h) => {
 					if (gone) {
-						void h.end();
+						// 还没连上就离开了：一句都没上过，不排笔记（原来不带 note → 默认生成，2026-12-02 e2e 抓到）
+						void h.end('leave', { note: false });
 						return;
 					}
 					live = h;
@@ -442,7 +443,9 @@
 			gone = true;
 			screenLock?.release();
 			unHidden();
-			void live?.end('leave');
+			// 离开上课页 = 下课；要不要笔记按整节时长（同自动下课，≥10 分钟才生成）。原来不带 note → 默认生成，
+			// 坐了半分钟走开也排一份笔记（2026-12-02）
+			void live?.end('leave', { note: defaultNote(classS()) });
 		};
 	});
 
@@ -724,7 +727,7 @@
 					<span class="tip" id="diar-tip" role="tooltip">
 						<b>区分说话人 · {diarize ? '开着' : '关着'}</b>
 						<span>开了会在换人说话时标出 A / B。</span>
-						<span>教室吵的时候，开着会冒出老师没说的「Okay」「Yeah」，平时建议关着。</span>
+						<span>可能会随机生成一些词语，平时建议关闭，按需开启。</span>
 						<span>点一下就切，识别会重连一下（约 1 秒）。</span>
 					</span>
 				</span>

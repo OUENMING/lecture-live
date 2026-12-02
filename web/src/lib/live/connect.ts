@@ -251,6 +251,11 @@ export async function connectLive(course: string, opts: { diarize?: boolean } = 
 	let ending: Promise<void> | null = null;
 	const end = (reason: EndReason = 'unknown', opts: { note?: boolean } = {}) =>
 		(ending ??= (async () => {
+			// 先同步摘掉「正在上的课」记录、停心跳（第一个 await 之前）：收尾要好几秒，这期间回到上课页不许把
+			// 这节正在下课的课「接回」去。2026-12-02 Owen 实测：离开上课页马上回来 → 接回 → 旧页面那边按「要笔记」
+			// 下了课 → 再点「只要字幕」被服务端去重，课后页一直「笔记排上队了」，接回后的句子也推不上去（已下课）。
+			clearInterval(beatTimer);
+			clearActive(kv, session_id);
 			// 2026-12-02 H16：收尾任一环抛出（`session.end()` 之外还有 persist 循环 / `ct.end` / `syncer.end`）
 			// 都要先把心跳、锁、Worker 放掉 —— 原来跳过 stopBeat/core.dispose，`ending` 又缓存着，再也清不掉
 			try {

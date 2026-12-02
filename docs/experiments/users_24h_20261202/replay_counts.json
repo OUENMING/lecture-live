@@ -1,0 +1,18 @@
+{
+ "web": {
+  "sentences": 173,
+  "all_right": 23
+ },
+ "web_noep": {
+  "sentences": 134,
+  "all_right": 15
+ },
+ "desk": {
+  "sentences": 215,
+  "all_right": 17
+ },
+ "prod_same_14min": {
+  "sentences": 986,
+  "all_right": 684
+ }
+}

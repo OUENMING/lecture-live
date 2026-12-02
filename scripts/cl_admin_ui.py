@@ -779,6 +779,8 @@ CLASSLIVE_HOSTS = ("asr.bldcam.page", "ingest.bldcam.page")
 #: 子请求的主机名 → 人话。空主机名 = Durable Object（Worker 调自己的 DO，不出 Cloudflare）。
 UPSTREAMS = {"api.groq.com": "Groq", "api.deepseek.com": "DeepSeek", "dashscope-intl.aliyuncs.com": "千问（国际）",
              "api.typesafe.ai": "TypeSafe Jev", "": "Durable Object"}
+# zone 表排除 Cloudflare Early Hints 预取（UA `nginx-ssl early hints` / `fl2 early hints`）：它们的 504 与真实请求
+# 一一配对、不是用户失败（2026-12-01 一天 794 个 504 里 790 个是它；排除后剩 4）。
 _HEALTH_Q = """query($a:String!,$z:String!,$s:Time!,$u:Time!,$sc:String!){viewer{
  accounts(filter:{accountTag:$a}){
   all:workersInvocationsAdaptive(limit:1,filter:{datetime_geq:$s,datetime_leq:$u,scriptName:$sc}){
@@ -792,7 +794,7 @@ _HEALTH_Q = """query($a:String!,$z:String!,$s:Time!,$u:Time!,$sc:String!){viewer
   colo:workersInvocationsAdaptive(limit:200,filter:{datetime_geq:$s,datetime_leq:$u,scriptName:$sc}){
    sum{requests} quantiles{wallTimeP50} dimensions{coloCode}}}
  zones(filter:{zoneTag:$z}){
-  host:httpRequestsAdaptiveGroups(limit:2000,filter:{datetime_geq:$s,datetime_leq:$u}){
+  host:httpRequestsAdaptiveGroups(limit:2000,filter:{datetime_geq:$s,datetime_leq:$u,userAgent_notlike:"%early hints%"}){
    count dimensions{clientRequestHTTPHost edgeResponseStatus clientCountryName}}}}}"""
 
 

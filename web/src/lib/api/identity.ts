@@ -25,7 +25,8 @@ const INSTALL_RE = /^[0-9a-f]{32}$/;
 /** 与 `handler.js` 的 `clientTz` 同一条（IANA `A…/B…`；`UTC` 这种单段名服务端不收） */
 const TZ_RE = /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){1,2}$/;
 
-const version = (): string => (typeof __CL_VERSION__ === 'string' ? __CL_VERSION__ : 'web-dev');
+// 头里带 `web-` 前缀：服务端用量 / 面板上和桌面版 3.x 的版号分得开（2026-12-02 起网页版有自己的版号）
+const version = (): string => (typeof __CL_VERSION__ === 'string' ? `web-${__CL_VERSION__}` : 'web-dev');
 
 function randomHex32(): string {
 	const c = globalThis.crypto;

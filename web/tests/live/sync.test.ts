@@ -79,7 +79,7 @@ interface ApiScript {
 function fakeApi(script: ApiScript = {}) {
 	const starts: { at: number; idem: string }[] = [];
 	const puts: { at: number; id: string; seqs: number[] }[] = [];
-	const ends: { at: number; id: string; lines_total: number }[] = [];
+	const ends: { at: number; id: string; lines_total: number; level?: string }[] = [];
 	let si = 0;
 	let pi = 0;
 	let ei = 0;
@@ -102,7 +102,7 @@ function fakeApi(script: ApiScript = {}) {
 			return { confirmed_seq: lines[lines.length - 1].seq };
 		},
 		async endSession(id, info) {
-			ends.push({ at: 0, id, lines_total: info.lines_total });
+			ends.push({ at: 0, id, lines_total: info.lines_total, level: info.level });
 			const mode = script.end?.[ei++] ?? 'ok';
 			if (mode === 'ended') throw apiErr('server', 'session_ended', 409);
 			if (mode === 'gone') throw apiErr('gone', 'session_deleted', 410);
@@ -389,6 +389,23 @@ test('下课：先 flush 补齐再 endSession（lines_total 是本节句数）�
 	await sync.end();
 	assert.equal(ends.length, 1, '重复 end 不再发');
 	sync.stop();
+});
+
+test('下课选了「只要字幕」：endSession 带 level none；默认（不说）是 std', async () => {
+	for (const [opts, level, say] of [
+		[{ note: false }, 'none', '已上传'],
+		[undefined, 'std', '已上传 —— 笔记在生成']
+	] as const) {
+		const store = memoryStore({ now: () => 0 });
+		await store.append(line(1));
+		const clk = fakeClock();
+		const { api, ends } = fakeApi();
+		const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api, clock: clk.clock });
+		await sync.end(opts);
+		assert.equal(ends[0]?.level, level);
+		assert.equal(sync.state().message, say);
+		sync.stop();
+	}
 });
 
 test('下课遇 409 session_ended 也算完成；遇 410 报「已删除」', async () => {

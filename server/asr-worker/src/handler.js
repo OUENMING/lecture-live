@@ -1479,13 +1479,17 @@ async function webRoute(request, env, ctx, ev, path) {
       try {
         await withTimeout(hubFetch(env, "/enqueue", {
           hash, session_id: hit.id, job_id: jb.job_id,
-          ended_at: body.json?.ended_at, lines_total: body.json?.lines_total, level: body.json?.level,
+          ended_at: jb.fallback?.ended_at || body.json?.ended_at, lines_total: body.json?.lines_total, level: "std",
+          fallback: jb.fallback,
         }), 2000);
       } catch (e) {
         console.log(JSON.stringify({ runner_hub: "enqueue_failed", session_id: hit.id, msg: String(e).slice(0, 120) }));
       }
     }
-    return json(dr.status, jb);
+    // 不要笔记（level none）：照样「下课就不再算正在上的课」，删 live（不然 3 h 后 cron 当关页没下课处理）
+    if (jb.status === "skipped") ctx?.waitUntil?.(hubSend(env, "/unregister", { hash, session_id: hit.id }));
+    const { fallback: _fb, ...pub } = jb;
+    return json(dr.status, pub);
   }
 
   if (hit.kind === "state") {

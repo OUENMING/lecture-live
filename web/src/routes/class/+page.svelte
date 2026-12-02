@@ -9,6 +9,7 @@
 	import { page } from '$app/state';
 	import Stream from '#lib/ui/Stream.svelte';
 	import PipCaptions from '#lib/ui/PipCaptions.svelte';
+	import EndDialog, { defaultNote } from '#lib/ui/EndDialog.svelte';
 	import MicMenu from '#lib/ui/MicMenu.svelte';
 	import { demo, startDemo, type CapRow } from '#lib/demo/player.svelte.ts';
 	import { connectLive, type EndReason, type LiveHandle } from '#lib/live/connect.ts';
@@ -93,7 +94,10 @@
 		return live?.sync ?? null;
 	});
 	let pipWin = $state<Window | null>(null);
-	let confirmEnd = $state(false);
+	/** 下课弹窗开着（点「下课」先问要不要笔记，见 EndDialog） */
+	let endAsk = $state(false);
+	/** 整节课上了多少秒：接回的课把之前那页也算上 */
+	const classS = () => elapsed + (live?.t_base ?? 0);
 	let idle = $state(false);
 	let full = $state(false);
 	type Mode = 'both' | 'zh' | 'en';
@@ -520,12 +524,16 @@
 		}, 60_000);
 	}
 
-	async function endClass(force = false, reason: EndReason = 'user') {
-		if (!force && !confirmEnd) {
-			confirmEnd = true;
-			setTimeout(() => (confirmEnd = false), 3000);
+	/**
+	 * 下课。`force=false`（点「下课」）→ 先弹卡问要不要笔记，选了再带着 `note` 回来；
+	 * 自动下课 / 离开回来答「下课了」不弹卡，按整节课时长定（`defaultNote`：≥10 分钟生成）。
+	 */
+	async function endClass(force = false, reason: EndReason = 'user', note?: boolean) {
+		if (!force && live) {
+			if (!ending) endAsk = true;
 			return;
 		}
+		endAsk = false;
 		demo.pause();
 		if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
 		if (live) {
@@ -533,7 +541,7 @@
 			ending = true;
 			const h = live;
 			// OCR C：end 抛了（断网 / 写盘失败）也要接着下载 + 进课后页，别卡在「正在收尾…」
-			await h.end(reason).catch((e: unknown) => console.warn('下课收尾出错', e));
+			await h.end(reason, { note: note ?? defaultNote(classS()) }).catch((e: unknown) => console.warn('下课收尾出错', e));
 			// 下课自动下载一份 Markdown（Owen 2026-11-19）：本机和服务器之外，用户手里再有一份，换电脑、清浏览器都不怕
 			let saved = false;
 			try {
@@ -659,11 +667,16 @@
 			<button class="tool more-btn" type="button" onclick={() => (more = !more)} aria-expanded={more} aria-label="更多设置" title="更多设置">
 				<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="0.6" /><circle cx="8" cy="8" r="0.6" /><circle cx="12.5" cy="8" r="0.6" /></svg>
 			</button>
-			<button class="end" class:confirm={confirmEnd} type="button" onclick={() => void endClass()}>
-				{ending ? '正在收尾…' : confirmEnd ? '再点一次下课' : '下课'}
+			<button class="end" type="button" onclick={() => void endClass()}>
+				{ending ? '正在收尾…' : '下课'}
 			</button>
 		</div>
 	</header>
+
+	<!-- 下课问要不要笔记：挂在 .stage 外面（.stage > * 的 margin / max-width 会把居中的弹窗顶到左上） -->
+	{#if endAsk}
+		<EndDialog classS={classS()} {theme} onchoose={(note) => void endClass(true, 'user', note)} oncancel={() => (endAsk = false)} />
+	{/if}
 
 	<main class="stage">
 		{#if phase === 'live' && (liveError || sess?.status === 'error')}

@@ -24,7 +24,7 @@
 	}
 
 	function close() {
-		if (rels[0]) markSeen(rels[0].id);
+		if (rels[0]) markSeen(rels[0].ver);
 		rels = [];
 		dlg?.close();
 	}
@@ -52,9 +52,9 @@
 				<p class="sub">上次打开之后改了这些</p>
 			</header>
 			<div class="body">
-				{#each rels as rel (rel.id)}
+				{#each rels as rel (rel.ver)}
 					<section>
-						<h3>{rel.date}</h3>
+						<h3><span class="v">{rel.ver}</span><time datetime={rel.day}>{rel.date}</time></h3>
 						<ul>
 							{#each rel.lines as line (line)}
 								{@const l = splitTag(line)}
@@ -131,6 +131,9 @@
 		overscroll-behavior: contain;
 	}
 	h3 {
+		display: flex;
+		gap: 8px;
+		align-items: baseline;
 		margin: 0 0 8px;
 		font: 600 var(--fs-xs) / 1.2 var(--cl-font);
 		color: var(--on-glass-2);
@@ -155,6 +158,9 @@
 	}
 	li.greet {
 		grid-template-columns: 1fr;
+	}
+	h3 .v {
+		color: var(--on-glass);
 	}
 	/* 中性标签：三种同一个色（桌面 CHIP_BG_A 0.10 / CHIP_FG_A 0.72），同宽，文字左边对齐成一条线 */
 	.chip {

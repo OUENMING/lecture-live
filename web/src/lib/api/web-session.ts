@@ -58,6 +58,8 @@ export interface SessionView {
 		note_html: string | null;
 		expires_at: string | null;
 	} | null;
+	/** 下课时选了「只要字幕」、后来也没补要（Worker 12-02 起才有；老 Worker 不给 = undefined） */
+	note_skipped?: boolean;
 	tombstone: unknown;
 }
 
@@ -130,7 +132,7 @@ export async function putLines(
 /** 下课 → 笔记任务。重复调用回同一个 `job_id`（`dedupe=true`），不会出第二份笔记。 */
 export async function endSession(
 	id: string,
-	info: { ended_at: number; lines_total: number; level?: string },
+	info: { ended_at: number; lines_total: number; level?: 'std' | 'none' },
 	opts: WebSessionOptions = {}
 ): Promise<EndResult> {
 	const res = await request<Partial<EndResult>>(

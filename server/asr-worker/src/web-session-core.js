@@ -122,12 +122,15 @@ export function renameCourse(meta, rawCourse) {
 
 // 下课：一节课只对应一条笔记任务。返回要做什么，不做 I/O。
 // job 存在 -> dedupe（参数与首次不一致只报告，不改账本）；不存在 -> 让 DO 新建 queued 任务。
+// level "none"（2026-12-02 Owen：下课问一句要不要笔记）= 只收尾、不建任务（skip）；之后再来一次 std
+// （课后页「生成笔记」）照常建任务。已有任务时 none 也走 dedupe —— 笔记已经在排了，不撤。
 export function endDecision(meta, job, { lines_total, level } = {}) {
   if (meta.state === "deleted") return { error: "session_deleted" };
-  if (level !== undefined && level !== null && level !== "std") return { error: "bad_body" };
+  if (level !== undefined && level !== null && level !== "std" && level !== "none") return { error: "bad_body" };
   if (job) {
     return { dedupe: true, conflict: Number.isFinite(lines_total) && lines_total !== job.lines_total };
   }
+  if (level === "none") return { skip: true };
   return { dedupe: false };
 }
 

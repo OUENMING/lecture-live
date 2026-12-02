@@ -92,7 +92,7 @@ export const api = {
 	/** POST /v1/web/session/:id/end → 笔记任务 */
 	endSession: (
 		id: string,
-		info: { ended_at: number; lines_total: number; level?: string },
+		info: { ended_at: number; lines_total: number; level?: 'std' | 'none' },
 		opts?: WebSessionOptions
 	): Promise<EndResult> => endSession(id, info, opts),
 	/** GET /v1/web/session/:id */

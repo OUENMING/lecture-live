@@ -28,6 +28,11 @@ const ZH: Record<string, string> = {
 	hmm: '嗯。',
 	mm: '嗯。',
 	'mm-hmm': '嗯。',
+	// 2026-12-02 线上：Soniox 吐的是 "Mm-hm."（一个 m），原表没有 → 50 句全排队去翻译
+	'mm-hm': '嗯。',
+	'mm hmm': '嗯。',
+	mhm: '嗯。',
+	hm: '嗯。',
 	'uh-huh': '嗯。'
 };
 
@@ -35,12 +40,47 @@ const ZH: Record<string, string> = {
 export function fillerZh(en: string): string | null {
 	// 问句（"Right?" / "Okay?"）是在问人，「对。」「好。」会译错语气 —— 交给模型
 	if (en.includes('?') || en.includes('？')) return null;
-	const k = en
+	const k = keyOf(en);
+	return k && Object.hasOwn(ZH, k) ? ZH[k] : null;
+}
+
+const hidden = new Map<string, boolean>();
+/**
+ * 字幕上不占行的句子：整句只是附和词，问句也算（"Okay?" / "Right?"）。只管**显示**，转写记录 / 下载 / 笔记照留。
+ *
+ * 为什么（2026-12-02 Owen 实测 + 重放）：Soniox 会在句间停顿里自己补 "Mm-hm." / "Yeah." / "Okay."，
+ * 老师没说。同一段录音：线上那条流 3 个、新开流重放 36 个 —— 随流而变、和端点参数无关；
+ * 置信度 0.9+、时间戳与真话分不开，识别结果里认不出哪句是补的。夹在每句之间，小窗 4 行一直被顶着跳。
+ * 整句附和词本来就没有信息（真说了也只是「好 / 嗯」），所以一律不上屏，比猜哪句是补的稳。
+ */
+export function isBackchannel(en: string): boolean {
+	let v = hidden.get(en);
+	if (v === undefined) {
+		const k = keyOf(en.replace(/[?？]/g, ''));
+		v = !!k && Object.hasOwn(ZH, k);
+		if (hidden.size > 2000) hidden.clear();
+		hidden.set(en, v);
+	}
+	return v;
+}
+
+const KEYS = Object.keys(ZH);
+/**
+ * 草稿行用：整句附和词，或者正长成附和词的半截（"Mm" / "All" / "Ok"）。
+ * 不先藏的话 "Mm" 草稿先上屏、定稿成 "Mm-hm." 又被藏掉，等于闪一下。
+ * 真句子开头撞上（"All of these…" 的 "All"）只是晚几百毫秒出来，多一个词就不再像了。
+ */
+export function isBackchannelDraft(en: string): boolean {
+	if (isBackchannel(en)) return true;
+	const k = keyOf(en.replace(/[?？]/g, ''));
+	return !!k && KEYS.some((w) => w.startsWith(k));
+}
+
+function keyOf(en: string): string {
+	return en
 		.trim()
 		.toLowerCase()
 		.replace(/^[\s"'“”‘’.,!?…]+|[\s"'“”‘’.,!?…]+$/g, '')
 		// 中间多余空白压成一个："All  right." 也是同一句（"mm-hmm" 这种带连字符的不动）
 		.replace(/\s+/g, ' ');
-	if (!k) return null;
-	return Object.hasOwn(ZH, k) ? ZH[k] : null;
 }

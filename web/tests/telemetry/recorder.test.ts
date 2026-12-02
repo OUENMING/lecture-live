@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { createClassRecorder, resumePending } from '../../src/lib/telemetry/recorder.ts';
-import type { RecorderOptions } from '../../src/lib/telemetry/recorder.ts';
+import type { RecorderOptions, SegCounter } from '../../src/lib/telemetry/recorder.ts';
 import type { Telemetry } from '../../src/lib/telemetry/buffer.ts';
 import type { AudioChunk, AudioStore } from '../../src/lib/telemetry/audio-store.ts';
 import { createAudioStore } from '../../src/lib/telemetry/audio-store.ts';
@@ -42,6 +42,12 @@ async function stopRec(s: { rec: { stop(): Promise<void> }; clock: { advance(ms:
 	await p;
 }
 
+/** 内存里的段号记账（代替 localStorage；同一个实例传给两次 setup = 同一个浏览器刷新页面） */
+function memCounter(): SegCounter {
+	const m = new Map<string, number>();
+	return { get: (k) => m.get(k) ?? 0, set: (k, n) => void m.set(k, n) };
+}
+
 /** 一份能被测的录音装配：内存仓库 + 假 MediaRecorder + 可失败 / 可挂住的上传 */
 async function setup(opts: Partial<RecorderOptions> = {}) {
 	const clock = fakeClock();
@@ -59,6 +65,7 @@ async function setup(opts: Partial<RecorderOptions> = {}) {
 		setTimer: clock.setTimer,
 		now: () => 1_700_000_000_000,
 		maxLocalBytes: 2500,
+		counter: memCounter(),
 		mediaRecorder: FakeMediaRecorder as unknown as RecorderOptions['mediaRecorder'],
 		upload: async (session, n, blob) => {
 			if (gate) await gate;
@@ -298,6 +305,27 @@ test('setSessionId 之后的新段算到新会话名下（旧段不跟过去）'
 		]
 	);
 	await stopRec(s);
+});
+
+test('刷新页面接回同一节课：段号接着上一页编，不从 1 重来（上一页的段已传完、本地库是空的）', async () => {
+	const counter = memCounter();
+	const a = await setup({ counter });
+	a.rec.start();
+	a.media().emit(100);
+	await settle();
+	a.media().emit(200);
+	await settle();
+	await stopRec(a);
+	assert.deepEqual(a.uploads.map((u) => u.n), a.uploads.map((_, i) => i + 1));
+	const last = Math.max(...a.uploads.map((u) => u.n));
+	assert.equal((await a.store.list(SID)).length, 0, '上一页的段都传完删掉了');
+
+	const b = await setup({ counter }); // 新页面：新仓库、新录音器，同一个浏览器
+	b.rec.start();
+	b.media().emit(300);
+	await settle();
+	assert.deepEqual(b.uploads.map((u) => u.n), [last + 1], '接着编，不覆盖服务器上的旧段');
+	await stopRec(b);
 });
 
 test('每 chunkMs 换一个 MediaRecorder：每段都是独立完整文件，序号连续', async () => {

@@ -48,7 +48,37 @@ export interface RecorderOptions {
 	now?: () => number;
 	/** 本地存量上限（默认 200 MB；测试里调小，免得造 200 MB 假数据） */
 	maxLocalBytes?: number;
+	/** 「这节课已经编到第几段」的持久记账（默认 localStorage；测试注入内存件） */
+	counter?: SegCounter;
 }
+
+/**
+ * 段号记账：刷新页面接回同一节课时，从上一页编到的号接着编。
+ * 2026-12-02 实测：只看本地库（传完就删）会从 0001 重编，把 R2 上第一页的 0001–0005 覆盖掉。
+ */
+export interface SegCounter {
+	get(session: string): number;
+	set(session: string, n: number): void;
+}
+
+const SEG_KEY = (session: string) => `cl-audio-n:${session}`;
+export const localCounter: SegCounter = {
+	get(session) {
+		try {
+			const v = Number(globalThis.localStorage?.getItem(SEG_KEY(session)));
+			return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+		} catch {
+			return 0;
+		}
+	},
+	set(session, n) {
+		try {
+			globalThis.localStorage?.setItem(SEG_KEY(session), String(n));
+		} catch {
+			/* 存不了就只靠本地库那条（最多重编，录音照录） */
+		}
+	}
+};
 
 export interface ClassRecorder {
 	start(): void;
@@ -102,7 +132,8 @@ export function createClassRecorder(opts: RecorderOptions): ClassRecorder {
 	let cancelCut: (() => void) | null = null;
 	let cloned: MediaStream | null = null;
 	let mime = '';
-	let nextN = 1;
+	const counter = opts.counter ?? localCounter;
+	let nextN = counter.get(opts.sessionId) + 1;
 	let started = false;
 	let stopped = false;
 	let drainScheduled = false;
@@ -177,6 +208,7 @@ export function createClassRecorder(opts: RecorderOptions): ClassRecorder {
 	/** 一段到手：先落库，再排上传。任何异常只记账。 */
 	function onChunk(blob: Blob): void {
 		const n = nextN++;
+		counter.set(sessionId, n);
 		const chunk: AudioChunk = {
 			session: sessionId,
 			n,
@@ -271,6 +303,7 @@ export function createClassRecorder(opts: RecorderOptions): ClassRecorder {
 		},
 		setSessionId(id: string) {
 			sessionId = id;
+			nextN = Math.max(nextN, counter.get(id) + 1);
 			void drain();
 		}
 	};

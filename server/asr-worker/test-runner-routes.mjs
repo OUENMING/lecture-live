@@ -493,6 +493,54 @@ test("R8 时区：网页只在 X-ClassLive-TZ 头里给时区，任务要带上�
   assert.equal(claim.input.tz, "Asia/Shanghai");
 });
 
+// Owen 12-02：下课问一句要不要笔记。none = 只收尾、不建任务、删 live；之后课后页补要（std）照常入队，课名 / 时区 / 下课时间用账本的
+test("R8b 下课不要笔记（level none）：不入队、live 删掉；课后补要 std → 202 入队，课名时区下课时间不丢", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const req = h.web("/v1/web/session", { code, body: { course: "ECON10740" } });
+  req.headers.set("x-classlive-tz", "Asia/Shanghai");
+  const sid = (await (await h.send(req)).json()).session_id;
+  await h.send(h.web(`/v1/web/session/${sid}/lines`, { code, method: "PUT", body: { lines: [L(1), L(2)] } }));
+  await h.settle();
+  const hub = h.env.RUNNER_HUB.instances.get("hub").core.storage;
+  assert.equal((await hub.list({ prefix: "live:" })).size, 1);
+
+  const skip = await h.send(h.web(`/v1/web/session/${sid}/end`, { code, body: { lines_total: 2, level: "none", ended_at: "2026-12-02T10:00:00.000Z" } }));
+  assert.equal(skip.status, 200);
+  const js = await skip.json();
+  assert.equal(js.status, "skipped");
+  assert.equal(js.fallback, undefined, "内部字段不外露");
+  await h.settle();
+  assert.equal((await hub.list({ prefix: "live:" })).size, 0, "不要笔记也算下课：live 删掉，cron 不会 3 h 后替他建笔记");
+  assert.equal((await hub.list({ prefix: "job:" })).size, 0);
+  let st = await (await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "GET" }))).json();
+  assert.equal(st.state, "ended");
+  assert.equal(st.note, null);
+  assert.equal(st.note_skipped, true);
+  const late = await h.send(h.web(`/v1/web/session/${sid}/lines`, { code, method: "PUT", body: { lines: [L(3)] } }));
+  assert.equal(late.status, 409, "下课了就不再收句子");
+
+  const want = await h.send(h.web(`/v1/web/session/${sid}/end`, { code, body: { lines_total: 2, level: "std", ended_at: "2026-12-02T10:30:00.000Z" } }));
+  assert.equal(want.status, 202);
+  const jw = await want.json();
+  assert.equal(jw.status, "queued");
+  assert.equal(jw.fallback, undefined);
+  await h.settle();
+  st = await (await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "GET" }))).json();
+  assert.equal(st.note.state, "queued");
+  assert.equal(st.note_skipped, false);
+  assert.equal(st.ended_at, "2026-12-02T10:00:00.000Z", "下课时间是第一次点下课那刻");
+  const claim = await h.send(h.run("/v1/runner/claim", { method: "POST", body: { runner: "vps", kinds: ["note"] } }));
+  assert.equal(claim.status, 200);
+  const inp = (await claim.json()).input;
+  assert.equal(inp.course, "ECON10740");
+  assert.equal(inp.tz, "Asia/Shanghai");
+  assert.equal(inp.ended_at, "2026-12-02T10:00:00.000Z");
+
+  const again = await (await h.send(h.web(`/v1/web/session/${sid}/end`, { code, body: { level: "none" } }))).json();
+  assert.equal(again.dedupe, true, "笔记已在排：再选不要也不撤");
+});
+
 test("R9 看板：/v1/admin/runner/state 回计数与最近任务", async () => {
   const h = harness();
   const code = await h.addCode();

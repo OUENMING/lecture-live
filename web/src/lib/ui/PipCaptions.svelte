@@ -4,6 +4,7 @@
 	// 鼠标移进来右上角露出 A− A+ / 标记最新 / 回到大窗，移开就藏，不挡字。
 	// 状态出岔子（断网、没声音）顶上挂一条，正常时什么都不显示。字号 / 模式 / 主题跟主页面走。
 	import Stream from './Stream.svelte';
+	import { isBackchannel } from '#lib/translate/filler.ts';
 	import type { CapRow } from '#lib/demo/player.svelte.ts';
 
 	type CapSource = { readonly rows: CapRow[]; readonly draftEn: string; readonly draftZh: string };
@@ -33,7 +34,8 @@
 		onscale?: (delta: number) => void;
 		onback?: () => void;
 	} = $props();
-	const tail = $derived(player.rows.slice(-4));
+	// 先去掉不上屏的附和词再取最后 4 句（反过来的话 4 格里可能一半是被藏掉的 "Mm-hm."）
+	const tail = $derived(player.rows.filter((r) => !isBackchannel(r.en)).slice(-4));
 	const v = $derived(view());
 	let flash = $state(false);
 	function markLatest() {

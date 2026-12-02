@@ -10,11 +10,12 @@
 	import { onMount, tick } from 'svelte';
 	import type { CapRow } from '#lib/demo/player.svelte.ts';
 	import Grow from './Grow.svelte';
+	import { isBackchannel, isBackchannelDraft } from '#lib/translate/filler.ts';
 
 	type Mode = 'both' | 'zh' | 'en';
 	let {
-		rows,
-		draftEn = '',
+		rows: allRows,
+		draftEn: rawDraftEn = '',
 		draftZh = '',
 		mode = 'both',
 		marked = new Set<number>(),
@@ -34,6 +35,11 @@
 		announce?: boolean;
 		following?: boolean;
 	} = $props();
+
+	// 整句只是附和词（"Mm-hm." / "Yeah." / "Okay?"）不上屏：Soniox 会在句间停顿里自己补，老师没说
+	// （2026-12-02，见 lib/translate/filler.ts `isBackchannel`）。只管显示，记录 / 下载 / 笔记照留。
+	const rows = $derived(allRows.filter((r) => !isBackchannel(r.en)));
+	const draftEn = $derived(isBackchannelDraft(rawDraftEn) ? '' : rawDraftEn);
 
 	// 读屏只念最新定稿；Tab 只停一句（最新那句），上下方向键在句子之间走，不用按几百次 Tab 才到侧栏
 	const latest = $derived(rows.at(-1));

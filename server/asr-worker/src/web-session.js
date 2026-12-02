@@ -142,14 +142,25 @@ export class WebSessions extends DurableObjectBase {
       return json({ job_id: job.job_id, status: job.status, dedupe: true, conflict: d.conflict }, 200);
     }
     const ended = ended_at || new Date().toISOString();
+    if (d.skip) {
+      // 不要笔记：只标已下课（重复 none 不改第一次的下课时间）
+      if (meta.state === "live") await this.storage.put(`meta:${session_id}`, { ...meta, state: "ended", ended_at: ended, note_skipped: true });
+      return json({ job_id: "", status: "skipped", dedupe: false }, 200);
+    }
     const task = {
       job_id: newId("j_"), session_id, kind: "note", status: "queued", attempts: 0,
       lines_total: Number.isFinite(lines_total) ? lines_total : meta.lines_total,
       queued_at: ended,
     };
     await this.storage.put(`job:${session_id}`, task);
-    await this.storage.put(`meta:${session_id}`, { ...meta, state: "ended", ended_at: ended, job_id: task.job_id });
-    return json({ job_id: task.job_id, status: task.status, dedupe: false }, 202);
+    // 先选了不要、后来在课后页补要：下课时间沿用第一次的；live 表那时已删，课名 / 时区随回包交给 hub 入队
+    const endedAt = meta.state === "ended" && meta.ended_at ? meta.ended_at : ended;
+    const { note_skipped: _skipped, ...rest } = meta;
+    await this.storage.put(`meta:${session_id}`, { ...rest, state: "ended", ended_at: endedAt, job_id: task.job_id });
+    return json({
+      job_id: task.job_id, status: task.status, dedupe: false,
+      fallback: { course: meta.course, tz: meta.tz, started_at: meta.created_at, ended_at: endedAt },
+    }, 202);
   }
 
   // 改名：不存在 / 不属于这枚码 → 404；已删 → 410（同 GET 的 #gone）；body 不合法 → 400。
@@ -176,6 +187,7 @@ export class WebSessions extends DurableObjectBase {
       created_at: meta.created_at, ended_at: meta.ended_at, lines_confirmed: meta.confirmed_seq,
       // queued / running 时 note_md 为 null（前端要显示「排队中」，M6）；笔记本身由 runner 写，W12 不做。
       note: job ? { job_id: job.job_id, state: job.status, attempt: job.attempts || 0 } : null,
+      note_skipped: !job && !!meta.note_skipped,
     });
   }
 

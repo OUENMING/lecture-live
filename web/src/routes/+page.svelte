@@ -7,6 +7,7 @@
 	import Stream from '#lib/ui/Stream.svelte';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import WhatsNew from '#lib/ui/WhatsNew.svelte';
+	import ReleaseNotes from '#lib/ui/ReleaseNotes.svelte';
 	import { autoXmas } from '#lib/ui/XmasIntro.svelte';
 	import { demo, startDemo } from '#lib/demo/player.svelte.ts';
 	import {
@@ -228,121 +229,124 @@
 
 		<aside class="act">
 			<WhatsNew />
-			{#if verdict === 'mobile'}
-				<div class="notice" role="status">
-					<strong>请在电脑上打开</strong>
-					<p>上课要用电脑上的 Chrome 或 Edge。把链接发到电脑上：</p>
-					<button type="button" class="go" onclick={copyLink}>{copied ? '已复制链接' : '复制链接'}</button>
-				</div>
-			{:else}
-				<form class="start" onsubmit={start} novalidate>
-					{#if needPass}
-						<div class="field">
-							<label for="pass">通行码</label>
-							<input
-								id="pass"
-								name="pass"
-								autocomplete="off"
-								spellcheck="false"
-								placeholder="cl- 开头"
-								aria-describedby="pass-hint"
-								bind:value={pass}
-								disabled={verdict !== 'ok'}
-							/>
-							<p class="hint" id="pass-hint">发你链接的朋友会给你。只填这一次。</p>
-						</div>
-					{/if}
-
-					{#if courses.length}
-						<div class="quick" role="group" aria-label="上过的课：点一下带上那门课的术语">
-							{#each courses as c (c)}
-								<button
-									type="button"
-									class="chip"
-									aria-pressed={course.trim() === c}
-									onclick={() => (course = course.trim() === c ? '' : c)}>{c}</button
-								>
-							{/each}
-						</div>
-					{/if}
-
-					<button class="go" type="submit" disabled={verdict !== 'ok' || starting}>
-						{starting ? (needPass ? '正在核对通行码…' : '正在进教室…') : '开始上课'}
-					</button>
-					{#if error}<p class="err" role="alert">{error}</p>{/if}
-
-					<details class="more" bind:open={moreOpen}>
-						<summary>课名和术语<span class="sum-note">{moreSummary}</span></summary>
-						<div class="more-body">
+			<div class="notes"><ReleaseNotes /></div>
+			<div class="go-wrap">
+				{#if verdict === 'mobile'}
+					<div class="notice" role="status">
+						<strong>请在电脑上打开</strong>
+						<p>上课要用电脑上的 Chrome 或 Edge。把链接发到电脑上：</p>
+						<button type="button" class="go" onclick={copyLink}>{copied ? '已复制链接' : '复制链接'}</button>
+					</div>
+				{:else}
+					<form class="start" onsubmit={start} novalidate>
+						{#if needPass}
 							<div class="field">
-								<label for="course">课名</label>
+								<label for="pass">通行码</label>
 								<input
-									id="course"
-									name="course"
-									list="course-list"
+									id="pass"
+									name="pass"
 									autocomplete="off"
 									spellcheck="false"
-									placeholder="如 ECON10770"
-									bind:value={course}
+									placeholder="cl- 开头"
+									aria-describedby="pass-hint"
+									bind:value={pass}
 									disabled={verdict !== 'ok'}
 								/>
-								<datalist id="course-list">
-									{#each courses as c (c)}<option value={c}></option>{/each}
-								</datalist>
+								<p class="hint" id="pass-hint">发你链接的朋友会给你。只填这一次。</p>
 							</div>
-							<div class="field">
-								<label for="terms">术语</label>
-								<textarea
-									id="terms"
-									rows="4"
-									spellcheck="false"
-									placeholder={TERMS_PLACEHOLDER}
-									value={terms}
-									oninput={(e) => (typed = e.currentTarget.value)}
-									disabled={verdict !== 'ok'}
-								></textarea>
-								<div class="prep">
-									<button type="button" class="link" onclick={() => fileInput?.click()} disabled={prepBusy || verdict !== 'ok'}>
-										{prepBusy ? '正在生成…' : '从课件生成'}
-									</button>
-									<span class="hint">或把课件拖到这页上 · PDF / PPTX / DOCX</span>
-									<input
-										bind:this={fileInput}
-										class="file"
-										type="file"
-										accept=".pdf,.pptx,.docx"
-										multiple
-										onchange={prepFrom}
-										tabindex="-1"
-										aria-hidden="true"
-									/>
-								</div>
-								{#if prepNote}<p class="hint" role="status">{prepNote}</p>{/if}
-								<label class="share">
-									<input
-										type="checkbox"
-										checked={share}
-										onchange={(e) => {
-											share = e.currentTarget.checked;
-											setShareEnabled(share);
-										}}
-									/>
-									<span>和相近课的同学共享术语</span>
-								</label>
-								<p class="hint">术语跟着通行码存在云端，换电脑也在。</p>
-							</div>
-						</div>
-					</details>
+						{/if}
 
-					{#if verdict === 'other'}
-						<p class="err" role="alert">请换电脑上的 Chrome 或 Edge：字幕要浮在课件上，只有它们支持置顶小窗。</p>
-					{:else}
-						<p class="hint fine">
-							{#if !needPass}通行码已保存 · <button type="button" class="link" onclick={() => (needPass = true)}>更换</button> · {/if}开课时浏览器会问麦克风权限。不存录音；字幕存在这台电脑，也同步到服务器存 30 天。
-						</p>
-					{/if}
-				</form>
-			{/if}
+						{#if courses.length}
+							<div class="quick" role="group" aria-label="上过的课：点一下带上那门课的术语">
+								{#each courses as c (c)}
+									<button
+										type="button"
+										class="chip"
+										aria-pressed={course.trim() === c}
+										onclick={() => (course = course.trim() === c ? '' : c)}>{c}</button
+									>
+								{/each}
+							</div>
+						{/if}
+
+						<button class="go" type="submit" disabled={verdict !== 'ok' || starting}>
+							{starting ? (needPass ? '正在核对通行码…' : '正在进教室…') : '开始上课'}
+						</button>
+						{#if error}<p class="err" role="alert">{error}</p>{/if}
+
+						<details class="more" bind:open={moreOpen}>
+							<summary>课名和术语<span class="sum-note">{moreSummary}</span></summary>
+							<div class="more-body">
+								<div class="field">
+									<label for="course">课名</label>
+									<input
+										id="course"
+										name="course"
+										list="course-list"
+										autocomplete="off"
+										spellcheck="false"
+										placeholder="如 ECON10770"
+										bind:value={course}
+										disabled={verdict !== 'ok'}
+									/>
+									<datalist id="course-list">
+										{#each courses as c (c)}<option value={c}></option>{/each}
+									</datalist>
+								</div>
+								<div class="field">
+									<label for="terms">术语</label>
+									<textarea
+										id="terms"
+										rows="4"
+										spellcheck="false"
+										placeholder={TERMS_PLACEHOLDER}
+										value={terms}
+										oninput={(e) => (typed = e.currentTarget.value)}
+										disabled={verdict !== 'ok'}
+									></textarea>
+									<div class="prep">
+										<button type="button" class="link" onclick={() => fileInput?.click()} disabled={prepBusy || verdict !== 'ok'}>
+											{prepBusy ? '正在生成…' : '从课件生成'}
+										</button>
+										<span class="hint">或把课件拖到这页上 · PDF / PPTX / DOCX</span>
+										<input
+											bind:this={fileInput}
+											class="file"
+											type="file"
+											accept=".pdf,.pptx,.docx"
+											multiple
+											onchange={prepFrom}
+											tabindex="-1"
+											aria-hidden="true"
+										/>
+									</div>
+									{#if prepNote}<p class="hint" role="status">{prepNote}</p>{/if}
+									<label class="share">
+										<input
+											type="checkbox"
+											checked={share}
+											onchange={(e) => {
+												share = e.currentTarget.checked;
+												setShareEnabled(share);
+											}}
+										/>
+										<span>和相近课的同学共享术语</span>
+									</label>
+									<p class="hint">术语跟着通行码存在云端，换电脑也在。</p>
+								</div>
+							</div>
+						</details>
+
+						{#if verdict === 'other'}
+							<p class="err" role="alert">请换电脑上的 Chrome 或 Edge：字幕要浮在课件上，只有它们支持置顶小窗。</p>
+						{:else}
+							<p class="hint fine">
+								{#if !needPass}通行码已保存 · <button type="button" class="link" onclick={() => (needPass = true)}>更换</button> · {/if}开课时浏览器会问麦克风权限。不存录音；字幕存在这台电脑，也同步到服务器存 30 天。
+							</p>
+						{/if}
+					</form>
+				{/if}
+			</div>
 		</aside>
 	</main>
 </div>
@@ -493,9 +497,13 @@
 	}
 
 	/* 开课：按钮在最上，可选项折叠在下面 */
+	/* 右栏：上面是更新记录，下面开课表单底边对齐字幕窗（中间留空，表单仍是这一栏的主角） */
 	.act {
 		grid-area: act;
-		align-self: end;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		gap: 40px;
 		padding-bottom: calc(var(--fs-xs) * 1.6 + 12px); /* 底边对齐窗，不算窗下那行说明 */
 	}
 	.start {
@@ -798,6 +806,10 @@
 		.act {
 			align-self: start;
 			padding-bottom: 0;
+		}
+		/* 窄屏：开课表单先，更新记录放到它下面 */
+		.notes {
+			order: 2;
 		}
 		.screen {
 			max-height: none;

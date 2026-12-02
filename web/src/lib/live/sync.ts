@@ -33,7 +33,7 @@ export interface SyncApi {
 	putLines(id: string, lines: WireLine[], opts?: WebSessionOptions): Promise<{ confirmed_seq: number }>;
 	endSession(
 		id: string,
-		info: { ended_at: number; lines_total: number },
+		info: { ended_at: number; lines_total: number; level?: 'std' | 'none' },
 		opts?: WebSessionOptions
 	): Promise<{ job_id: string }>;
 }
@@ -56,8 +56,8 @@ export interface AttachedSync {
 	push(): void;
 	/** 不等节拍，现在推一轮（下课 / 关页面前） */
 	flush(): Promise<void>;
-	/** 下课：flush → endSession；可重复调用，只发一次 */
-	end(): Promise<void>;
+	/** 下课：flush → endSession；可重复调用，只发一次。`note: false` = 只收尾、不排笔记（下课弹窗选了「只要字幕」） */
+	end(opts?: { note?: boolean }): Promise<void>;
 	/** 停掉所有定时器（不改服务端状态） */
 	stop(): void;
 }
@@ -229,7 +229,8 @@ export function attachSync(p: AttachParams): AttachedSync {
 		await attach().flush();
 	};
 
-	const end = () => {
+	const end = (opts: { note?: boolean } = {}) => {
+		const note = opts.note !== false;
 		ending ??= (async () => {
 			await flush();
 			if (!serverId) {
@@ -242,9 +243,9 @@ export function attachSync(p: AttachParams): AttachedSync {
 			syncher?.stop();
 			const lines = await p.store.linesOf(p.local_session_id).catch(() => []);
 			try {
-				await p.api.endSession(id, { ended_at: clock.now(), lines_total: lines.length });
+				await p.api.endSession(id, { ended_at: clock.now(), lines_total: lines.length, level: note ? 'std' : 'none' });
 				phase = 'synced';
-				message = '已上传 —— 笔记在生成';
+				message = note ? '已上传 —— 笔记在生成' : '已上传';
 			} catch (e) {
 				if (kindOf(e) === 'gone') return gone();
 				if (reasonOf(e) === 'session_ended') return alreadyEnded();

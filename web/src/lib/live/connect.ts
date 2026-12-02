@@ -38,13 +38,15 @@ export interface LiveHandle {
 	readonly resumed: boolean;
 	/** 接回时上一段已有的最大句号；本页新句的服务端序号 = 页内句号 + seq_base（新开的课恒为 0） */
 	readonly seq_base: number;
+	/** 接回时这节课已经上了多少秒（开课到这页打开；新开的课恒为 0）—— 下课弹窗按整节课时长定默认要不要笔记 */
+	readonly t_base: number;
 	/** 麦克风（上课页的「换麦克风」用 `switchDevice`；拔掉时 `onDeviceLost`） */
 	readonly audio: AudioSource;
 	/** 同步到 Worker 的现状（只读快照，界面画小字用；存不了本机就是 `null`） */
 	readonly sync: SyncView | null;
 	/** 下课：收尾会话 → 推完最后几句 → 记下课时间 / 报下课 → 释放 Python。幂等（只认第一次的 reason）。
 	 *  `reason` 进 class_report / class_end 遥测：谁收的这节课（2026-11-30 前看不出来，只能靠时间对） */
-	end(reason?: EndReason): Promise<void>;
+	end(reason?: EndReason, opts?: { note?: boolean }): Promise<void>;
 	/**
 	 * 今天的网页额度大约在哪一刻（墙钟毫秒）用完；`null` = 不限 / Worker 没给。
 	 * 每领一次 key 按 `web_rt_left_s` 刷新（2026-11-30 前没读它：额度提示是死代码）。
@@ -225,7 +227,7 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 	ct.attach({ session, mic, sync: () => syncer?.state() ?? null });
 
 	let ending: Promise<void> | null = null;
-	const end = (reason: EndReason = 'unknown') =>
+	const end = (reason: EndReason = 'unknown', opts: { note?: boolean } = {}) =>
 		(ending ??= (async () => {
 			await session.end();
 			const tele = ct.end({
@@ -234,6 +236,7 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 				latency: session.latency(),
 				sync: syncer?.state() ?? null,
 				persistent: !!store,
+				note: opts.note !== false,
 				// ❓ 课上标记（桌面 `.lost.jsonl` 的网页版）：只记句号，不记内容
 				marks: marksSafe(session_id)
 			});
@@ -241,7 +244,7 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 			for (const r of session.rows) persist(r.id, r.en, r.zh);
 			await writing.catch(() => {});
 			// 先把最后几句推完再记下课：顺序反过来服务端会拒收尾批（409 session_ended）
-			await syncer?.end().catch(() => {});
+			await syncer?.end({ note: opts.note }).catch(() => {});
 			await store?.closeSession(session_id).catch(() => {});
 			stopBeat(true);
 			core.dispose();
@@ -257,6 +260,7 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 		session_id,
 		resumed,
 		seq_base: seqBase,
+		t_base: tBase,
 		get sync() {
 			return syncer?.state() ?? null;
 		},

@@ -191,7 +191,7 @@
 
 	// ---- 课后笔记 ----
 	/** none = 没传到服务器；waiting = 服务器还没开始写（含下课还没送达）；writing = 正在写 */
-	type NoteStatus = 'loading' | 'none' | 'waiting' | 'writing' | 'done' | 'failed' | 'missing' | 'gone';
+	type NoteStatus = 'loading' | 'none' | 'skipped' | 'waiting' | 'writing' | 'done' | 'failed' | 'missing' | 'gone';
 	const srvOf = (local: string): string | null => {
 		try {
 			const v = localStorage.getItem(`cl.srv.${local}`);
@@ -228,8 +228,24 @@
 		expires?: number | null;
 		summary?: LiveSummary | null;
 	}
+	/** 下课时选了「只要字幕」→ 这里补要：重新下课一次（level std，服务端只在还没有任务时建一条），再从头轮询 */
+	let askAgain = $state(0);
+	let asking = $state(false);
+	async function wantNote() {
+		if (!serverId || asking) return;
+		asking = true;
+		try {
+			await api.endSession(serverId, { ended_at: Date.now(), lines_total: lines.length, level: 'std' });
+			askAgain += 1;
+		} catch {
+			noteError = '没连上服务器，等会儿再点一次';
+		} finally {
+			asking = false;
+		}
+	}
 	$effect(() => {
 		const id = serverId;
+		void askAgain;
 		noteHtml = '';
 		noteSummary = null;
 		noteError = '';
@@ -257,6 +273,8 @@
 						htmlFetched = true;
 						return { value: { status: 'done', html, expires }, done: true };
 					}
+					// 下课时选了只要字幕：不轮询（没有任务会来），等人点「生成笔记」
+					if (!n && s.note_skipped) return { value: { status: 'skipped' }, done: true };
 					const summary = await api.getSummary(id).catch(() => null);
 					if (n?.state === 'failed') return { value: { status: 'failed', summary, expires }, done: true };
 					return { value: { status: n?.state === 'running' ? 'writing' : 'waiting', summary, expires } };
@@ -275,6 +293,7 @@
 					return;
 				}
 				noteStatus = v.status;
+				if (v.status === 'skipped' && !viewPicked) view = 'lines';
 				if (v.html) noteHtml = v.html;
 				if (v.expires !== undefined) noteExpires = v.expires;
 				if (v.summary) noteSummary = v.summary;
@@ -443,6 +462,16 @@
 									: '笔记要服务器整理，这节课没传上去（开课时网络不通，或这个浏览器不让存）。字幕都在这台电脑上，可以下载。'}
 						</p>
 						<div class="state-actions"><button class="btn" type="button" onclick={() => pickView('lines')}>看字幕</button></div>
+					</div>
+				{:else if noteStatus === 'skipped'}
+					<div class="state">
+						<h2>下课时选了只要字幕</h2>
+						<p class="muted">想要笔记的话现在也能生成：服务器把整节课整理成速览、知识点、例题、自测，一般几分钟。</p>
+						<div class="state-actions">
+							<button class="btn primary" type="button" onclick={wantNote} disabled={asking}>{asking ? '正在排队…' : '生成笔记'}</button>
+							<button class="btn quiet" type="button" onclick={() => pickView('lines')}>看字幕</button>
+						</div>
+						{#if noteError}<p class="hint" role="alert">{noteError}</p>{/if}
 					</div>
 				{:else if noteStatus === 'failed'}
 					<div class="state">

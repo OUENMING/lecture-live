@@ -7,6 +7,15 @@ export type WebRelease = { id: string; date: string; lines: string[] };
 
 export const WEB_RELEASES: WebRelease[] = [
 	{
+		id: '2026-12-02',
+		date: '12 月 2 日',
+		lines: [
+			'[改进] 网断了会自动接回，字幕接着出，不用重开课',
+			'[修复] 长课越上越卡：字幕区只排最近的部分，往上翻照样能看全',
+			'[修复] 修复了大量 bug'
+		]
+	},
+	{
 		id: '2026-12-01',
 		date: '12 月 1 日',
 		lines: [

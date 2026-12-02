@@ -91,6 +91,41 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(SessionGone):
             self.c.lines("never", "seen")
 
+    # ---- 分页（2026-12-02：Worker 免费档一次调用 1000 子请求上限，lines 改成跟 X-Lines-Cursor 翻页）----
+    def test_lines_follows_cursor_and_merges(self):
+        rows = [{"seq": s, "en": f"e{s}", "zh": ""} for s in (5, 1, 3, 2)]
+        dup = {"seq": 3, "en": "e3-重写", "zh": "后页赢"}   # 跨页重复：后到的页覆盖
+        self.fw.lines_store[("0123456789abcdef", "s_pg")] = rows + [dup]
+        self.fw.lines_page = 2
+        try:
+            self.fw.lines_queries.clear()
+            got = self.c.lines("0123456789abcdef", "s_pg")
+        finally:
+            self.fw.lines_page = 10**9
+        self.assertEqual([r["seq"] for r in got], [1, 2, 3, 5], "去重 + 升序")
+        self.assertEqual(len(got), 4)
+        got3 = [r for r in got if r["seq"] == 3][0]
+        self.assertEqual(got3["zh"], "后页赢", "同 seq 后到的页覆盖先到的")
+        qs = list(self.fw.lines_queries)
+        self.assertEqual(len(qs), 3, "4 条 / 每页 2 → 3 页")
+        self.assertNotIn("cursor", qs[0], "第一页不带 cursor")
+        self.assertEqual(qs[1].get("cursor"), "2", "第二页带上首页给的 cursor")
+        self.assertEqual(qs[2].get("cursor"), "4")
+        self.assertEqual({q.get("after") for q in qs}, {"0"}, "after 每页都带")
+
+    def test_lines_pagination_limit(self):
+        self.fw.lines_store[("0123456789abcdef", "s_loop")] = [{"seq": 1, "en": "x"}]
+        self.fw.lines_page = 0            # 每页 0 条 → 永远有下一页：模拟游标不前进
+        orig = client_mod._LINES_MAX_PAGES
+        client_mod._LINES_MAX_PAGES = 3
+        try:
+            with self.assertRaises(WorkerError) as cm:
+                self.c.lines("0123456789abcdef", "s_loop")
+        finally:
+            client_mod._LINES_MAX_PAGES = orig
+            self.fw.lines_page = 10**9
+        self.assertIn("lines_pagination_limit", str(cm.exception.args[0]))
+
     def test_live_and_put_summary(self):
         self.fw.live_sessions.append({"hash": "h", "session_id": "s",
                                       "course": "C", "tz": "UTC",

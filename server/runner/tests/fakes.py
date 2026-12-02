@@ -101,17 +101,25 @@ class _Handler(BaseHTTPRequestHandler):
             with self.fw.lock:
                 rows = self.fw.lines_store.get(key)
                 gone = key in self.fw.deleted
+                self.fw.lines_queries.append(q)
+                page_size = self.fw.lines_page
             if gone:
                 self._send(410, {"error": "session_deleted"})
             elif rows is None:
                 self._send(404, {"error": "not_found"})
             else:
                 after = int(q.get("after") or 0)
-                raw = ("\n".join(json.dumps(r) for r in rows
-                                 if int(r.get("seq") or 0) > after) + "\n").encode()
+                keep = [r for r in rows if int(r.get("seq") or 0) > after]
+                # 分页：cursor 是本假实现的整数偏移（真 R2 的 cursor 不透明，客户端只当字符串透传）
+                start = int(q.get("cursor") or 0)
+                end = start + page_size
+                chunk = keep[start:end]
+                raw = ("\n".join(json.dumps(r) for r in chunk) + ("\n" if chunk else "")).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/x-ndjson")
                 self.send_header("Content-Length", str(len(raw)))
+                if end < len(keep):          # 还有下一页；不带这个头 = 最后一页
+                    self.send_header("X-Lines-Cursor", str(end))
                 self.end_headers()
                 self.wfile.write(raw)
         elif u.path == "/v1/runner/live":
@@ -149,6 +157,8 @@ class FakeWorker:
         self.summaries: list = []
         self.lines_store: dict = {}
         self.deleted: set = set()
+        self.lines_page: int = 10**9      # 默认一页装完；分页测试显式改小
+        self.lines_queries: list = []     # 每次 GET /lines 的 query（断言 cursor 透传用）
         self.live_sessions: list = []
         self.fail_next: dict = {}
         self.counts: Counter = Counter()

@@ -29,6 +29,12 @@ class WorkerError(Exception):
 #: 重试退避（秒）：5xx / 网络错 → 睡 1 s、3 s 再各试一次，共 3 次尝试。
 _BACKOFF = (1.0, 3.0)
 
+#: `lines()` 翻页安全上限：Worker 免费档一次调用最多 1000 子请求，一页 500 批 → 一节 25 万批才到顶。
+#: 超过就是游标没前进 / 服务端行为错，报错而不是死循环。
+_LINES_MAX_PAGES = 200
+#: 分页上限报错的错码前缀（`WorkerError.args[0]` 的 code 位置）：调用方只记日志，不靠它分支。
+_LINES_LIMIT_CODE = "lines_pagination_limit"
+
 
 def _sleep(s: float) -> None:
     time.sleep(s)          # 测试 monkeypatch 这里，别真等
@@ -45,8 +51,9 @@ class RunnerClient:
         self.name = os.environ.get("RUNNER_NAME") or socket.gethostname()
 
     # ---- 基础件 ----
-    def _request(self, method: str, path: str, *, params=None, body=None):
-        """一个请求 → (status, bytes)。5xx/网络错重试；4xx 原样回不重试。"""
+    def _request(self, method: str, path: str, *, params=None, body=None, with_headers=False):
+        """一个请求 → (status, bytes)；`with_headers=True` 时 → (status, bytes, headers)。
+        5xx/网络错重试；4xx 原样回不重试。"""
         last: Exception | None = None
         for i in range(len(_BACKOFF) + 1):
             try:
@@ -57,6 +64,8 @@ class RunnerClient:
                     last = WorkerError((r.status_code, r.text[:200]))
                     _sleep(_BACKOFF[i])
                     continue
+                if with_headers:
+                    return r.status_code, r.content, r.headers
                 return r.status_code, r.content
             except httpx.HTTPError as e:        # 网络 / 超时（含 ConnectError）
                 last = e
@@ -121,15 +130,37 @@ class RunnerClient:
                                 "reason": str(reason)[:1000]})
 
     def lines(self, hash: str, session_id: str, after: int = 0) -> list:
-        status, raw = self._request(
-            "GET", "/v1/runner/lines",
-            params={"hash": hash, "session_id": session_id, "after": int(after)})
-        if status in (404, 410):
-            raise SessionGone(f"{status} {hash}/{session_id}")
-        if status >= 400:
-            raise WorkerError((status, f"http_{status}"))
-        text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
-        return [json.loads(x) for x in text.splitlines() if x.strip()]
+        """拉逐句，**跟着 `X-Lines-Cursor` 翻页到底**，返回按 seq 升序的去重 list。
+
+        2026-12-02 为什么翻页：Worker 免费档一次调用对 R2/DO 有 1000 子请求上限，一节课上千批对象
+        一次拉完会炸（2026-12-01 那节就没笔记）。服务端每页 ≤500 个 get，还有下一页就回
+        `X-Lines-Cursor`；不带这个头就是最后一页。跨页同一 seq 后到的页覆盖先到的
+        （与原来「list 顺序后面的赢」一致）。调用方 note_job / summary_job 只看返回值，不用改。
+        """
+        rows: dict = {}
+        cursor = None
+        for page in range(_LINES_MAX_PAGES):
+            params = {"hash": hash, "session_id": session_id, "after": int(after)}
+            if cursor:
+                params["cursor"] = cursor
+            status, raw, headers = self._request(
+                "GET", "/v1/runner/lines", params=params, with_headers=True)
+            if status in (404, 410):
+                raise SessionGone(f"{status} {hash}/{session_id}")
+            if status >= 400:
+                raise WorkerError((status, f"http_{status}"))
+            text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+            for line in text.splitlines():
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                rows[row["seq"]] = row      # 后页覆盖：与 list 顺序语义一致
+            cursor = (headers.get("x-lines-cursor") or "").strip() if headers else ""
+            if not cursor:
+                break
+        else:
+            raise WorkerError((0, f"{_LINES_LIMIT_CODE}:{_LINES_MAX_PAGES}"))
+        return [rows[k] for k in sorted(rows)]
 
     def live(self) -> list:
         return list(self._json("GET", "/v1/runner/live").get("sessions") or [])

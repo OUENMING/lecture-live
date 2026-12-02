@@ -27,6 +27,8 @@ export interface CapRow {
 	t: number;
 	/** 定稿译文还没到：zh 是草稿译文占位（或空），界面按草稿样式显示，且不拿英文顶替中文那行 */
 	pending?: boolean;
+	/** 说话人字母（主讲不标 → 没有）；同 demo 那份 */
+	spk?: string;
 }
 
 /** 一份译文的一次变化（`Translator` 的回调；本模块只负责落进行和打点）。 */
@@ -266,7 +268,7 @@ export class LiveSession {
 		if (this.status === 'ended' || this.status === 'error') return;
 		const conn = this.#asr?.state;
 		if (conn === 'failed') {
-			this.#fail('实时识别连不上了（自动重连 6 次都没成功），请检查网络后重新开课');
+			this.#fail('实时识别连不上了（自动重连了约 2 分钟都没成功），请检查网络后重新开课');
 			return;
 		}
 		if (conn === 'closed') {
@@ -357,23 +359,32 @@ export class LiveSession {
 		this.#deps.onLoopReset?.();
 	}
 
-	/** 按 `#trRows` 重建界面形状（`rows` 是 `$state.raw`，必须整份换掉）。 */
+	/**
+	 * 上一次渲染出的行对象（seg → CapRow）。内容没变的行**沿用同一个对象**：
+	 * Svelte 的 keyed each 看到同一引用就整行跳过。2026-12-02：以前每来一个译文分片都给全部行造新对象，
+	 * 3000 行时（12-01 复读环那节）每次刷新都把整列过一遍 —— 量具 4× 降频下 20 s 里卡 19 s；沿用后 1.2 s。
+	 */
+	#rowCache = new Map<number, CapRow>();
+
+	/** 按 `#trRows` 重建界面形状（`rows` 是 `$state.raw`，必须整份换掉；没变的行沿用旧对象）。 */
 	#render(): void {
 		const out: CapRow[] = [];
+		const next = new Map<number, CapRow>();
 		for (const [seg, r] of [...this.#trRows].sort((a, b) => a[0] - b[0])) {
 			const settled = r.state === 'final' || r.state === 'failed';
 			// 定稿译文逐字流进来时，长到占位的 BRIDGE_RATIO 之前继续显示占位：整句只换一次，不从一两个字重新长。
 			// 比例同桌面 `caption_flow.BRIDGE_RATIO`：原来要追满占位长度，定稿比草稿短时旧草稿一直挂到译完（Owen：译文滞留）
 			const zh = settled || r.zh.length >= BRIDGE_RATIO * r.ph.length ? r.zh : r.ph;
-			out.push({
-				id: seg,
-				en: r.en,
-				zh,
-				t: this.#sealedAt.get(seg) ?? 0,
-				pending: !settled,
-				...(r.spk ? { spk: r.spk } : {})
-			});
+			const t = this.#sealedAt.get(seg) ?? 0;
+			const prev = this.#rowCache.get(seg);
+			const row: CapRow =
+				prev && prev.en === r.en && prev.zh === zh && prev.t === t && prev.pending === !settled && (prev.spk ?? '') === (r.spk ?? '')
+					? prev
+					: { id: seg, en: r.en, zh, t, pending: !settled, ...(r.spk ? { spk: r.spk } : {}) };
+			out.push(row);
+			next.set(seg, row);
 		}
+		this.#rowCache = next;
 		this.rows = out;
 	}
 

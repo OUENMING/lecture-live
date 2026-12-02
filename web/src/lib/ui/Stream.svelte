@@ -7,7 +7,7 @@
 	//
 	// 回看（上课页）：往上滚就停止跟随，旧句全部恢复不透明、可以点；底部出「回到最新」。
 	// 滚回底部、点按钮或调 follow() 恢复跟随。门面和小窗不开回看（reviewable=false）。
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import type { CapRow } from '#lib/demo/player.svelte.ts';
 	import Grow from './Grow.svelte';
 
@@ -48,7 +48,7 @@
 		const next = (e.key === 'ArrowUp' ? el.previousElementSibling : el.nextElementSibling) as HTMLElement | null;
 		if (!next?.dataset.id) return;
 		e.preventDefault();
-		following = false;
+		review();
 		next.focus();
 	}
 
@@ -68,6 +68,23 @@
 	 * 不封顶的话每来一句 / 草稿行一出一收，**每一行**的 --age 都变 → 整列重算样式，2000 行时 4× 降频下每句卡 ~280 ms。
 	 */
 	const AGE_MAX = 3;
+	/**
+	 * 只渲染最后 WINDOW 行（2026-12-02）：12-01 一节课刷到 2947 行，整列都在 DOM 里，每来一句都要
+	 * 量整列（ResizeObserver / offsetTop），后段每分钟 30–48 个 200–600 ms 的长任务，连带 Soniox 续接帧发晚。
+	 * 业界长聊天列表的通行做法：贴底只挂最近一段，往上翻到顶再一段段补（补的时候按高度差把滚动位置补回去）。
+	 * 回到跟随就收回到 WINDOW。
+	 */
+	const WINDOW = 200;
+	const STEP = 200;
+	/** 回看时挂多少行；跟随时一律 WINDOW（进回看那一下重置，见 `review()`） */
+	let limit = $state(WINDOW);
+	const from = $derived(Math.max(0, rows.length - (following ? WINDOW : limit)));
+	const shown = $derived(from > 0 ? rows.slice(from) : rows);
+	/** 从跟随进入回看：窗口从 WINDOW 起算 */
+	function review() {
+		if (following) limit = WINDOW;
+		following = false;
+	}
 	let heldId = $state<number | null>(null);
 	let heldSeen = -1;
 	let holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -90,10 +107,18 @@
 	const showDraft = $derived(!!draftEn && !holding);
 
 	/** 跳到某一句（侧栏里点标记 / 时间轴用） */
-	export function jumpTo(id: number) {
+	export async function jumpTo(id: number) {
+		const idx = rows.findIndex((r) => r.id === id);
+		// 跳转途中（补行 + 平滑滚）别被「人在底部 → 恢复跟随」抢回去
+		pinUntil = performance.now() + 1200;
+		if (idx >= 0 && idx < from) {
+			following = false;
+			limit = rows.length - idx + 20; // 把要跳的那句挂进来（多带 20 句上文）
+			await tick();
+		}
 		const el = col.querySelector<HTMLElement>(`[data-id="${id}"]`);
 		if (!el) return;
-		following = false;
+		review();
 		el.scrollIntoView({ block: 'center', behavior: winOf().matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 		el.classList.remove('flash');
 		void el.offsetWidth;
@@ -163,17 +188,30 @@
 
 	// 只有用户往上的意图才停止跟随；滚到底自动恢复
 	function onwheel(e: WheelEvent) {
-		if (reviewable && e.deltaY < 0 && vp.scrollHeight > vp.clientHeight) following = false;
+		if (reviewable && e.deltaY < 0 && vp.scrollHeight > vp.clientHeight) review();
 	}
 	let touchY = 0;
 	function ontouchstart(e: TouchEvent) {
 		touchY = e.touches[0].clientY;
 	}
 	function ontouchmove(e: TouchEvent) {
-		if (reviewable && e.touches[0].clientY - touchY > 8) following = false;
+		if (reviewable && e.touches[0].clientY - touchY > 8) review();
 	}
-	function onscroll() {
-		if (!following && vp.scrollHeight - vp.scrollTop - vp.clientHeight < 4) following = true;
+	let growing = false;
+	let pinUntil = 0;
+	async function onscroll() {
+		if (!following && performance.now() > pinUntil && vp.scrollHeight - vp.scrollTop - vp.clientHeight < 4) following = true;
+		// 回看翻到顶附近：往上补一段。按「原来最上面那行」的屏幕位置补回去 ——
+		// 不按 scrollHeight 差：Chrome 自带 scroll anchoring 已经补过一次，再加就翻倍、直接甩到底（2026-12-02 量具抓到）
+		if (!following && !growing && from > 0 && vp.scrollTop < 200) {
+			growing = true;
+			const el = track.querySelector<HTMLElement>('.row[data-id]');
+			const before = el?.getBoundingClientRect().top ?? 0;
+			limit += STEP;
+			await tick();
+			if (el?.isConnected) vp.scrollTop += el.getBoundingClientRect().top - before;
+			growing = false;
+		}
 	}
 </script>
 
@@ -194,7 +232,7 @@
 		     FLIP 就被抵消成「先错位一帧、再一下跳到位」（2026-11-20 逐帧量：切句 88 次单帧跳 >20px） -->
 		<div class="col" bind:this={col}>
 			<div class="track" bind:this={track}>
-			{#each rows as row, i (row.id)}
+			{#each shown as row, i (row.id)}
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex -- 只有传了 onmark 时才有 role=button 和 tabindex -->
 				<div
 					class="row"
@@ -202,9 +240,9 @@
 					class:pending={row.pending}
 					class:markable={!!onmark}
 					data-id={row.id}
-					style:--age={Math.min(AGE_MAX, rows.length - 1 - i + (showDraft ? 1 : 0))}
+					style:--age={Math.min(AGE_MAX, shown.length - 1 - i + (showDraft ? 1 : 0))}
 					role={onmark ? 'button' : undefined}
-					tabindex={onmark ? (i === rows.length - 1 ? 0 : -1) : undefined}
+					tabindex={onmark ? (i === shown.length - 1 ? 0 : -1) : undefined}
 					aria-pressed={onmark ? marked.has(row.id) : undefined}
 					aria-label={onmark ? `${marked.has(row.id) ? '取消标记' : '标记没听懂'}：${row.zh || row.en}` : undefined}
 					onclick={onmark ? () => onmark(row) : undefined}

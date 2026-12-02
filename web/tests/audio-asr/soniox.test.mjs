@@ -59,8 +59,8 @@ function makeClient(farm, over = {}) {
 
 export async function run(report = makeReport()) {
 	report.check(
-		'默认退避 500/1000/2000/4000/4000/4000',
-		DEFAULT_BACKOFF_MS.join(',') === '500,1000,2000,4000,4000,4000',
+		'默认退避 ≈2 分钟（500…15000，14 档）',
+		DEFAULT_BACKOFF_MS.join(',') === '500,1000,2000,4000,4000,4000,8000,8000,15000,15000,15000,15000,15000,15000',
 		DEFAULT_BACKOFF_MS.join(',')
 	);
 
@@ -190,6 +190,7 @@ export async function run(report = makeReport()) {
 		const { client } = makeClient(farm, { keepaliveMs: 30, keepaliveTickMs: 5 });
 		const s0 = await until(() => farm.created[0], 500);
 		s0.doOpen();
+		s0.doMessage(JSON.stringify({ tokens: [] })); // 流开始了（真服务端开流先回包）
 		// 假装服务端：收到 ping 就回 pong（健康连接）
 		const origSend = s0.send.bind(s0);
 		s0.send = (data) => {
@@ -221,6 +222,7 @@ export async function run(report = makeReport()) {
 		const { client } = makeClient(farm, { keepaliveMs: 30, keepaliveTickMs: 5 });
 		const s0 = await until(() => farm.created[0], 500);
 		s0.doOpen();
+		s0.doMessage(JSON.stringify({ tokens: [] })); // 流开始了（真服务端开流先回包）
 		// 假装服务端回 pong
 		const origSend = s0.send.bind(s0);
 		s0.send = (data) => {
@@ -247,9 +249,24 @@ export async function run(report = makeReport()) {
 		const { client } = makeClient(farm, { keepaliveMs: 30, keepaliveTickMs: 5, backoffMs: [10, 20] });
 		const s0 = await until(() => farm.created[0], 500);
 		s0.doOpen();
+		s0.doMessage(JSON.stringify({ tokens: [] })); // 流开始了（真服务端开流先回包）
 		// 不回 pong：3 个周期（90 ms）后应判死并主动关旧连接
 		await until(() => farm.created[1], 1500);
 		report.check('pong 3 周期不回 → 判死并重连', farm.created.length === 2, `${farm.created.length} 条连接`);
+		client.close();
+	}
+
+	/* ── 5c：开流慢（迟迟没回包）时不发 ping、不判死；超 streamStartMaxMs 才当坏连接（2026-12-02 官方：pong 从流开始后计） ── */
+	{
+		const farm = makeSocketFarm();
+		const { client } = makeClient(farm, { keepaliveMs: 30, keepaliveTickMs: 5, backoffMs: [10], streamStartMaxMs: 400 });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		await sleep(200); // ≈ 6 个 keepalive 周期，流还没开始
+		const pings = s0.sent.filter((d) => typeof d === 'string' && d.includes('"ping"'));
+		report.check('开流慢：没开始前不发 ping、不判死', pings.length === 0 && farm.created.length === 1, `ping=${pings.length} 连接=${farm.created.length}`);
+		await until(() => farm.created[1], 1500);
+		report.check('开流超 streamStartMaxMs → 换连接', farm.created.length === 2, `${farm.created.length} 条连接`);
 		client.close();
 	}
 
@@ -352,7 +369,7 @@ export async function run(report = makeReport()) {
 		client.close();
 	}
 
-	/* ── 10：reconnect_failed → 凭证作废 → 退回新 key 开新流 ── */
+	/* ── 10：reconnect_failed（**真线格式**：没有 type、只有 error_type）→ 凭证作废 → 退回新 key 开新流 ── */
 	{
 		const farm = makeSocketFarm();
 		const { client, keys } = makeClient(farm, { backoffMs: [5, 5] });
@@ -362,13 +379,114 @@ export async function run(report = makeReport()) {
 		s0.doClose(1006, 'down');
 		const s1 = await until(() => farm.created[1], 1000);
 		s1.doOpen();
-		// 服务端拒：流已结束（超窗）
-		s1.doMessage(JSON.stringify({ type: 'reconnect_failed', error_code: 404, error_message: 'The stream has ended.' }));
-		s1.doClose(1006, 'refused');
-		// 应该退回开流地址 + 领新 key
+		// ⭐ 服务端真实发的那一帧（2026-12-01 线上抓到）：没有 type 字段，然后 close(1000)
+		s1.doMessage(
+			JSON.stringify({
+				tokens: [],
+				final_audio_proc_ms: 0,
+				total_audio_proc_ms: 0,
+				error_code: 400,
+				error_type: 'reconnect_failed',
+				error_message: 'The stream has ended. Start a new stream.',
+				more_info: 'https://soniox.com/docs/errors',
+				request_id: 'r1',
+			})
+		);
+		s1.doClose(1000, '');
+		// 应该退回开流地址 + 领新 key（旧版只认 type → 永不命中 → 拿同一张 token 死循环）
 		const s2 = await until(() => farm.created[2], 1500);
-		report.check('被拒后退回开流地址', String(s2.url).startsWith(WS_URL), String(s2.url).slice(0, 40));
-		report.check('被拒后领了新 key', keys.length === 2 && s2.protocols[1] === 'tk2', keys.join(','));
+		report.check('真线格式的 reconnect_failed → 退回开流地址', String(s2.url).startsWith(WS_URL), String(s2.url).slice(0, 40));
+		report.check('真线格式的 reconnect_failed → 领了新 key', keys.length === 2 && s2.protocols[1] === 'tk2', keys.join(','));
+		await sleep(80);
+		report.check(
+			'之前的死循环不再复现：同一张 token 只续了 1 次',
+			farm.created.filter((s) => String(s.url).includes('reconnect')).length === 1,
+			`${farm.created.length} 条连接`
+		);
+		client.close();
+	}
+
+	/* ── 10a：续接时收到别的错误帧（401 unauthenticated，同样没有 type）→ 也退回新流 ── */
+	{
+		const farm = makeSocketFarm();
+		const { client, keys } = makeClient(farm, { backoffMs: [5, 5] });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true&r=Q3' }));
+		s0.doClose(1006, 'down');
+		const s1 = await until(() => farm.created[1], 1000);
+		s1.doOpen();
+		s1.doMessage(
+			JSON.stringify({ tokens: [], error_code: 401, error_type: 'unauthenticated', error_message: 'Invalid api key.', request_id: 'r2' })
+		);
+		s1.doClose(1000, '');
+		const s2 = await until(() => farm.created[2], 1500);
+		report.check('续接时的 401 错误帧 → 退回开流地址', String(s2.url).startsWith(WS_URL), String(s2.url).slice(0, 40));
+		report.check('续接时的 401 错误帧 → 领了新 key', keys.length === 2 && s2.protocols[1] === 'tk2', keys.join(','));
+		client.close();
+	}
+
+	/* ── 10b：pong 一个周期不回就判死，**不等 onclose**（假 socket 不 doClose）── */
+	{
+		const farm = makeSocketFarm();
+		const { client } = makeClient(farm, { keepaliveMs: 40, keepaliveTickMs: 5, backoffMs: [5, 5] });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true&r=Q4' }));
+		// 服务端从此不理（不回 pong，也不发 onclose）—— 线上「onclose 晚到 27 s」就是这个样子
+		const s1 = await until(() => farm.created[1], 2000);
+		report.check(
+			'in途 ping 超 keepaliveMs 没 pong → 不等 onclose 就自己开第二条连接（续接地址）',
+			String(s1.url).startsWith('wss://example.test/rt?reconnect=true'),
+			String(s1.url).slice(0, 60)
+		);
+		report.check('判死后旧连接被 close(4000)（不是 1000，别把流结掉）', s0.closeCode === 4000 && s0.readyState === 3, `closeCode=${s0.closeCode}`);
+		report.check('判死前没走过 onclose（假 socket 从未 doClose）', s0.closedByTest === true, `closedByTest=${s0.closedByTest}`);
+		client.close();
+	}
+
+	/* ── 10c：续接窗口过了就不再续接 → 直接开新流（新 key）── */
+	{
+		const farm = makeSocketFarm();
+		const { client, keys } = makeClient(farm, { backoffMs: [5, 5], resumeWindowMs: 30, resumeTimeoutMs: 5000 });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true&r=Q5' }));
+		s0.doClose(1006, 'down'); // lostAt
+		const s1 = await until(() => farm.created[1], 1000); // 窗口内：允许先试一次续接
+		report.check('窗口内仍先试续接', String(s1.url).includes('reconnect'), String(s1.url).slice(0, 40));
+		await sleep(80); // 等窗口（30 ms）过去
+		s1.doClose(1006, 'resume died');
+		const s2 = await until(() => farm.created[2], 1500);
+		report.check('过了 resumeWindowMs → 下一次直接走开流地址', String(s2.url) === WS_URL, String(s2.url).slice(0, 40));
+		report.check('过了 resumeWindowMs → 领新 key', keys.length === 2 && s2.protocols[1] === 'tk2', keys.join(','));
+		client.close();
+	}
+
+	/* ── 10d：连续 3 次续接被 1006 掐断（无错误帧）→ 第 4 次续上；且续接不消耗 6 次额度 ── */
+	{
+		const farm = makeSocketFarm();
+		// backoff 只有 2 档：若续接失败也计 attempts，第 3 次就会 giveUp（→ failed）
+		const { client, keys } = makeClient(farm, { backoffMs: [5, 5] });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true&r=Q6' }));
+		s0.doClose(1006, 'down');
+		const resumedUrls = [];
+		for (let i = 0; i < 3; i++) {
+			const s = await until(() => farm.created[1 + i], 2000);
+			resumedUrls.push(String(s.url).includes('reconnect') ? 'resume' : 'new');
+			s.doOpen();
+			s.doClose(1006, 'resume died');
+		}
+		const s4 = await until(() => farm.created[4], 2000);
+		report.check('前三次都还在续接（1006 无错误帧 → 同一个 token 再试）', resumedUrls.join(',') === 'resume,resume,resume', resumedUrls.join(','));
+		s4.doOpen();
+		s4.doMessage(JSON.stringify({ type: 'reconnected', reconnect_token: 'tok2', last_request: 0 }));
+		await until(() => client.state === 'open', 500);
+		report.check('第 4 次续接成功 → 状态 open', client.state === 'open', client.state);
+		report.check('全程只领过 1 次 key（续接不烧新 key）', keys.length === 1, keys.join(','));
+		report.check('续接失败没耗尽 6 次额度（否则 backoff 只有 2 档时早该 failed）', farm.created.length === 5, `${farm.created.length} 条连接`);
 		client.close();
 	}
 
@@ -378,6 +496,7 @@ export async function run(report = makeReport()) {
 		const { client } = makeClient(farm, { backoffMs: [5], keepaliveMs: 30, keepaliveTickMs: 5 });
 		const s0 = await until(() => farm.created[0], 500);
 		s0.doOpen();
+		s0.doMessage(JSON.stringify({ tokens: [] })); // 流开始了（真服务端开流先回包）
 		client.send(frame('a'));
 		client.send(frame('b'));
 		// 等真实 ping 发出并抓它的 id（pong 必须带同 id 才截断 —— 审计新问题 7：迟到旧 pong 不能越权）
@@ -460,6 +579,22 @@ export async function run(report = makeReport()) {
 		report.check('新流 token 平移 2500 ms', t[0].start_ms === 2500 && t[0].end_ms === 2800, JSON.stringify(t[0]));
 		report.check('没时间戳的控制 token 不动', t[1].start_ms === undefined, JSON.stringify(t[1]));
 		client.close();
+	}
+
+	/* ── 7b：persist=true → 退避用完也不放弃，按最后一档一直试，直到 close()（2026-12-02） ── */
+	{
+		const farm = makeSocketFarm();
+		const { client } = makeClient(farm, { backoffMs: [5, 5], persist: true });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		s0.doClose(1006, 'down');
+		for (let i = 1; i <= 5; i++) {
+			const s = await until(() => farm.created[i], 1000);
+			s.doClose(1006, 'refused');
+		}
+		report.check('persist：5 次新开流都失败仍在重连（不是 failed）', client.state !== 'failed', client.state);
+		client.close();
+		report.check('persist：close() 后停', client.state === 'closed', client.state);
 	}
 
 	return report.finish();

@@ -407,6 +407,39 @@ test('整句附和词（"Yeah."）本地给中文：不发请求、不排队、�
 	assert.equal(calls.length, 1);
 });
 
+// 2026-12-02：12-01 复读环 1809 句 "All right." 全去排队（p90 92 s）。loop-guard 负责捧流，
+// 这里再堆一层：同一句译过一次，第二次直接给同样的中文，不发请求、不进前文窗口。
+test('重复句：同一短句第二次 final 不发请求、同中文、前文窗口不多一条', async () => {
+	const p = await prompt();
+	const { tr, calls, events } = make(p, [{ sse: finalSse('好，下一张。', 'All right.'), cuts: [] }]);
+	await tr.final(1, 'All right, next slide.', 1);
+	assert.equal(calls.length, 1, '第一次要译');
+	const ctxAfterFirst = [...tr.context];
+	assert.deepEqual(ctxAfterFirst, ['All right.'], '定稿修正英文进了前文窗口');
+
+	await tr.final(2, '  ALL RIGHT, next slide. ', 2);
+	assert.equal(calls.length, 1, '第二次一个字都不该发（规范化后同一句）');
+	const last = events[events.length - 1];
+	assert.equal(last.seg, 2);
+	assert.equal(last.zh, '好，下一张。', '直接复用上次的中文');
+	assert.equal(last.done, true);
+	assert.deepEqual([...tr.context], ctxAfterFirst, '缓存命中不进前文窗口');
+});
+
+test('重复句：失败那句不进 cache（下一句照样发请求）', async () => {
+	const p = await prompt();
+	const { tr, calls, events } = make(p, [
+		{ status: 403 },
+		{ status: 403 },
+		{ sse: finalSse('好，下一张。', 'All right.') }
+	]);
+	await tr.final(1, 'All right, next slide.');
+	assert.equal(events.filter((e) => e.done && e.failed).length, 1);
+	await tr.final(2, 'All right, next slide.');
+	assert.equal(calls.length, 3, '失败没有入缓存：第二句仍要自己译');
+	assert.equal(events[events.length - 1].zh, '好，下一张。');
+});
+
 // ── 2026-12 积压放开并发（258 句下课时没译完 / 排队 60–90 s）────────────────────────────────
 // 口径：队列短且队首没多久等 → 仍是 1 个在途（上面「定稿串行」那条判据不变）；
 // 队首等满 `waitMs` 或队列已有 `queueLen` 句 → 最多 `maxPar` 个在途。

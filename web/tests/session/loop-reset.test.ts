@@ -98,8 +98,8 @@ test('整句附和词扎堆 → restart 一次 + onLoopReset 一次（冷却内�
 
 test('正常课堂（句子夹着 yeah / 真内容）不触发', async () => {
 	const { push, row, restarts } = await setup();
-	const real = 'Yeah, so the multiplier shifts the curve upward.';
-	for (let i = 1; i <= 40; i++) push([row(i, real, i)]);
+	// 每句都不一样（2026-12-02 起同一整句 60 s 内重复 ≥12 次也算复读环，见 loop-guard.ts）
+	for (let i = 1; i <= 40; i++) push([row(i, `Yeah, so the multiplier shifts curve ${i} upward.`, i)]);
 	assert.equal(restarts(), 0);
 });
 

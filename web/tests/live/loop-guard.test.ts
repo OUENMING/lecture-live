@@ -48,19 +48,20 @@ test('占比不足 40%：12 句附和词夹在大量真话里不触发', () => {
 	let s = 0;
 	const fired: boolean[] = [];
 	// 先 20 句真话，再 12 组「一句附和 + 一句真话」：第 12 句附和时 12/44 = 27%
-	for (let i = 0; i < 20; i++) fired.push(say(s++, 'The multiplier shifts the curve upward.'));
+	// （真话每句各不相同：2026-12-02 起「同一句反复出现」本身就是一条判据，同一串重复句会真的触发）
+	for (let i = 0; i < 20; i++) fired.push(say(s++, `The multiplier shifts curve number ${i} upward.`));
 	let yeah = 0;
 	for (let k = 0; k < 12; k++) {
 		yeah += 1;
 		fired.push(say(s++, 'Yeah.'));
-		fired.push(say(s++, 'The multiplier shifts the curve upward.'));
+		fired.push(say(s++, `The multiplier shifts curve number ${100 + k} upward.`));
 	}
 	assert.equal(yeah, 12);
 	assert.deepEqual(fired.filter(Boolean), [], '12 句附和词但只占 27%，不该触发');
 
 	// 边界含等号：18 句真话 + 11 句附和 = 29 句 → 37.9% 不触发；第 12 句 → 12/30 = 40% 整 → 触发
 	const { say: say2 } = setup();
-	for (let i = 0; i < 18; i++) say2(i, 'Real lecture sentence number one.');
+	for (let i = 0; i < 18; i++) say2(i, `Real lecture sentence number ${i}.`);
 	assert.equal(say2(20, 'Yeah.'), false, '1/19');
 	const before = feedYeah(say2, 10, 21);
 	assert.deepEqual(before.filter(Boolean), [], '11/29 = 37.9%，还不够');
@@ -109,4 +110,59 @@ test('时段外的老数据不参与冷却以外的判断（窗口清零后不�
 	assert.deepEqual(feedYeah(say, 5).filter(Boolean), [], '5 句');
 	// 500 s 后才回来：老数据早滑出，不该累积到 12
 	assert.deepEqual(feedYeah(say, 5, 500).filter(Boolean), [], '500 s 后只有 5 句');
+});
+
+// ── 2026-12-02：与词表无关的第二条判据（同一句反复出现）────────────────────────────────
+// 12-01 那节课：2548 句里 1809 句是 "All right."，而词表里没有它 → 第一条判据一次没触发。
+// 业界做法（CAST 字幕系统 arXiv 2611.31055）按「重复 n-gram」判，不按特定词。
+
+test('同一句判据：60 s 内 12 句 "All right."（夹 10 句正常句）→ 触发', () => {
+	const { say } = setup();
+	const fired: boolean[] = [];
+	// 10 句正常 + 12 句 "All right." 交替铺在 60 s 里（占比 12/22 = 54%）
+	for (let i = 0; i < 10; i++) fired.push(say(i, 'The multiplier shifts the curve upward.'));
+	for (let i = 0; i < 12; i++) fired.push(say(10 + i * 2, 'All right.'));
+	assert.equal(fired.filter(Boolean).length, 1, '第 12 句 "All right." 该触发');
+	assert.equal(fired[fired.length - 1], true);
+});
+
+test('同一句判据：每分钟 5 句 "Okay?" + 15 句正常句，持续 10 分钟 → 不触发', () => {
+	const { say } = setup();
+	const fired: boolean[] = [];
+	for (let m = 0; m < 10; m++) {
+		const base = m * 60;
+		for (let i = 0; i < 5; i++) fired.push(say(base + i * 3, 'Okay?'));
+		for (let i = 0; i < 15; i++) fired.push(say(base + 20 + i * 2, `The derivative is linear on slide ${m}-${i}.`));
+	}
+	assert.deepEqual(fired.filter(Boolean), [], '老师每分钟说 5 次 "Okay?" 是正常课堂语言，不该重开流');
+});
+
+test('同一句判据："Alright!" 与 "All right." 算同一句', () => {
+	const { say } = setup();
+	const fired: boolean[] = [];
+	for (let i = 0; i < 6; i++) fired.push(say(i * 2, 'All right.'));
+	for (let i = 0; i < 5; i++) fired.push(say(20 + i * 2, 'Alright!'));
+	assert.deepEqual(fired.filter(Boolean), [], '11 句还不够');
+	assert.equal(say(40, '  ALL   RIGHT!  '), true, '第 12 句（换写法 / 大小写 / 空白都算同一句）该触发');
+});
+
+test('同一句判据：12 句同一句但占比 < 40% → 不触发', () => {
+	const { say } = setup();
+	const fired: boolean[] = [];
+	// 先 30 句正常句，再 12 句同一句交替：12/42 = 28.6%
+	for (let i = 0; i < 30; i++) fired.push(say(i, `Real lecture sentence number ${i}.`));
+	for (let i = 0; i < 12; i++) fired.push(say(30 + i, 'All right.'));
+	assert.deepEqual(fired.filter(Boolean), [], '同一句只占 28.6%，不该触发');
+});
+
+test('同一句判据：空串不计；且与附和词判据共用同一次冷却', () => {
+	const { say } = setup();
+	// 空串只验证「不计入同一句判据」：数量压小，别让它们稀释占比（占比判据会掩盖别的事）
+	for (let i = 0; i < 10; i++) assert.equal(say(i, '...'), false, '空串永不触发');
+
+	// 附和词判据先触发，随后同一句判据在冷却期内不许再触发
+	assert.equal(feedYeah(say, 12, 20, 1).filter(Boolean).length, 1, '附和词先触发');
+	const after: boolean[] = [];
+	for (let i = 0; i < 12; i++) after.push(say(40 + i, 'All right.'));
+	assert.deepEqual(after.filter(Boolean), [], '冷却期内同一句判据也不触发');
 });

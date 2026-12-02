@@ -50,6 +50,8 @@ export interface LiveHandle {
 	 * 每领一次 key 按 `web_rt_left_s` 刷新（2026-11-30 前没读它：额度提示是死代码）。
 	 */
 	readonly quotaEndsAt: number | null;
+	/** 页面上的单次事件进本节课遥测（小窗开没开成之类；2026-12-02 加：12-01 小窗失败只有未捕获异常可查） */
+	track(type: string, data?: Record<string, unknown>): void;
 }
 
 const FALLBACK_WS = 'wss://stt-rt.soniox.com/transcribe-websocket';
@@ -181,8 +183,12 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 	let writing: Promise<unknown> = Promise.resolve();
 	const persist = (seg: number, en: string, zh: string) => {
 		const t_s = (session.rows.find((r) => r.id === seg)?.t ?? 0) + tBase;
-		writing = store?.append({ session_id, seq: seg + seqBase, en, zh, t_s }).catch(() => {}) ?? writing;
-		syncer?.push();
+		// push 在落盘之后：同步器读快照前清零计数，push 早于落盘的话那句会漏数（2026-12-02）
+		writing =
+			store
+				?.append({ session_id, seq: seg + seqBase, en, zh, t_s })
+				.catch(() => {})
+				.then(() => syncer?.push()) ?? writing;
 	};
 	const mic = createMicSource();
 	const session: LiveSession = new LiveSession({
@@ -194,6 +200,8 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 				getKey: gk,
 				url: first.ws_url || FALLBACK_WS,
 				context: sonioxContext,
+				// 网断多久都自己接回来（≈2 分钟后每 15 s 试一次），不让学生因为断网重开课（2026-12-02）
+				persist: true,
 				createSocket: (u, pr) => ct.createSocket(u, pr)
 			}),
 		makeTranslator: (hooks) =>
@@ -255,6 +263,7 @@ export async function connectLive(course: string): Promise<LiveHandle> {
 		get quotaEndsAt() {
 			return quotaEndsAt;
 		},
+		track: (type, data) => ct.track(type, data ?? {}),
 		end
 	};
 }

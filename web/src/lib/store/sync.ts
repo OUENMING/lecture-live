@@ -154,6 +154,8 @@ export function createSyncer(deps: SyncDeps): Syncer {
 			} finally {
 				running = null;
 			}
+			// 在飞期间来了句子但没攒够一批：按第一句来的时刻起算 flushMs 定时发
+			if (!stopped && pushes > 0 && st.next_at <= clock.now()) arm(firstPushAt + flushMs);
 		})();
 		return running;
 	};
@@ -165,6 +167,9 @@ export function createSyncer(deps: SyncDeps): Syncer {
 			return false;
 		}
 
+		// 读快照之前清零：这之前 push 的句子（调用方保证 push 在落盘之后）都在快照里；读的同时 / 之后来的记进下一批
+		pushes = 0;
+		firstPushAt = 0;
 		let pending: Line[];
 		try {
 			pending = await deps.store.pending(deps.session_id);
@@ -174,8 +179,6 @@ export function createSyncer(deps: SyncDeps): Syncer {
 			return false;
 		}
 		if (pending.length === 0) {
-			pushes = 0;
-			firstPushAt = 0;
 			emit();
 			return false;
 		}
@@ -207,8 +210,6 @@ export function createSyncer(deps: SyncDeps): Syncer {
 		if (rest.length === 0) {
 			st.failures = 0;
 			st.next_at = 0;
-			pushes = 0;
-			firstPushAt = 0;
 			emit();
 			// 在飞期间又来了句子：由 send() 的循环看 dirty 再跑一轮
 			return false;
@@ -230,7 +231,12 @@ export function createSyncer(deps: SyncDeps): Syncer {
 		push() {
 			if (stopped) return;
 			if (running) {
-				dirty = true; // 这一轮收尾后会再跑一轮
+				// ⭐ 2026-12-02：在飞期间来的句子也照「攒够 batchLines / 最多等 flushMs」算，**攒够了才**让这一轮
+				// 收尾后接着发。以前一律 dirty → 上一批一回来就立刻再发 → 句子快时每批只剩 1–3 句
+				// （12-01 一节 2548 句存成 911 个对象、中位 2 句/批 → runner 拉逐句超 Worker 子请求上限、没笔记）。
+				pushes += 1;
+				if (firstPushAt === 0) firstPushAt = clock.now();
+				if (pushes >= batchLines) dirty = true;
 				return;
 			}
 			if (st.next_at > clock.now()) return; // 退避中：重试定时器会一次补齐

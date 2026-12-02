@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, { _leaseForTests, _resetFastLlm, _resetRoutes, _resetCmdChat, _resetOpenCode } from "./src/handler.js";
+import { LINES_PAGE } from "./src/runner-routes.js";
 import { PassCore } from "./src/passes-core.js";
 import { QuotaCore } from "./src/quota-core.js";
 import { WebSessions } from "./src/web-session.js";
@@ -30,13 +31,18 @@ function memStorage() {
 }
 
 // 内存 R2：比 test-web-session 多一个 get（runner-routes 读产物要用），put 记流水（幂等判据用）。
+// gets 记 get 流水 —— 分页判据要数「一次调用发了多少子请求」（免费档 1000 上限，见 runner-routes.js LINES_PAGE）。
 function memR2() {
   const m = new Map();
   const puts = [];
+  const gets = [];
   return {
-    m, puts,
+    m, puts, gets,
     put: async (k, v) => { m.set(k, String(v)); puts.push(k); },
-    get: async (k) => (m.has(k) ? { body: m.get(k), text: async () => m.get(k), httpMetadata: {} } : null),
+    get: async (k) => {
+      gets.push(k);
+      return m.has(k) ? { body: m.get(k), text: async () => m.get(k), httpMetadata: {} } : null;
+    },
     delete: async (keys) => { for (const k of [].concat(keys)) m.delete(k); },
     list: async ({ prefix = "", limit = 1000, cursor } = {}) => {
       const all = [...m.keys()].filter((k) => k.startsWith(prefix)).sort();
@@ -264,6 +270,81 @@ test("R3 lines：多批合并 + after 过滤 + 升序 + 已删 410 + 课不存�
   const gone = await h.send(h.run(`/v1/runner/lines?hash=${hash}&session_id=${sid}&after=0`));
   assert.equal(gone.status, 410);
   assert.equal((await gone.json()).error, "session_deleted");
+});
+
+test("R3b lines 分页：一页只 get ≤LINES_PAGE、跟 cursor 拉完 = 全量去重升序、最后一页不带头", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const hash = await codeHashHex(code, 16);
+  const sid = await h.open(code);
+  const put = (lines) => h.send(h.web(`/v1/web/session/${sid}/lines`, { code, method: "PUT", body: { lines } }));
+  // 1203 个批对象（每批 1–3 句）+ 跨批重复 seq：免费档 1000 子请求上限的现场尺寸
+  // R2 list 按 key 字典序排，`lines-<seq>.json` 的字典序不是数字序 —— 跨页同 seq 由客户端后页覆盖，
+  // 所以重复的 seq 只要在不同批里就够。
+  const want = new Map();
+  let seq = 1;
+  for (let b = 0; b < 1203; b++) {
+    const n = 1 + (b % 3);
+    const lines = [];
+    for (let i = 0; i < n; i++) {
+      const row = L(seq, { en: `b${b}` });
+      lines.push(row);
+      want.set(seq, row);
+      seq++;
+    }
+    await put(lines);
+    if (b % 2 === 1) {          // 每两批重写一次上一批的最后一个 seq（同 seq 两个批对象）
+      const dup = L(seq - 1, { en: `dup${b}` });
+      await put([dup]);
+      want.set(seq - 1, dup);     // 后写的赢
+    }
+  }
+  const total = want.size;
+  assert.ok(total > LINES_PAGE * 2, `要跨多页才测得到分页（共 ${total} 个 seq）`);
+
+  // ① 单次请求：get 数 ≤ LINES_PAGE，且确实分页（带了 cursor）
+  h.env.WEB_DATA.gets.length = 0;
+  const p1 = await h.send(h.run(`/v1/runner/lines?hash=${hash}&session_id=${sid}&after=0`));
+  assert.equal(p1.status, 200);
+  const gets1 = h.env.WEB_DATA.gets.filter((k) => k.includes("/lines-")).length;
+  assert.ok(gets1 <= LINES_PAGE, `单次请求 get ${gets1} 次，不得超 ${LINES_PAGE}`);
+  const c1 = p1.headers.get("x-lines-cursor");
+  assert.ok(c1, "还有下一页 → 必带 X-Lines-Cursor");
+
+  // ② 跟 cursor 拉完，客户端式合并（后页覆盖）→ 等于全量
+  const merged = new Map();
+  const absorb = (text) => {
+    for (const x of text.trim().split("\n")) {
+      if (!x) continue;
+      const r = JSON.parse(x);
+      merged.set(r.seq, r);
+    }
+  };
+  absorb(await p1.text());
+  let cursor = c1;
+  let pages = 1;
+  let lastCursor = c1;
+  while (cursor) {
+    const p = await h.send(h.run(`/v1/runner/lines?hash=${hash}&session_id=${sid}&after=0&cursor=${encodeURIComponent(cursor)}`));
+    assert.equal(p.status, 200);
+    absorb(await p.text());
+    pages++;
+    cursor = p.headers.get("x-lines-cursor");
+    lastCursor = cursor;
+    assert.ok(pages < 200, "分页不收敛，疑似游标没前进");
+  }
+  assert.ok(pages >= 3, `真实分了 ${pages} 页`);
+  assert.equal(lastCursor, null, "③ 最后一页不带 X-Lines-Cursor");
+  const seqs = [...merged.keys()].sort((a, b) => a - b);
+  assert.equal(seqs.length, total, "合并后条数 = 全量去重");
+  assert.deepEqual(seqs, [...want.keys()].sort((a, b) => a - b), "seq 集合一致");
+  assert.equal(merged.get(seqs.at(-1)).en, want.get(seqs.at(-1)).en, "重复 seq 取后写的那批");
+  // 单页内部自己就是升序输出
+  const pageSeqs = (await (async () => {
+    const again = await h.send(h.run(`/v1/runner/lines?hash=${hash}&session_id=${sid}&after=0`));
+    return (await again.text()).trim().split("\n").map((x) => JSON.parse(x).seq);
+  })());
+  assert.deepEqual(pageSeqs, [...pageSeqs].sort((a, b) => a - b), "单页输出升序");
 });
 
 test("R4 summary：1 MiB+1 → 413、坏 JSON 400、课不在 404、成功 204 且浏览器能读回", async () => {

@@ -40,6 +40,9 @@
 	// ⭐ 2026-11-26：合盖 / 长时间切走回来后的确认弹窗 + 忘关网页的自动下课
 	let backAsk = $state<{ awayS: number; leftS: number } | null>(null);
 	let autoNote = $state('');
+	/** 小窗没开成的提示（几秒后自己消失）；浏览器偶尔拒开（12-01 线上 3 次 "no window"），字幕本身不受影响 */
+	let pipFail = $state('');
+	let pipFailTimer: ReturnType<typeof setTimeout> | undefined;
 	let autoEnd: AutoEnd | null = null;
 	let backAskTimer: ReturnType<typeof setTimeout> | null = null;
 	/** 离开回来该不该问（帧节拍喂、visibilitychange 结账） */
@@ -294,6 +297,12 @@
 						const text = h.session.rows.length + h.session.draftEn.length;
 						backJudge.frame(text, !!pipWin);
 						if (!autoEnd) return;
+						// 断网重连中没出字是**我们的**网络问题，不是人走了 / 下课了：不让它攒成「太久没新内容」自动下课（2026-12-02）
+						if (h.session.status === 'reconnecting') {
+							autoEnd.cancel();
+							if (autoNote && !autoNote.startsWith('今天的网页额度')) autoNote = '';
+							return;
+						}
 					const st = autoEnd.tick({
 							text,
 							// 置顶小窗开着 = 学生在盯小窗，主页面藏起来不算「人走了」（2026-11-30）
@@ -432,7 +441,26 @@
 		} catch {
 			/* 用默认 */
 		}
-		const w = await dpip.requestWindow(size);
+		let w: Window;
+		try {
+			w = await dpip.requestWindow(size);
+		} catch (e) {
+			// 浏览器拒开小窗：主页面字幕照常，告诉学生怎么办。
+			// 12-01 线上 3 次全是 "Internal error: no window"，UA 报 Chrome 132（正版 Chrome 早自动升到 15x）
+			// → 多半是带 Chromium 内核的国产 / 套壳浏览器：API 露出来了，但宿主没实现小窗（Electron / CEF / Tauri
+			// 社区同一报错，见 tauri#14411、cef#3685）。这种情况点几次都开不了，直接说换浏览器。
+			const msg = e instanceof Error ? e.message : String(e);
+			const host = /no window/i.test(msg);
+			pipFail = host
+				? '这个浏览器开不了小窗（字幕在这页照常出）。想用小窗请换 Chrome 或 Edge 打开'
+				: '小窗这次没打开，再点一次试试（字幕在这页照常出）';
+			live?.track('pip_fail', { err: msg.slice(0, 200), ua: navigator.userAgent.slice(0, 200) });
+			clearTimeout(pipFailTimer);
+			pipFailTimer = setTimeout(() => (pipFail = ''), 6000);
+			console.warn('pip requestWindow failed', e);
+			return;
+		}
+		live?.track('pip_open', {});
 		copyStyles(w.document);
 		w.document.title = `ClassLive · ${course}`;
 		// 焦点在小窗里时按键也要管用（M 标记、+/− 字号、P 收回）
@@ -679,6 +707,8 @@
 				</div>
 			{:else if autoNote}
 				<p class="banner" role="status">{autoNote}</p>
+			{:else if pipFail}
+				<p class="banner" role="status">{pipFail}</p>
 			{:else if micNote}
 				<p class="banner" role="status">{micNote}</p>
 			{:else if phase === 'live' && sess && sess.status !== 'listening' && sess.status !== 'starting' && sess.status !== 'ended'}
@@ -686,7 +716,7 @@
 					{#if (sess.status === 'reconnecting' || sess.status === 'error') && quotaOut()}
 						今天的网页额度用完了，识别已经停了。已经出来的字幕都存着，可以直接下课。
 					{:else}
-						{sess.status === 'silent' ? '6 秒没听到声音，检查一下麦克风' : sess.status === 'reconnecting' ? '网断了，正在重连…' : sess.message}
+						{sess.status === 'silent' ? '6 秒没听到声音，检查一下麦克风' : sess.status === 'reconnecting' ? '网断了，正在自动重连（字幕恢复后接着出，不用重开课）' : sess.message}
 					{/if}
 				</p>
 			{/if}

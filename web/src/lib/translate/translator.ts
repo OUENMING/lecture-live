@@ -7,6 +7,7 @@
 // 最多再试三次；用完预算就标「这句没译出」（`failed`），下一句照常，不卡队列（见 `BACKOFF_CAPS_MS`）。
 
 import { fillerZh } from './filler';
+import { createRepeatCache } from './repeat-cache';
 import type { TwoLineResult } from './format';
 import { TwoLineParser, looksLikeEcho } from './format';
 import type { PromptBuilder, TermConfig } from './prompt';
@@ -61,8 +62,8 @@ export interface TraceEvent {
 	kind: 'final' | 'draft';
 	seg: number;
 	attempt?: number;
-	/** ok / stale（草稿过期丢弃）/ empty / echo / error / aborted / prompt（拼请求失败）/ local（整句附和词，本地给中文，filler.ts） */
-	outcome: 'ok' | 'stale' | 'empty' | 'echo' | 'error' | 'aborted' | 'prompt' | 'local';
+	/** ok / stale（草稿过期丢弃）/ empty / echo / error / aborted / prompt（拼请求失败）/ local（整句附和词，本地给中文，filler.ts）/ cache（同一句以前译过，直接复用 repeat-cache） */
+	outcome: 'ok' | 'stale' | 'empty' | 'echo' | 'error' | 'aborted' | 'prompt' | 'local' | 'cache';
 	/** 封口 → 发出请求（定稿排队等了多久） */
 	wait_ms?: number;
 	/** 发出 → 第一个增量 */
@@ -144,6 +145,11 @@ export class Translator {
 	/** 最近一次送翻的草稿（段号 + 原文），用来去重 —— 桌面由 `draft_policy` 的触发判据挡在前面 */
 	#lastDraftSeg = -1;
 	#lastDraftEn = '';
+	/**
+	 * 短句译文缓存（repeat-cache.ts）：同一句话第二次进来时不发请求、不进前文窗口。
+	 * 2026-12-02：12-01 复读环 1809 句 "All right." 全去排队（p90 92 s）；掐流之外再把这层堵住。
+	 */
+	#repeat = createRepeatCache({ now: () => this.#now() });
 
 	constructor(deps: TranslatorDeps) {
 		this.#deps = deps;
@@ -175,6 +181,13 @@ export class Translator {
 		if (local !== null) {
 			this.#trace({ kind: 'final', seg, outcome: 'local', wait_ms: 0, first_ms: null, ms: 0 });
 			this.#deps.onFinal({ seg, zh: local, en, done: true, failed: false });
+			return Promise.resolve();
+		}
+		// 短句以前译过：同一句的译文就那一份，直接给（同样不排队、不进前文窗口）
+		const cached = this.#repeat.get(en);
+		if (cached !== null) {
+			this.#trace({ kind: 'final', seg, outcome: 'cache', wait_ms: 0, first_ms: null, ms: 0 });
+			this.#deps.onFinal({ seg, zh: cached, en, done: true, failed: false });
 			return Promise.resolve();
 		}
 		return new Promise<void>((resolve) => {
@@ -463,6 +476,8 @@ export class Translator {
 				if (looksLikeEcho(res.zh, job.en)) throw Object.assign(new Error('回显'), { aborted: false, outcome: 'echo' });
 				this.#recordFinal(job.seg, res.en);
 				this.#degraded = false;
+				// 译成功的短句存起来：下一句一样就不必再发请求（failed / 空译文不进，别把失败固化下来）
+				if (res.zh.trim()) this.#repeat.put(job.en, res.zh);
 				patch(res.zh, res.en, true);
 				trace('ok');
 				return;

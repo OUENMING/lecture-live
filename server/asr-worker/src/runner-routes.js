@@ -167,12 +167,25 @@ async function completeRoute(request, env) {
   return fin;
 }
 
-// 拉逐句：该课所有 `lines-<seq>.json` 批全列出来，合并、只留 seq>after、升序、同 seq 后写的批赢（去重）。
-// 课在不在 / 删没删问每码 DO（/state 的 404 / 410 语义正好复用）。
+// 一次请求最多 list 多少批（R2 list 的 limit）。**也是子请求预算的主项**：一页 = 1(DO /state) + 1(list) + ≤LINES_PAGE(get)，
+// 要稳稳待在免费档的 1000 以内。
+export const LINES_PAGE = 500;
+
+// 拉逐句：该课 `lines-<seq>.json` 批按 **cursor 分页** 列出来，本页的合并、只留 seq>after、升序、
+// 同 seq 后写的批赢（去重）。课在不在 / 删没删问每码 DO（/state 的 404 / 410 语义正好复用）。
+//
+// 2026-12-02 为什么分页：免费档 Worker 一次调用对 Cloudflare 服务（R2/KV/DO）最多 1000 个子请求
+// （developers.cloudflare.com/workers/platform/limits#subrequests），`[limits] subrequests` 只对付费档有效、
+// 调不高。以前一次请求 list 到底、把所有批都 get 一遍 —— 2026-12-01 那节 2947 句存了 ≥911 个批对象，
+// 一次调用炸「Too many API requests by single Worker invocation」（15 次），runner 三重试全失败、这课没笔记。
+// 现在**一次请求只处理一页**：1(DO)+1(list)+≤LINES_PAGE(get) ≈ 502，余量足够；还有下一页就在响应头回
+// `X-Lines-Cursor`，客户端拿它再发一次请求。跨页的同一 seq 由客户端合并（后到的页覆盖先到的 ——
+// 与原来「list 顺序后面的赢」同一语义）。
 async function linesRoute(env, url) {
   const hash = url.searchParams.get("hash") || "";
   const sid = url.searchParams.get("session_id") || "";
   const after = Number(url.searchParams.get("after") || 0);
+  const cursorIn = url.searchParams.get("cursor") || undefined;   // R2 list 的 cursor，原样透传
   if (!HASH_RE.test(hash) || !SESSION_ID_RE.test(sid) || !Number.isInteger(after) || after < 0) {
     return err("bad_body", 400);
   }
@@ -183,32 +196,31 @@ async function linesRoute(env, url) {
   if (st.status !== 200) return err("upstream", 502);
   await st.body?.cancel?.();
 
+  const page = await env.WEB_DATA.list({
+    prefix: `web/${hash}/sessions/${sid}/lines-`, limit: LINES_PAGE, cursor: cursorIn,
+  });
+  // OCR E1：一页也不少，串行 get 会超 runner 的 30 s → 每 16 个一组并行；get 回 null（刚被删）跳过
+  const texts = [];
+  for (let i = 0; i < page.objects.length; i += 16) {
+    texts.push(...await Promise.all(page.objects.slice(i, i + 16).map(async (o) => {
+      const obj = await env.WEB_DATA.get(o.key);
+      return obj ? obj.text() : "";
+    })));
+  }
   const rows = new Map();
-  let cursor;
-  do {
-    const page = await env.WEB_DATA.list({
-      prefix: `web/${hash}/sessions/${sid}/lines-`, limit: 1000, cursor,
-    });
-    // OCR E1：一节长课上千批，串行 get 会超 runner 的 30 s → 每 16 个一组并行；get 回 null（刚被删）跳过
-    const texts = [];
-    for (let i = 0; i < page.objects.length; i += 16) {
-      texts.push(...await Promise.all(page.objects.slice(i, i + 16).map(async (o) => {
-        const obj = await env.WEB_DATA.get(o.key);
-        return obj ? obj.text() : "";
-      })));
+  for (const text of texts) {
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      let row;
+      try { row = JSON.parse(line); } catch { continue; }
+      if (Number.isInteger(row.seq) && row.seq > after) rows.set(row.seq, row);
     }
-    for (const text of texts) {
-      for (const line of text.split("\n")) {
-        if (!line.trim()) continue;
-        let row;
-        try { row = JSON.parse(line); } catch { continue; }
-        if (Number.isInteger(row.seq) && row.seq > after) rows.set(row.seq, row);
-      }
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
+  }
   const nd = [...rows.keys()].sort((a, b) => a - b).map((k) => JSON.stringify(rows.get(k))).join("\n");
-  return new Response(nd ? `${nd}\n` : "", { status: 200, headers: { "content-type": "application/x-ndjson" } });
+  const headers = { "content-type": "application/x-ndjson" };
+  // 还有下一页才带这个头；不带 = 客户端可以停了（没有它就一直翻，会死循环）
+  if (page.truncated && page.cursor) headers["x-lines-cursor"] = String(page.cursor);
+  return new Response(nd ? `${nd}\n` : "", { status: 200, headers });
 }
 
 // 写实时总结（W24 调）：≤ 1 MiB 的 JSON 原文落 R2。课不在 404、已删 410（防「删了又长回来」）。

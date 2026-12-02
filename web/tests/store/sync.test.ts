@@ -300,7 +300,9 @@ test('在飞时再 push 不会并发发两批（同 seq 不重复提交）', asy
 	release!();
 	await settle();
 	assert.deepEqual(seen[0], [1, 2]);
-	// 在飞期间到达的第 3 句随后补上，且只发一次
+	// 在飞期间到达的第 3 句没攒够一批：不立刻发（2026-12-02 前会立刻发 → 批越切越碎），等 flushMs 到点补上，且只发一次
+	assert.equal(seen.length, 1, '没攒够一批不该立刻接着发');
+	await clk.advance(5000);
 	assert.deepEqual(seen[1], [3]);
 	assert.equal(seen.length, 2);
 	assert.deepEqual(await store.pending('s_a'), []);
@@ -446,4 +448,34 @@ test('并发 push（在 pending() 还没回来时连推 100 次）也只有一�
 	assert.equal(peak, 1, `同一时刻在飞的批次应 ≤1，实际峰值 ${peak}`);
 	assert.ok(puts <= 3, `100 句按 50 一批应 ≤3 个 PUT，实际 ${puts}`);
 	assert.deepEqual(await base.pending('s_a'), []);
+});
+
+test('句子源源不断、每批在飞时：批不被切碎（2026-12-02：12-01 一节课中位 2 句/批）', async () => {
+	const store = memoryStore({ now: () => 0 });
+	const clk = fakeClock();
+	const seen: number[][] = [];
+	const sync = createSyncer({
+		store,
+		putLines: async (_id, lines) => {
+			seen.push(lines.map((l) => l.seq));
+			// 每批在路上 800 ms（12-01 CN→HKG→DO→R2 量级），期间句子照来
+			await new Promise<void>((r) => clk.clock.setTimer(800, r));
+			return { acked_seq: lines[lines.length - 1].seq };
+		},
+		session_id: 's_a',
+		clock: clk.clock,
+		params: { batchLines: 10, flushMs: 5000 }
+	});
+	// 每 300 ms 来一句，共 60 句
+	for (let s = 1; s <= 60; s++) {
+		await store.append(line('s_a', s));
+		sync.push();
+		await settle();
+		await clk.advance(300);
+	}
+	await clk.advance(6000);
+	assert.deepEqual(await store.pending('s_a'), []);
+	const sizes = seen.map((b) => b.length);
+	assert.ok(sizes.length <= 7, `60 句最多 7 批，实际 ${sizes.length} 批：${sizes.join(',')}`);
+	assert.ok(sizes.every((n) => n >= 5), `每批不少于 5 句：${sizes.join(',')}`);
 });

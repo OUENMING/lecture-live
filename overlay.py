@@ -2107,7 +2107,7 @@ class Overlay:
             self._mi_diar.setState_(0)
             self._mi_diar.setToolTip_(
                 "开：换人说话时字幕标出 A / B。\n"
-                "教室吵的时候，开着会冒出老师没说的「Okay」「Yeah」，平时建议关着。\n"
+                "可能会随机生成一些词语，平时建议关闭，按需开启。\n"
                 "切换时识别重连一下（约 1 秒）；只管这一节，默认值在「设置」里。")
             menu.addItem_(self._mi_diar)
             menu.addItem_(NSMenuItem.separatorItem())

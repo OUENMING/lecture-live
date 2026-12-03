@@ -448,6 +448,9 @@ ClassLive.app/Contents/MacOS/python scripts/cl_admin.py route --reset         # 
 
 ## 10. 公开的账（没做完的，别假装做完了）
 
+- ⭐⭐⭐ **2026-12-03：桌面 3.15.0 + 网页 1.3.0 已发 —— 遗留见 `docs/HANDOFF-20261203-3.15.0-web-1.3.0.md` §6**：
+  R2 `web/` 前缀未配 30 天删（页面写了 30 天）· 网页 H46 / H53 下一版 · H48 / H87 / H90 未修 · `test_panel.py` 存活对象用例。
+
 - ⭐⭐⭐ **2026-10-11：定稿上云调研 + R1 翻译空窗 —— 先读 `docs/HANDOFF-20261011-cloud-asr-r1.md`**。
   R1（草稿译文触发 `novel` / 独立线程 `draft_translate.py` / 草稿上下文 / carry 只看最后一句 / 硬切找低谷）
   **代码完成、测试全绿、未提交**；3.8.10 与 3.8.11 都**还没发**（Owen：先攒）。下一件：G（❓ 一句话点拨）→ R2 上云 → R3 Nemotron。

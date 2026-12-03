@@ -2017,7 +2017,7 @@ def review(entries: list, *, chat, domain: str = "", materials=None,
         m_block = snippets_block(hits)
         # ⚠️ 3.10.6：次数保持 3（截断 / 去骨架两条兜底都要），真正的刹车是
         #    `NOTE_DEADLINE_S`（每次调用）与 `REVIEW_TOTAL_BUDGET_S`（整段）。
-        #    单块最坏 4.5 分钟，整段最多 5 分钟 —— 原来单块就能拖 15 分钟。
+        #    现在（11-30 起 150 s / 600 s）单块最坏约 7.5 分钟、整段最多 10 分钟 —— 原来单块就能拖 15 分钟。
         tries = [(ex_base + sk_block, max_tokens),
                  (ex_base + sk_block, int(max_tokens * 1.5)),
                  (ex_base, int(max_tokens * 1.5))]

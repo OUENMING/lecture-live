@@ -911,12 +911,14 @@ def resume_pending_notes(sessions_dir, *, online=None, rebuild=None, log=None,
     ## 判据（顺序即优先级）
 
     1. 只认 `steps.note == "pending"` 的 journal（`done` / `failed` 都不再碰）。
-    2. `note_file` 记着落点、而那份文件**在** -> 直接记 `done`（只是没来得及记）。
-    3. 同日同课已有一份**不早于**会话文件的笔记 -> 记 `done` 跳过（保守判据，
+    2. journal 里的 `pid` **还活着**（含就是本进程）-> 这节**还在上**，跳过、
+       **不动 journal**（见 `for` 循环里那段注：开课先写 journal、补笔记在后台）。
+    3. `note_file` 记着落点、而那份文件**在** -> 直接记 `done`（只是没来得及记）。
+    4. 同日同课已有一份**不早于**会话文件的笔记 -> 记 `done` 跳过（保守判据，
        见 `_note_looks_written`）。
-    4. 不在线（`net_type()=="none"`）-> **什么都不记**，下次启动再说
+    5. 不在线（`net_type()=="none"`）-> **什么都不记**，下次启动再说
        （探不到 = `None` 当在线 —— 试一次，失败也只是记一笔）。
-    5. 在线 -> 后台补（`rebuild`，默认 `rebuild_note_for`）；成功记 `done` +
+    6. 在线 -> 后台补（`rebuild`，默认 `rebuild_note_for`）；成功记 `done` +
        `note_file`，失败记 `failed` —— **每节一次**，不重试（免得每次开课都白跑）。
     ⚠️ 永不抛：它跑在开机那条路上（`recover_pending` 的邻居）。
     """
@@ -950,6 +952,24 @@ def resume_pending_notes(sessions_dir, *, online=None, rebuild=None, log=None,
             j = _tm.journal_read(mk)
             steps = j.get("steps") or {}
             if steps.get("note") != "pending":
+                continue
+            # ⭐⭐ **还活着的那一节不算残局**（2026-11-18 起的真缺陷）：测试模式开课
+            #    时**先**写 `<stem>.pending.json`（`steps.note=pending` + `pid`，
+            #    见 `testmode.TestSession.__init__`），而调用方
+            #    （`main` 的 `_resume_notes_bg`）是**后台线程** —— 于是本节自己的
+            #    journal 被当成「上次没写成笔记的残局」，拿半截 / 空的 `.md` 去
+            #    `rebuild` → 失败 → 记 `failed` → 本节真崩了以后**再也不会补**
+            #    （日志里那行「⚠ <stem>.md 的笔记没补成」）。
+            #    ⚠️ 判据是 journal 里的 `pid`：等于本进程、或那个 pid 还活着
+            #       （`PermissionError` 也算活）→ 跳过、**不改 journal** ——
+            #       本节收尾还要往这份 journal 里写呢。
+            #    ⚠️ `pid` 缺失 / 非法 → 老版本写的 journal，按原逻辑走。
+            #    ⚠️ 已知残余风险：pid 被系统**复用**给另一个活进程 → 这一格会被
+            #       误判成「还在上」而不补（日志里看得见「这节还在上 —— 不补」）。
+            if _nj.pid_alive(j.get("pid")):
+                out["found"] += 1
+                out["skipped"] += 1
+                _say(f"· {stem}：这节还在上 —— 不补")
                 continue
             # ⭐ 3.11：后台 worker 正在生成这一节 → **不许补第二份**（§12 第 2 条）。
             #    判活看心跳 + pid，不是「跑了多久」—— 实测最长 15:49。
@@ -2014,12 +2034,17 @@ def _maybe_notice_update() -> dict | None:
         return None                                 # 提示而已, 任何失败都静默
 
 
-#: 收尾等待的**兜底上限**（秒）。43 分钟的课转码正常约 21 秒 → 600s 是 20 倍余量。
+#: 收尾等待的**兜底上限**（秒）。43 分钟的课转码正常约 21 秒 → 旧值 600 s 是转码的 20 倍余量（12-03 起 1200，见下）。
 #: ⚠️ 为什么必须有（2026-10-07 独立复核指出）：把"窗口一关就秒退、把后台的活丢下"
 #:    修好之后，换来了一个**新**风险 —— 窗口已经关了时 `spin_until` 只等 `until()`，
 #:    万一后台那步卡住（`_to_opus` 每段 180s 超时、而段数不限），进程**永不退出**，
 #:    且**没有界面可点**。宁可超时后报一声、也不许挂死。
-SPIN_MAX_S = 600.0
+#: ⭐ 2026-12-03（OCR 审查）：600 → 1200。11-30 笔记复习层整段预算抬到 600 s（`note_v2.REVIEW_TOTAL_BUDGET_S`），
+#:    恰好等于旧上限 —— 进程内收尾路径（`CLASSLIVE_NOTE_WORKER=0` / 后台 worker 起不来的回退）前面还有
+#:    精修 / 碎句合并 / 补译，后面还有 align / verify / overview，一旦超过 600 s 就「不再等」放行，
+#:    进程退出时把写笔记的 daemon 线程掐断（盘上只剩基础版、界面却报收尾结束）。
+#:    1200 = 实测最坏收尾 15:49 再留余量（同 `_resume_notes_bg` 里 join 的 20 min）。
+SPIN_MAX_S = 1200.0
 
 
 def spin_until(until, tick, ui_gone, *, max_wait_s: float = SPIN_MAX_S) -> None:

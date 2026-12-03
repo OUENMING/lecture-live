@@ -41,7 +41,7 @@ SESSIONS = Path(__file__).with_name("sessions")
 NOTE_EFFORT = "low"
 #: ⭐ 3.10.6：笔记链每次调用的**硬墙钟上限**。原来吃 `llm_client` 的默认 300 秒，
 #:    而 `note_v2.one()` 还会重试 2 次（共 3 次尝试）—— 单块最坏 15 分钟，
-#:    整段复习层能拖到十几分钟。现在单块最坏 4.5 分钟，整段还有 5 分钟总预算。
+#:    整段复习层能拖到十几分钟。现在（11-30 起）单块最坏约 7.5 分钟（150 s × 3），整段有 10 分钟总预算（`note_v2.REVIEW_TOTAL_BUDGET_S`）。
 #:    ⚠️ 只给课后笔记这三条出口（review/align/overview/repair/verify 都走它们）；
 #:       翻译 / 实时摘要仍是原来的超时，别顺手改。
 #: ⭐ 2026-11-30：90 → 150。Worker 对大预算笔记调用改成等 CommandCode 75 s（它非流式、写完才回头，

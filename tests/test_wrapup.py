@@ -30,6 +30,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
+import _rootstate  # noqa: E402,F401  仓库根个人状态文件改落临时目录（必须在项目模块之前）
 
 import main                                                        # noqa: E402
 import obsidian_writer as ow                                       # noqa: E402
@@ -856,6 +857,23 @@ def _journal_fixture(d, stem, *, note="pending", note_file="", h1="# ECON10790 �
     return sess, mk
 
 
+def _journal_pid(mk, pid) -> None:
+    """往残局 journal 里塞一个 `pid`（真实 `TestSession` 开录时就这么写）。"""
+    import json
+    p = pathlib.Path(mk)
+    j = json.loads(p.read_text(encoding="utf-8"))
+    j["pid"] = pid
+    p.write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8")
+
+
+def _dead_pid() -> int:
+    """起一个子进程、等它退出，拿那个**已经死了**的 pid（不是编的）。"""
+    import subprocess
+    pr = subprocess.Popen([sys.executable, "-c", "pass"])
+    pr.wait()
+    return pr.pid
+
+
 def _journal_steps(mk) -> dict:
     import json
     return (json.loads(pathlib.Path(mk).read_text(encoding="utf-8")).get("steps") or {})
@@ -1089,6 +1107,68 @@ def t_session_course_date():
         pathlib.Path("2026-10-14_160000_ECON10740.md"), "（没有抬头）") == (
             "ECON10740", "2026-10-14")
     assert main._session_course_date(pathlib.Path("x.md"), "hello") == ("", "")
+
+
+@case("⭐⭐ journal 里 pid 是**本进程** -> 这节还在上，不补、不动 journal")
+def t_note_resume_self_pid():
+    """⚠️⚠️ 真缺陷（11-18 起每节开课都报「笔记没补成」）：测试模式开课**先**写
+    `<stem>.pending.json`（steps.note=pending + pid），后台 `_resume_notes_bg`
+    后跑 → 把**正在上的这一节**当成上次的残局，拿空 `.md` 去 rebuild → 记 failed
+    → 本节崩溃后下次启动**再也不补笔记**。
+    改坏：去掉 `pid` 那条判活 -> 这条红（attempted=1、journal 变 failed）。"""
+    with tempfile.TemporaryDirectory() as d:
+        _sess, mk = _journal_fixture(d, "2026-11-20_100000_ECON10790")
+        _journal_pid(mk, os.getpid())
+        calls = []
+        _ths: list = []
+        r = main.resume_pending_notes(
+            d, online=lambda: True, jobs_root=d, threads=_ths,
+            rebuild=lambda *a, **k: (calls.append(1), {"ok": True})[1])
+        # ⚠️ 先把后台线程等完再断言 —— 不然它落笔会撞上临时目录清理（红得看不清）。
+        for _t in _ths:
+            _t.join(5)
+        note_step = _journal_steps(mk).get("note")
+    assert r["found"] == 1 and r["skipped"] == 1, r
+    assert r["attempted"] == 0 and not calls, (r, calls)
+    assert note_step == "pending", note_step
+
+
+@case("⭐⭐ journal 里 pid 已退出 -> 照常补（那是真的残局）")
+def t_note_resume_dead_pid():
+    with tempfile.TemporaryDirectory() as d:
+        _sess, mk = _journal_fixture(d, "2026-11-20_110000_ECON10790")
+        _journal_pid(mk, _dead_pid())
+        out_note = pathlib.Path(d) / "Lectures" / "2026-11-20_110000_ECON10790.md"
+        out_note.parent.mkdir()
+        calls = []
+
+        def _fake_rebuild(sess, *, log=None, **k):
+            calls.append(str(sess))
+            out_note.write_text("note", encoding="utf-8")
+            return {"ok": True, "note": str(out_note), "error": ""}
+
+        _ths: list = []
+        r = main.resume_pending_notes(d, online=lambda: True, rebuild=_fake_rebuild,
+                                      jobs_root=d, threads=_ths)
+        for _t in _ths:
+            _t.join(5)
+        assert r["attempted"] == 1 and calls, (r, calls)
+        _wait(lambda: _journal_steps(mk).get("note") == "done")
+        assert _journal_steps(mk)["note"] == "done", _journal_steps(mk)
+
+
+@case("⭐ journal 里没有 pid（老版本写的）-> 按原逻辑照常补")
+def t_note_resume_no_pid():
+    with tempfile.TemporaryDirectory() as d:
+        _sess, mk = _journal_fixture(d, "2026-11-20_120000_ECON10790")
+        _ths: list = []
+        r = main.resume_pending_notes(
+            d, online=lambda: True, jobs_root=d, threads=_ths,
+            rebuild=lambda *a, **k: {"ok": False, "error": "x"})
+        for _t in _ths:
+            _t.join(5)
+        assert r["attempted"] == 1, r
+        _wait(lambda: _journal_steps(mk).get("note") == "failed")
 
 
 @case("⭐ 开机那条路真的接了 `resume_pending_notes`（且失败不挡开课）")

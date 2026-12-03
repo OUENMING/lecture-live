@@ -201,7 +201,9 @@ WINDOW_STYLE = "titled"
 
 # 尺寸记忆。与 .course / .deepseek_key 同级同风格(各自模块管自己的小文件)。
 # 读不到/写不进一律 fail-soft —— 缩放是便利功能, 不能因为它让课上崩。
-WINDOW_STATE_FILE = pathlib.Path(__file__).with_name(".window")
+import paths as _paths                              # noqa: E402
+# ⚠️ 走 `paths.install_state`：测试设 `CLASSLIVE_INSTALL_STATE_DIR` 就不碰真 `.window`（2026-12-03）。
+WINDOW_STATE_FILE = _paths.install_state(".window", pathlib.Path(__file__).parent)
 
 
 def _lines_for_width(w: float) -> int:

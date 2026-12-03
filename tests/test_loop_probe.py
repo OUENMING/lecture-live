@@ -12,6 +12,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import _rootstate  # noqa: E402,F401  仓库根个人状态文件改落临时目录（必须在项目模块之前）
 import testmode as tm                                      # noqa: E402
 
 PH = (0.01, 0.0, 0.02, 0.0, 0.0, 0.5)

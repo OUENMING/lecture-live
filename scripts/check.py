@@ -144,6 +144,17 @@ def snapshot() -> dict:
     # ⚠️ `.update-seen` / `.update-skip` 也被 `.gitignore` 挡着，而它们决定「已更新到 X」卡弹不弹。
     #    2026-11-20 发 3.13.0 时 test_entry_panel 把真 `.update-seen` 写成新版本 → 作者本机那张卡被测试吃掉。
     #    记**内容**（不是字节数：3.12.2 → 3.13.0 长度一样）。
+    # ⚠️ 2026-12-03：`.window`（作者拖好的字幕窗尺寸）/ `.course` / `.test-mode` / `.draft-engine`
+    #    也是被 `.gitignore` 挡着的个人状态，测试曾真写过 `.window` 与 `.course` 而这里看不见。
+    #    记**内容 + mtime**（写回同样的值也算写过：那一刻 App 读到的就是测试值）。
+    #    ⚠️ 真 App 同时开着时它自己也会写 `.window`（关窗）/ `.course`（开课）—— 那种红要人看一眼。
+    for _rel in (".window", ".course", ".test-mode", ".draft-engine"):
+        _f = ROOT / _rel
+        if _f.exists():
+            try:
+                snap[f"根目录/{_rel}"] = {(_f.read_text(encoding="utf-8").strip(), _f.stat().st_mtime_ns): 0}
+            except OSError:
+                pass
     for _rel in (".update-seen", ".update-skip"):
         _f = ROOT / _rel
         if _f.exists():
@@ -189,9 +200,13 @@ def snapshot_diff(a: dict, b: dict) -> list[str]:
 def run_test(path: pathlib.Path, home: pathlib.Path) -> tuple:
     # `CLASSLIVE_NOTE_MERGE=0`：收尾的碎句合并会联网（每句一请求），带假 key 的收尾用例不该真发出去；
     #  测它的 `tests/test_note_merge.py` 自己注入 chat 替身、不看这个开关。
+    # `CLASSLIVE_INSTALL_STATE_DIR`：仓库根的 `.window` / `.course` / `.test-mode` / `.draft-engine`
+    #  改落隔离 HOME 里（`paths.install_state`，2026-12-03：24 个测试真写过作者的 `.window`）。
     env = dict(os.environ, HOME=str(home), CLASSLIVE_UPLOAD="0",
                CLASSLIVE_NO_AUTO_UPDATE="1", CLASSLIVE_NOTE_MERGE="0",
+               CLASSLIVE_INSTALL_STATE_DIR=str(home / "install-state"),
                PYTHONDONTWRITEBYTECODE="1")
+    (home / "install-state").mkdir(exist_ok=True)
     t = time.monotonic()
     p = subprocess.Popen([str(PY), str(path)], cwd=ROOT, env=env, text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

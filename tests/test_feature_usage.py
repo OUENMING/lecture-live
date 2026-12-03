@@ -29,6 +29,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import _rootstate  # noqa: E402,F401  仓库根个人状态文件改落临时目录（必须在项目模块之前）
 os.environ.setdefault("CLASSLIVE_UPLOAD", "0")     # 保险：这个文件任何路径都不该上传
 
 import feature_usage as FU                                          # noqa: E402

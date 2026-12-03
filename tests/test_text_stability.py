@@ -33,6 +33,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
+import _rootstate  # noqa: E402,F401  仓库根个人状态文件改落临时目录（必须在项目模块之前）
 
 import motion                                                         # noqa: E402
 import text_diff                                                      # noqa: E402

@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 
+import _rootstate  # noqa: E402,F401  仓库根个人状态文件改落临时目录；子进程经环境变量继承
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 CHILD = r"""

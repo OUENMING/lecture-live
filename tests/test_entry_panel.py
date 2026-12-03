@@ -31,6 +31,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
+import _rootstate  # noqa: E402,F401  仓库根个人状态文件改落临时目录（必须在项目模块之前）
 
 import courses                                                     # noqa: E402
 import entry_panel as E                                            # noqa: E402
@@ -503,8 +504,9 @@ def main() -> int:
     #    混在一起的话，要么违背用户意图（他取消了还录课），要么录不了课
     #    （正是作者拍第 1 条时要防的那件事）。
     #
-    # ⚠️ 它会写**真的 `.course`**（`entry_launch.CFG`），所以按仓库「测试必须隔离写端」
-    #    的规矩**先备份、跑完逐字还原**。同 `test_panel.py` 对 `.window` 的做法。
+    # ⚠️ 它会写 `.course`（`entry_launch.CFG`）。2026-12-03 起 `CFG` 经 `_rootstate`
+    #    落在临时目录（以前写的是**真** `.course` 再还原 —— 中途被杀 / 同时开着 App 就录到
+    #    `ZZTEST` 名下）。下面的备份还原留着当第二道保险。
     import entry_launch
     import entry_panel as _EP
 

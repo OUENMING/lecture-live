@@ -36,6 +36,7 @@ import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
+import _rootstate  # noqa: E402,F401  仓库根个人状态文件改落临时目录（必须在项目模块之前）
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -263,12 +264,12 @@ class _WinCase(unittest.TestCase):
         from AppKit import NSApplication, NSApplicationActivationPolicyAccessory
         NSApplication.sharedApplication().setActivationPolicy_(
             NSApplicationActivationPolicyAccessory)
-        f = HERE / ".window"
+        f = pathlib.Path(_rootstate.DIR) / ".window"  # 2026-12-03：真 .window 不再碰（见 _rootstate）
         cls._saved = f.read_bytes() if f.exists() else None
 
     @classmethod
     def tearDownClass(cls):
-        f = HERE / ".window"
+        f = pathlib.Path(_rootstate.DIR) / ".window"  # 2026-12-03：真 .window 不再碰（见 _rootstate）
         if cls._saved is not None:
             f.write_bytes(cls._saved)
         elif f.exists():

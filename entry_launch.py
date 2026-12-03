@@ -63,13 +63,15 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 PICKED, CANCELLED, UNAVAILABLE, NO_COURSES, UNSAVED, RESTART = 0, 1, 2, 3, 4, 5
-CFG = HERE / ".course"
+import paths as _paths                              # noqa: E402
+# ⚠️ 这一族都走 `paths.install_state`（测试隔离接缝，2026-12-03）；默认仍是 `HERE / 名字`。
+CFG = _paths.install_state(".course", HERE)
 #: 测试模式的开关（2026-09-30）。**旁路文件**，与 `.course` 同一族
 #: （`paths.py` 文件头那张表里的"旧"档：住在安装目录、代码旁边），
 #: 内容就是 `1` / `0`，不带换行。⚠️ `cl` 读它 → 给 `main.py` 加 `--test-mode`
 #: （**只加在会录一节真课的那几条路上**；`cl file` 回放不算，见 `cl` 里那段）。
 #: ⚠️ 它在 `.gitignore` 里（个人状态，不入库）—— 加新旁路文件时别忘了一起加。
-TESTMODE_CFG = HERE / ".test-mode"
+TESTMODE_CFG = _paths.install_state(".test-mode", HERE)
 
 
 def read_test_mode(path=None) -> bool:
@@ -104,7 +106,7 @@ def write_test_mode(on: bool, path=None) -> bool:
 
 #: 本地草稿识别（Nemotron）的开关 —— `cl` 读它导出 `CLASSLIVE_DRAFT_ENGINE`（见 `cl` 里那段）。
 #: 内容 `auto` / `off`；没有这个文件 = `auto`。2026-11-30 起设置窗里有开关（原来只能手写文件）。
-DRAFT_CFG = HERE / ".draft-engine"
+DRAFT_CFG = _paths.install_state(".draft-engine", HERE)
 
 
 def read_draft_on(path=None) -> bool:

@@ -37,6 +37,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
+import _rootstate  # noqa: E402,F401  仓库根个人状态文件改落临时目录（必须在项目模块之前）
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -260,7 +261,7 @@ def render_hash(window) -> str:
 @contextlib.contextmanager
 def restore_window_file():
     """隔离 overlay 的写端：`.window` 跑完必须还原。"""
-    f = HERE / ".window"
+    f = pathlib.Path(_rootstate.DIR) / ".window"  # 2026-12-03：真 .window 不再碰（见 _rootstate）
     saved = f.read_bytes() if f.exists() else None
     try:
         yield

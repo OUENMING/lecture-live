@@ -38,7 +38,29 @@ P3 就会成为**又一批**各自算路径的地方 —— `CLAUDE.md` 对同�
 """
 from __future__ import annotations
 
+import os
 import pathlib
+
+
+#: 测试接缝（2026-12-03）：设了它，仓库根那几份个人状态文件（`.window` / `.course` /
+#: `.test-mode` / `.draft-engine`）就改落到这个目录（`.update-seen` / `.update-skip` 不在内，
+#: `check.py` 的写端快照按内容盯着它们）。**只给测试用** ——
+#: `scripts/check.py` 给每个测试子进程设、`tests/_rootstate.py` 在直接跑单个测试时设。
+#: 起因：24 个测试文件真的构造 `Overlay()`，收尾 `_save_window_state` 写的是**真** `.window`
+#: （作者拖好的字幕窗尺寸被测试覆盖）；`test_entry_panel` 写真 `.course` 再还原，
+#: 中途被杀或同时开着 App 就会录到 `ZZTEST` 名下。`check.py` 的写端判据原来看不见这几份。
+INSTALL_STATE_ENV = "CLASSLIVE_INSTALL_STATE_DIR"
+
+
+def install_state(name: str, here) -> pathlib.Path:
+    """安装目录旁的旧档状态文件（`paths.py` 文件头那张表的「旧」档）：默认 `<here>/<name>`。
+
+    ⚠️ **在 import 时求值**的常量（`overlay.WINDOW_STATE_FILE`、`entry_launch.CFG` …）也走这里，
+       所以测试必须在 import 这些模块**之前**设好环境变量（`tests/_rootstate.py` 就是干这个的）。
+    ⚠️ `cl`（shell）直接读安装目录的 `.course`，不认这个变量 —— 它只管 Python 这一侧的测试隔离。
+    """
+    d = os.environ.get(INSTALL_STATE_ENV, "").strip()
+    return (pathlib.Path(d) if d else pathlib.Path(here)) / name
 
 STATE_ROOT = pathlib.Path.home() / ".classlive"
 

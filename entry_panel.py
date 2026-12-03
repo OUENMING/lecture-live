@@ -49,7 +49,7 @@ import timetable as T
 import uitokens
 
 #: 本地草稿识别开关文件（`cl` 读它；与 `entry_launch.DRAFT_CFG` 同一个）。模块级 = 测试能换成临时路径。
-DRAFT_CFG = pathlib.Path(__file__).resolve().parent / ".draft-engine"
+DRAFT_CFG = paths.install_state(".draft-engine", pathlib.Path(__file__).resolve().parent)
 
 
 def _draft_read() -> bool:

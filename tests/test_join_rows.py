@@ -175,7 +175,7 @@ class 接线(unittest.TestCase):
         cls.sa = (ROOT / "stream_asr.py").read_text(encoding="utf-8")
 
     def test_收线程把端点报出来(self):
-        self.assertIn('self._events.put(("end", None))', self.sa)
+        self.assertIn('put(("end", None))', self.sa)   # 收线程经 put()（带连接代号）入队
         self.assertIn('elif kind == "end":', self.sa)
 
     def test_main_转给悬浮窗并记日志(self):

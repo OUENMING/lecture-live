@@ -137,6 +137,7 @@ EXTRACT_SLICE = Slice("extract.py", "extract.py", (
     "_MAX_XML_BYTES",
     "_pptx_blocks",
     "_docx_blocks",
+    "_w_children",
     "_w_para",
     "_w_paras",
     "_parse",

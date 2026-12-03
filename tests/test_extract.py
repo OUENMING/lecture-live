@@ -339,6 +339,45 @@ def main() -> int:
               re_.status == "unreadable" and "EXPANDED" not in "".join(b.text for b in re_.blocks),
               f"{re_.status} {re_.error[:60]}")
 
+        print("\n10c. ⭐ 内容控件（w:sdt）里的表格行 / 正文不许丢（2026-12-03 OCR 审查）")
+        # ⚠️ Word「重复节」把 `<w:tr>` 包在 `w:sdt/w:sdtContent` 里；10a 改成 `findall` 后裸取直接子节点
+        #    会把这些行静默丢掉。正文层的 sdt（块级内容控件）以前就一直被跳过。
+        # ⚠️ 变异验证：`_w_children` 换回裸 `findall` / `for el in body` -> 这条红。
+        sdt = tmp / "sdt.docx"
+        with zipfile.ZipFile(sdt, "w") as z:
+            z.writestr("word/document.xml", f"""<?xml version="1.0"?>
+<w:document xmlns:w="{W}"><w:body>
+<w:sdt><w:sdtContent><w:p><w:r><w:t>BODY-IN-SDT</w:t></w:r></w:p></w:sdtContent></w:sdt>
+<w:tbl>
+<w:tr><w:tc><w:p><w:r><w:t>ROW-PLAIN</w:t></w:r></w:p></w:tc></w:tr>
+<w:sdt><w:sdtContent><w:tr><w:tc><w:p><w:r><w:t>ROW-IN-SDT</w:t></w:r></w:p></w:tc>
+<w:sdt><w:sdtContent><w:tc><w:p><w:r><w:t>CELL-IN-SDT</w:t></w:r></w:p></w:tc></w:sdtContent></w:sdt>
+</w:tr></w:sdtContent></w:sdt>
+</w:tbl></w:body></w:document>""".encode())
+        _sb = extract.extract(sdt).blocks
+        _st = [b.text for b in _sb if b.kind == "table"]
+        check("⭐ sdt 里的表格行与单元格都抽到、各只一次",
+              _st == ["ROW-PLAIN", "ROW-IN-SDT | CELL-IN-SDT"], f"块={_st!r}")
+        check("⭐ 正文层 sdt 里的段落抽到",
+              any(b.text == "BODY-IN-SDT" and b.kind == "body" for b in _sb),
+              f"{[(b.kind, b.text) for b in _sb]!r}")
+
+        print("\n10d. ⭐ UTF-16 编码的实体炸弹也要拒收（2026-12-03 OCR 审查）")
+        # ⚠️ 实测：带 BOM 的 UTF-16 里 `<!DOCTYPE` 字节间夹 NUL，按字节 `in` 判不中，expat 照样展开实体。
+        # ⚠️ 变异验证：去掉 `_parse` 里的 UTF-16 分支 -> 这条红（抽出 AAAA…）。
+        _x16 = ('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE r [<!ENTITY a "AAAA">'
+                '<!ENTITY b "&a;&a;&a;">]><r>&b;</r>').encode("utf-16")
+        try:
+            _r16 = extract._parse(_x16)
+            check("UTF-16 带 DTD 的 XML 被 _parse 拒收", False, f"没抛，展开成 {(_r16.text or '')[:20]!r}")
+        except ValueError as e:
+            check("UTF-16 带 DTD 的 XML 被 _parse 拒收", "DTD" in str(e) or "实体" in str(e) or "编码" in str(e), str(e)[:60])
+        _ok16 = ('<?xml version="1.0" encoding="UTF-16"?><r>ok</r>').encode("utf-16")
+        try:
+            check("⚠️ 正常 UTF-16 XML 仍能解析", extract._parse(_ok16).text == "ok")
+        except Exception as e:                                        # noqa: BLE001
+            check("⚠️ 正常 UTF-16 XML 仍能解析", False, f"{type(e).__name__}: {e}")
+
         print("\n11. expand()：文件夹取一层（拖拽落点用）")
         d = tmp / "mats" / "sub"
         d.mkdir(parents=True)

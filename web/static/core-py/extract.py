@@ -164,7 +164,7 @@ def _docx_blocks(path: pathlib.Path, ocr: bool, on_progress, max_pages=None):
     #    这里能便宜地保序，就保。
     blocks: list = []
     seen = 0
-    for el in body:
+    for el in _w_children(body, _NS_W + "p", _NS_W + "tbl"):
         if el.tag == _NS_W + "p":
             seen += 1
             t = _w_para(el)
@@ -177,8 +177,10 @@ def _docx_blocks(path: pathlib.Path, ocr: bool, on_progress, max_pages=None):
             #    `iter`，与 pptx 分支（2026-09-28 那条教训）同一个 bug：嵌套表格的行 / 单元格
             #    会被外层再数一遍，同一段文字进两个块（去处是术语候选池，会被重复加权）。
             #    内容不会因此丢：内层表格的段落仍在外层单元格的 `_w_paras(tc)` 里（那个是故意递归的）。
-            for tr in el.findall(_NS_W + "tr"):
-                cells = [" ".join(_w_paras(tc)) for tc in tr.findall(_NS_W + "tc")]
+            # ⚠️ 2026-12-03（OCR 审查）：但「直接子节点」要**穿透内容控件**（`w:sdt/w:sdtContent`）——
+            #    Word 的「重复节」把 `<w:tr>` / `<w:tc>` 包在里面，裸 `findall` 会把这些行静默丢掉。
+            for tr in _w_children(el, _NS_W + "tr"):
+                cells = [" ".join(_w_paras(tc)) for tc in _w_children(tr, _NS_W + "tc")]
                 line = " | ".join(c for c in cells if c).strip()
                 if line:
                     seen += 1
@@ -188,6 +190,20 @@ def _docx_blocks(path: pathlib.Path, ocr: bool, on_progress, max_pages=None):
                          skipped_by_reason={}, ocr_pages=0,
                          by_kind=_count_kinds(blocks))
     return blocks, stats
+
+
+def _w_children(el, *tags):
+    """`el` 的直接子元素里标签在 `tags` 中的那些（保序），**穿透** `w:sdt/w:sdtContent` 内容控件。
+
+    ⚠️ 只穿透内容控件这一层包装，不进嵌套表格 —— 后者正是 `findall` 要挡的重复计块。
+    """
+    for ch in el:
+        if ch.tag == _NS_W + "sdt":
+            content = ch.find(_NS_W + "sdtContent")
+            if content is not None:
+                yield from _w_children(content, *tags)
+        elif ch.tag in tags:
+            yield ch
 
 
 def _w_para(el) -> str:
@@ -211,7 +227,19 @@ def _parse(raw: bytes):
        而 `ET.fromstring` 会展开实体：几百字节的自定义实体炸弹就能求值成上亿字符（卡死 / 撑爆 WASM 堆），
        `_MAX_XML_BYTES` 只看解压后体积，对此完全无效。用户自己拖的课件是不可信输入。
     """
-    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+    # ⚠️ 2026-12-03（OCR 审查）：只按字节查会被 **UTF-16** 绕过 —— 带 BOM 的 UTF-16 成员里
+    #    `<!DOCTYPE` 的字节之间夹着 NUL，`in` 判不中，而 expat 照样认 BOM、照样展开实体（实测）。
+    #    → 头上像 UTF-16（BOM 或前几个字节有 NUL）就先按 UTF-16 解成文本再查。
+    #    expat 只认 UTF-8 / UTF-16 / ASCII 兼容的单字节编码，后者按字节查就够了。
+    head = raw[:4]
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in head:
+        try:
+            text = raw.decode("utf-16")
+        except UnicodeDecodeError:
+            raise ValueError("XML 编码认不出 —— 不是正常的 OOXML") from None
+        if "<!DOCTYPE" in text or "<!ENTITY" in text:
+            raise ValueError("XML 带 DTD / 实体声明 —— 不是正常的 OOXML")
+    elif b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
         raise ValueError("XML 带 DTD / 实体声明 —— 不是正常的 OOXML")
     import xml.etree.ElementTree as ET
     return ET.fromstring(raw)

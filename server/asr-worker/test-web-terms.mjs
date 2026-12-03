@@ -644,3 +644,87 @@ test("R13 池：一枚码写多门课，不许被数成多个人（subject / fie
   assert.equal(jf.field, "business");
   assert.ok(!jf.terms.some((t) => t.term === "market power"), "一枚码的三个前缀贡献只能算一个人，达不到 3 人");
 });
+
+// ---------- 12. 只读管理接口 /v1/admin/terms/all（2026-12-03：共享词库统计 / 种子）----------
+test("12a termsAllSummary：只数非空行、空课跳过、码按名排序、error 透传", async () => {
+  const { termsAllSummary } = await import("./src/web-terms-core.js");
+  const s = termsAllSummary([
+    { name: "zed", code_hash: "h2", revoked: true, courses: { B: { text: "x\n\n y \n", updated_at: 2 }, A: { text: "", updated_at: 1 } } },
+    { name: "amy", code_hash: "h1", courses: {} },
+    { name: "bob", code_hash: "h3", error: "boom" },
+  ]);
+  assert.deepEqual(s.codes.map((c) => c.name), ["amy", "bob", "zed"]);
+  assert.deepEqual(s.codes[2].courses, [{ course: "B", n_terms: 2, updated_at: 2, text: "x\n\n y \n" }]);
+  assert.equal(s.codes[2].revoked, true);
+  assert.equal(s.codes[1].error, "boom");
+  assert.deepEqual(s.totals, { codes: 3, codes_with_terms: 1, courses: 1, terms: 2 });
+});
+
+test("12b /v1/admin/terms/all：全码汇总、不回明文码、只读令牌可调、无令牌 401", async () => {
+  const h = harness();
+  h.env.ADMIN_RO_TOKEN = "ro";
+  const a = await h.addCode("amy");
+  const b = await h.addCode("bob");
+  assert.equal((await h.put(a, "ECON10770", { text: "elasticity\ndemand curve", share: false })).status, 200);
+  assert.equal((await h.put(a, "CHE002A", { text: "acid", share: false })).status, 200);
+  const hit = (tok) => h.send(h.req("/v1/admin/terms/all", {
+    headers: { authorization: tok ? `Bearer ${tok}` : undefined, "content-type": "application/json" }, body: "{}",
+  }));
+  const res = await hit("ro");
+  assert.equal(res.status, 200);
+  const raw = await res.text();
+  assert.ok(!raw.includes(a) && !raw.includes(b), "响应里不许出现明文通行码");
+  const j = JSON.parse(raw);
+  assert.deepEqual(j.totals, { codes: 2, codes_with_terms: 1, courses: 2, terms: 3 });
+  const amy = j.codes.find((c) => c.name === "amy");
+  assert.deepEqual(amy.courses.map((c) => [c.course, c.n_terms]), [["CHE002A", 1], ["ECON10770", 2]]);
+  assert.match(amy.code_hash, /^[0-9a-f]{16}$/);
+  assert.equal((await hit("adm")).status, 200, "完整令牌也能调");
+  assert.equal((await hit(null)).status, 401);
+  delete h.env.WEB_TERMS;
+  assert.equal((await hit("ro")).status, 503, "没绑 DO → 503");
+});
+
+test("12c 课号放宽到 3 位数字：CHE002A / ECS170 进池；仍挡自由文字", async () => {
+  const { courseKeyOf: ck } = await import("./src/web-terms-core.js");
+  assert.equal(ck("CHE 002A"), "CHE002A");
+  assert.equal(ck("ecs170"), "ECS170");
+  assert.equal(ck("ECON10770"), "ECON10770");
+  assert.equal(ck("ECON 99"), null, "两位数字不是课号");
+  assert.equal(ck("微观经济学"), null);
+  const h = harness();
+  const a = await h.addCode("amy");
+  const b = await h.addCode("bob");
+  for (const c of [a, b]) {
+    assert.equal((await h.put(c, "CHE002A", { text: "titration\nbuffer", share: true })).status, 200);
+  }
+  const j = await (await h.shared(a, "che002a")).json();
+  assert.equal(j.course_key, "CHE002A");
+  assert.deepEqual(tiersOf(j), ["course:buffer", "course:titration"]);
+});
+
+test("12d 种子层：管理写入 → 排在 course 层后、去重；只读令牌 403；删掉就没了", async () => {
+  const h = harness();
+  h.env.ADMIN_RO_TOKEN = "ro";
+  const a = await h.addCode("amy");
+  const b = await h.addCode("bob");
+  for (const c of [a, b]) {
+    assert.equal((await h.put(c, "ECS170", { text: "gradient descent", share: true })).status, 200);
+  }
+  const seed = (tok, body) => h.send(h.req("/v1/admin/terms/seed", {
+    headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" }, body: JSON.stringify(body),
+  }));
+  assert.equal((await seed("ro", { course: "ECS170", text: "softmax" })).status, 403, "只读令牌不能写种子");
+  assert.equal((await seed("adm", { course: "随便一门课", text: "x" })).status, 400, "不是课号 → 400");
+  const w = await seed("adm", { course: "ECS 170", text: "softmax\nGradient  Descent\nbackpropagation\nsoftmax" });
+  assert.equal(w.status, 200);
+  assert.equal((await w.json()).n_terms, 3, "同一套拆行去重");
+  const j = await (await h.shared(a, "ECS170")).json();
+  assert.deepEqual(tiersOf(j), ["course:gradient descent", "seed:backpropagation", "seed:softmax"],
+    "真用户的词在前；种子里同词按 termKey 去重让给 course 层");
+  // 别的课拿不到这门课的种子
+  const other = await (await h.shared(a, "ECS171")).json();
+  assert.deepEqual(other.terms, []);
+  assert.equal((await seed("adm", { course: "ECS170", text: "" })).status, 200);
+  assert.deepEqual(tiersOf(await (await h.shared(a, "ECS170")).json()), ["course:gradient descent"]);
+});

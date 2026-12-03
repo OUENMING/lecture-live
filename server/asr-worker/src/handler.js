@@ -113,7 +113,8 @@ import {
   MAX_BODY_BYTES, MAX_LINES_PER_BATCH, MAX_SESSION_S, SESSION_ID_RE, codeHashHex, normalizeCourse,
 } from "./web-session-core.js";
 import { UPSTREAMS, defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from "./routes.js";
-import { TERMS_KINDS, adminTermsStats, matchTermsPath, termsRoute } from "./web-terms.js";
+import { adminTail } from "./admin-tail.js";
+import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, matchTermsPath, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, withTimeout } from "./runner-routes.js";
 import { KEY_TTL_S, PROBE_MAX_SESSION_S, REGION_NAMES, STT_RT_MODEL, configuredRegions, collectUsage,
@@ -978,6 +979,7 @@ async function reclaimUsage(env, region, nowMs) {
 export const ADMIN_RO_PATHS = new Set([
   "/v1/admin/list", "/v1/admin/stats", "/v1/admin/quota", "/v1/admin/minutes", "/v1/admin/devices",
   "/v1/admin/web/list", "/v1/admin/web/get", "/v1/admin/runner/state", "/v1/admin/routes/get", "/v1/admin/terms/stats",
+  "/v1/admin/terms/all", "/v1/admin/web/tail",
 ]);
 async function admin(request, env, path) {
   const got = request.headers.get("authorization") || "";
@@ -998,6 +1000,28 @@ async function admin(request, env, path) {
   if (path === "/v1/admin/terms/stats") {
     const st = await adminTermsStats(env);
     return st ? json(200, st) : json(503, { error: "web_terms_pool_missing" });
+  }
+  // 全部码的个人术语（只读，2026-12-03：共享词库统计 / 种子）。码清单从 Passes 拿，明文码只在 Worker 里换 hash。
+  if (path === "/v1/admin/terms/all") {
+    if (!env.WEB_TERMS) return json(503, { error: "web_terms_missing" });
+    const lr = await passes(env, "/admin/list", {});
+    if (!lr.ok) return json(502, { error: "passes_list", status: lr.status });
+    const { codes } = await lr.json();
+    return json(200, await adminTermsAll(env, codes));
+  }
+  // 网页只读调试通道（2026-12-03，测试用户已授权）：live 表 + 某码的逐句（晚 ≤30 s）+ 遥测（近实时）。见 admin-tail.js
+  if (path === "/v1/admin/web/tail") {
+    const lr = await passes(env, "/admin/list", {});
+    if (!lr.ok) return json(502, { error: "passes_list", status: lr.status });
+    const { codes } = await lr.json();
+    const hr = await hubFetch(env, "/admin_state", { limit: 1 });
+    const live = hr && hr.ok ? ((await hr.json().catch(() => ({}))).live || []) : [];
+    return adminTail(env, body, { codes, live });
+  }
+  // 本课种子词（**写**，不在 ADMIN_RO_PATHS 里 → 只读令牌 403）。2026-12-03，见 docs/PLAN-shared-terms-20261203.md
+  if (path === "/v1/admin/terms/seed") {
+    const r = await adminTermsSeed(env, body);
+    return json(r.status, r.body);
   }
   if (path === "/v1/admin/routes/get") { const snap = await routesSnapshot(env); return json(snap.error ? 502 : 200, snap); }
   // 额度快照住在另一个 DO 上（Passes 那边没有这些计数），所以这一条单独分流。

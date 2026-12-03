@@ -6,9 +6,10 @@
 // 契约：docs/API-web-v0-20261117.md §3.9。
 import { MAX_BODY_BYTES } from "./web-session-core.js";
 import {
-  FIELD_PREFIXES, SHARED_FIELD_MAX, SHARED_LIST_MAX, SHARED_MAX, SHARED_MIN_USERS, SHARED_SUBJECT_MAX,
-  checkPut, courseKeyOf, fieldOf, mergeTiers, poolStats, subjectOf,
+  FIELD_PREFIXES, SHARED_FIELD_MAX, SHARED_LIST_MAX, SHARED_MAX, SHARED_MIN_USERS, SHARED_SEED_MAX, SHARED_SUBJECT_MAX,
+  checkPut, courseKeyOf, fieldOf, mergeTiers, parseTermsText, poolStats, seedKeyOf, subjectOf, termsAllSummary,
 } from "./web-terms-core.js";
+import { codeHashHex } from "./web-session-core.js";
 
 export const TERMS_PREFIX = "/v1/web/terms";
 const POOL_NAME = "terms-pool-v1";
@@ -89,6 +90,7 @@ export class WebTermsPool extends DurableObjectBase {
       try { body = await request.json(); } catch { return json({ error: "bad_body" }, 400); }
     }
     if (url.pathname === "/set") return this.#set(body);
+    if (url.pathname === "/seed") return this.#seed(body);
     if (url.pathname === "/list") return this.#list(url.searchParams.getAll("pre"));
     return json({ error: "not_found" }, 404);
   }
@@ -106,6 +108,16 @@ export class WebTermsPool extends DurableObjectBase {
     if (prev && prev.text === text) return json({ course_key });
     await this.storage.put(key, { text, updated_at: Number.isFinite(updated_at) ? updated_at : Date.now() });
     return json({ course_key });
+  }
+
+  // ⭐ 2026-12-03：作者导入的种子词（`seed:<课号>:v1`）。空 text = 删。只有管理接口会调到这里。
+  async #seed({ seed_key, text }) {
+    if (typeof seed_key !== "string" || !seed_key.startsWith("seed:") || typeof text !== "string") {
+      return json({ error: "bad_body" }, 400);
+    }
+    if (!text) { await this.storage.delete(seed_key); return json({ seed_key, deleted: true }); }
+    await this.storage.put(seed_key, { text, updated_at: Date.now() });
+    return json({ seed_key });
   }
 
   // 一批**存储前缀**的全部贡献 → `{ entries: [{key, text}] }`；汇总 / 挡码 / 排序全在 core 的纯函数里。
@@ -180,7 +192,9 @@ export function sharedPlan(courseKey) {
   const subject = subjectOf(courseKey);
   const field = fieldOf(subject);
   const course = { tier: "course", minUsers: SHARED_MIN_USERS, max: SHARED_MAX, prefixes: [`share:${courseKey}:`] };
-  if (!field) return { subject, field, tiers: [course] };
+  // seed 层：作者导入的本课种子（已过「≥2 节出现」），排在真用户的 course 层之后
+  const seed = { tier: "seed", minUsers: 1, max: SHARED_SEED_MAX, prefixes: [seedKeyOf(courseKey)] };
+  if (!field) return { subject, field, tiers: [course, seed] };
 
   const subjectTier = { tier: "subject", minUsers: SHARED_MIN_USERS, max: SHARED_SUBJECT_MAX, prefixes: [`share:${subject}`] };
   const others = FIELD_PREFIXES[field].filter((p) => p !== subject);
@@ -190,7 +204,7 @@ export function sharedPlan(courseKey) {
     console.log(JSON.stringify({ terms: "field_truncated", field, wanted: others.length }));
   }
   const fieldTier = { tier: "field", minUsers: SHARED_MIN_USERS + 1, max: SHARED_FIELD_MAX, prefixes };
-  return { subject, field, tiers: [course, subjectTier, fieldTier] };
+  return { subject, field, tiers: [course, seed, subjectTier, fieldTier] };
 }
 
 export async function termsRoute(request, env, ev, path, { hash }) {
@@ -227,6 +241,7 @@ export async function termsRoute(request, env, ev, path, { hash }) {
         .filter((e) => {
           const sk = String(e?.key ?? "");
           if (!t.prefixes.some((p) => sk.startsWith(p))) return false;   // 只收本层前缀下的
+          if (t.tier === "seed") return true;                             // seed 键整条精确匹配本课
           const k = keyOfShare(sk);
           // 更远的层丢掉本课自己（同课已经在 course 层里，再算一遍会让「门数」虚高）
           return t.tier === "course" ? k === key : k !== key;
@@ -276,4 +291,42 @@ export async function adminTermsStats(env) {
   const r = await call(pool, `/list?pre=${encodeURIComponent("share:")}`);
   const { entries } = await r.json();
   return poolStats(entries);
+}
+
+/** 管理接口（**写**，只给全权令牌）`POST /v1/admin/terms/seed`：`{course, text}` → 本课种子；空 text = 删。
+ *  正文走与个人术语同一套 `parseTermsText`（拆行 / 去重 / 条数 / 单条长度）。不是课号 → 400。 */
+export async function adminTermsSeed(env, body) {
+  const pool = stubOf(env.WEB_TERMS_POOL, POOL_NAME);
+  if (!pool) return { status: 503, body: { error: "web_terms_pool_missing" } };
+  const seed_key = seedKeyOf(body?.course);
+  if (!seed_key) return { status: 400, body: { error: "bad_course" } };
+  const parsed = parseTermsText(typeof body?.text === "string" ? body.text : "");
+  if (parsed.error) return { status: 400, body: { error: parsed.error } };
+  const r = await call(pool, "/seed", { seed_key, text: parsed.text });
+  return { status: r.status, body: { ...(await r.json()), n_terms: (parsed.lines || []).length } };
+}
+
+/** 只读管理接口 `/v1/admin/terms/all`：全部码的个人术语（2026-12-03，共享词库统计 / 种子）。
+ *  `codes` = Passes `/admin/list` 的 `codes`（带明文 `code`，**只在这里换成 hash，不往外回**）。
+ *  并发 8；单码读挂了那一行带 `error`，不拖垮整体。没绑 DO → null（调用方回 503）。 */
+export async function adminTermsAll(env, codes, { concurrency = 8 } = {}) {
+  if (!env?.WEB_TERMS) return null;
+  const list = Array.isArray(codes) ? codes : [];
+  const rows = new Array(list.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++;
+      const c = list[i] || {};
+      const code_hash = await codeHashHex(c.code, 16);
+      const row = { name: c.name ?? "", code_hash, revoked: !!c.revoked };
+      try {
+        const r = await call(stubOf(env.WEB_TERMS, code_hash), "/all");
+        row.courses = (await r.json()).courses || {};
+      } catch (e) { row.error = String(e?.message || e).slice(0, 120); }
+      rows[i] = row;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, worker));
+  return termsAllSummary(rows);
 }

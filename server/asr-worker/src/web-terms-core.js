@@ -16,9 +16,15 @@ export const SHARED_SUBJECT_MAX = 100;  // subject 层上限（同前缀的**其
 export const SHARED_FIELD_MAX = 60;     // field 层上限（同大类的**其它**前缀）—— 最远的一层，最严
 export const SHARED_TOTAL_MAX = 300;    // 三层相加的总闸（客户端 context.terms 也只吃 300 条）
 // 三层门槛：越远的池越杂，进门的码数就要越多（Soniox context 会把识别往这些词上拉，杂词=误听）。
+//: ⭐ 2026-12-03：seed 层 = 作者从**已同意的**测试转录里提的「本课 ≥2 节出现」的词（`seed:<课号>:v1`）。
+//:    排在 course 层后、subject 层前；本身已过「≥2 节」门槛，所以 minUsers=1。
+//:    为什么只按**课号**、不按学科：留一节实测（docs/PLAN-shared-terms-20261203.md §C），
+//:    同学科**别的课**的词只有 6–19% 在这节原文里出现，同课别的节是 19–34%。
+export const SHARED_SEED_MAX = 120;
 export const SHARED_MIN_USERS = 2;       // course / subject：≥2 枚码写过
-//: 只有「课号」进共享池：`ECON10770` / `CS1010` / `ECON10770A`。
-export const COURSE_KEY_RE = /^[A-Z]{2,5}\d{4,5}[A-Z]?$/;
+//: 只有「课号」进共享池：`ECON10770` / `CS1010` / `ECON10770A` / `ECS170`。
+//: ⭐ 2026-12-03：数字段 4–5 → 3–5 位。美国课号（`CHE002A`、`ECS170`）是 3 位，原来整门课进不了池。
+export const COURSE_KEY_RE = /^[A-Z]{2,5}\d{3,5}[A-Z]?$/;
 
 /**
  * 学科前缀 → 大类。**来源 = UCD 课号前缀**（BSc Economics 等专业的课号首字母段），不是随便编的缩写。
@@ -144,7 +150,7 @@ export function sharedTerms(contributions, { minUsers = SHARED_MIN_USERS, max = 
 /**
  * 三层合并：把各层的贡献**先按层裁到各自上限**再服务器侧排序，最后按 tier（course → subject → field）
  * 再按 users 降序、同数按字母序，跨层去重（termKey 同词算一个，**保留更近的层**），总数 ≤ SHARED_TOTAL_MAX。
- * （单层上限之和正好是总闸，所以截断只可能发生在「层内」；跨层去重还会再让出名额。）
+ * （2026-12-03 加 seed 层后单层上限之和超过总闸：近的层先占名额，远的层先被挤掉。）
  *
  * 入参 `tiers: [{tier, contributions, minUsers, max}]`，`contributions` 是该层**所有课号池**的贡献合并。
  * 为什么先裁再跨层去重：否则视每层返回顺序，同词在两层都可能挤进 200 名里。
@@ -167,6 +173,12 @@ export function mergeTiers(tiers) {
     }
   }
   return out;
+}
+
+/** seed 存储键：`seed:<课号>:v1`；不是课号 → null（seed 只按课号存）。 */
+export function seedKeyOf(rawCourse) {
+  const k = courseKeyOf(rawCourse);
+  return k ? `seed:${k}:v1` : null;
 }
 
 /**
@@ -213,4 +225,30 @@ export function poolStats(entries, { top = 8 } = {}) {
     fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, { courses: v.courses, users: v.users.size, terms: v.terms }])),
     by_course: courses,
   };
+}
+
+/**
+ * 全部通行码的个人术语汇总（只读管理接口 `/v1/admin/terms/all`，2026-12-03：给共享词库做统计 + 种子）。
+ * 输入每码一行 `{name, code_hash, revoked, courses?: {课名: {text, updated_at}}, error?}`（已经去掉明文码），
+ * 输出 `{codes: [...], totals}`；课按名字排序、码按名字排序。`n_terms` = 非空行数。
+ * ⚠️ 不收明文码：调用方先把 `code` 换成 `code_hash` 再交进来，这里也不回任何别的字段。
+ */
+export function termsAllSummary(rows) {
+  const codes = [];
+  let withTerms = 0, courses = 0, terms = 0;
+  for (const r of rows || []) {
+    const row = { name: String(r?.name ?? ""), code_hash: String(r?.code_hash ?? ""), revoked: !!r?.revoked, courses: [] };
+    if (r?.error) row.error = String(r.error);
+    for (const [course, v] of Object.entries(r?.courses || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+      const text = typeof v?.text === "string" ? v.text : "";
+      const n = text.split(/\r?\n/).filter((l) => l.trim()).length;
+      if (!n) continue;
+      row.courses.push({ course, n_terms: n, updated_at: v?.updated_at ?? null, text });
+      courses++; terms += n;
+    }
+    if (row.courses.length) withTerms++;
+    codes.push(row);
+  }
+  codes.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return { codes, totals: { codes: codes.length, codes_with_terms: withTerms, courses, terms } };
 }

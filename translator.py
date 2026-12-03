@@ -558,7 +558,11 @@ def en_fix_truncated(fixed: str, raw: str) -> bool:
 
 class _StreamParser:
     """把流式文本按 ZH: / EN: 切段, 逐段回调。
-    容错: 标记被 token 切开、模型不按格式输出(无标记)、英文段混入中文。"""
+    容错: 标记被 token 切开、模型不按格式输出(无标记)、英文段混入中文,
+    以及 ⭐ 2026-12-03 的**倒序输出**(`EN: …` 在前、`ZH: …` 在后)。
+    倒序时不走「攒满 24 字当中文」的兜底: 缓冲里见到 `EN:` 且它前面没有中文就切到
+    英文段(EN 段走 on_en), 见到 `ZH:` 之后余下全归中文。正序行为逐字不变。
+    网页 `web/src/lib/translate/format.ts` 的 `TwoLineParser` 同口径。"""
 
     def __init__(self, on_zh, on_en):
         self.on_zh, self.on_en = on_zh, on_en
@@ -567,6 +571,8 @@ class _StreamParser:
         self._en: list[str] = []
         self._buf = ""
         self._pre: list[str] = []          # 未出现 ZH: 前的累积(防丢弃)
+        self._en_first = False             # 倒序: EN 段已经先出现过
+        self._rev_raw = ""                 # 倒序阶段的原文镜像(始终没等到 ZH: 时回老口径)
 
     @staticmethod
     def _find_marker(s: str, marker: str) -> int:
@@ -578,13 +584,31 @@ class _StreamParser:
             return i
         return min(i, j)
 
+    def _find_en_first(self) -> int:
+        """缓冲里的 `EN:` 下标, 且它前面一个汉字都没有(模型偶发倒序输出); 否则 -1。
+        前面已经有中文 = 真正的 (ZH 先行的) 正序, 交给原逻辑。"""
+        k = self._find_marker(self._buf, "EN:")
+        if k == -1 or _has_cjk("".join(self._pre) + self._buf[:k]):
+            return -1
+        return k
+
     def feed(self, delta: str) -> None:
         if not delta:
             return
         self._buf += delta
+        if self._en_first and self.state != "zh_tail":
+            self._rev_raw += delta
         while True:
             if self.state == "wait_zh":
                 k = self._find_marker(self._buf, "ZH:")
+                e = self._find_en_first()
+                if e != -1 and (k == -1 or e < k):
+                    # 倒序: EN 段在前 —— 整段走 on_en, 不许当中文吐到屏幕上
+                    self._rev_raw = "".join(self._pre) + self._buf
+                    self._pre = []
+                    self._buf = self._buf[e + 3:].lstrip()
+                    self.state, self._en_first = "in_en", True
+                    continue
                 if k == -1:
                     # 保留尾部(可能含被切开的标记), 其余累积;
                     # 攒够长度仍无标记 -> 认定模型没按格式, 全当中文
@@ -618,8 +642,26 @@ class _StreamParser:
                 self.state = "in_en"
                 continue
             if self.state == "in_en":
+                if not self._en_first:            # 正序: 剩下的都是英文
+                    if self._buf:
+                        self._en.append(self._buf); self.on_en(self._buf); self._buf = ""
+                    return
+                k = self._find_marker(self._buf, "ZH:")   # 倒序: 等 ZH: 来收尾
+                if k == -1:
+                    if len(self._buf) > 3:        # 留 3 字符防 "ZH:" 被切开
+                        emit, self._buf = self._buf[:-3], self._buf[-3:]
+                        if emit:
+                            self._en.append(emit); self.on_en(emit)
+                    return
+                emit = self._buf[:k].rstrip()
+                self._buf = self._buf[k + 3:]
+                if emit:
+                    self._en.append(emit); self.on_en(emit)
+                self.state = "zh_tail"
+                continue
+            if self.state == "zh_tail":           # 倒序: ZH 段之后余下全归中文
                 if self._buf:
-                    self._en.append(self._buf); self.on_en(self._buf); self._buf = ""
+                    self._zh.append(self._buf); self.on_zh(self._buf); self._buf = ""
                 return
 
     @staticmethod
@@ -630,12 +672,16 @@ class _StreamParser:
         if self._buf:                              # 收尾: 未消费的尾巴
             if self.state == "in_en":
                 self._en.append(self._buf); self.on_en(self._buf)
-            elif self.state == "in_zh":
+            elif self.state in ("in_zh", "zh_tail"):
                 self._zh.append(self._buf); self.on_zh(self._buf)
             elif self.state == "wait_zh":
                 self._pre.append(self._buf)
         zh = "".join(self._zh + self._pre).strip().lstrip("：: ").strip()
         en = "".join(self._en).strip()
+        if self._en_first and self.state != "zh_tail":
+            # 只出现 EN: 段、始终没等到 ZH: —— 保持老口径(整段当中文、英文用原文),
+            # 与「模型不按格式」的兜底同一条路。
+            zh, en = self._rev_raw.strip().lstrip("：: ").strip(), ""
         # 英文段混入中文(模型跑偏) -> 用 ASR 原文兜底
         if not en or self._has_cjk(en):
             en = en_raw

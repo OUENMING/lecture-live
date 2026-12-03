@@ -92,3 +92,90 @@ test('原文没句末标点（本地 ASR）时，修正版没标点不算截断'
 	assert.equal(r.en, raw);
 	assert.equal(enFixTruncated('and the price goes up when demand', raw), false);
 });
+
+// ⭐ 2026-12-03：模型偶发**倒序**输出（`EN:` 在前、`ZH:` 在后）→ EN 行不许混进中文。
+// 桌面 `tests/test_stream_parser_order.py` 是同一组用例。
+const EN_LINE = 'The world and where, where heading and so on.';
+const ZH_LINE = '世界以及哪里，哪里的走向等等。';
+const EN_BLOCK = `EN: ${EN_LINE}\n`;
+const ZH_BLOCK = `ZH: ${ZH_LINE}\n`;
+
+function assertReversed(r: { en: string; zh: string }, zhOut?: string): void {
+	assert.equal(r.zh, ZH_LINE);
+	assert.equal(r.en, EN_LINE);
+	for (const s of [r.zh, r.en]) {
+		assert.ok(!s.includes('EN:') && !s.includes('EN：') && !s.includes('ZH:') && !s.includes('ZH：'), s);
+		assert.ok(!/^EN/.test(s), s);
+	}
+	if (zhOut !== undefined) assert.ok(!zhOut.includes('world') && !zhOut.includes('EN:'), zhOut);
+}
+
+test('倒序（整块喂）：en = EN 段、zh = ZH 段', () => {
+	const r = run([EN_BLOCK + ZH_BLOCK], 'asr raw');
+	assertReversed(r);
+});
+
+test('倒序（逐字符喂）：中文回调里不许先闪英文', () => {
+	const text = EN_BLOCK + ZH_BLOCK;
+	const zh: string[] = [];
+	const en: string[] = [];
+	const p = new TwoLineParser((d) => zh.push(d), (d) => en.push(d));
+	for (const c of text) p.feed(c);
+	assertReversed(p.result('asr raw'), zh.join(''));
+	assert.ok(en.join('').includes('world'));
+	assert.ok(zh.join('').includes('世界'));
+});
+
+test('倒序（随机切块喂，定种子）：与整块喂结果一致', () => {
+	const text = EN_BLOCK + ZH_BLOCK;
+	let seed = 20261204;
+	const rnd = (): number => {
+		seed = (seed * 1103515245 + 12345) % 2147483648;
+		return seed / 2147483648;
+	};
+	for (let n = 0; n < 60; n++) {
+		const chunks: string[] = [];
+		let i = 0;
+		while (i < text.length) {
+			const take = 1 + Math.floor(rnd() * 7);
+			chunks.push(text.slice(i, i + take));
+			i += take;
+		}
+		const zh: string[] = [];
+		const p = new TwoLineParser((d) => zh.push(d));
+		for (const c of chunks) p.feed(c);
+		assertReversed(p.result('asr raw'), zh.join(''));
+	}
+});
+
+test('倒序 + 全角冒号', () => {
+	assertReversed(run([`EN： ${EN_LINE}\nZH： ${ZH_LINE}\n`], 'asr raw'));
+	assertReversed(run([...`EN： ${EN_LINE}\nZH： ${ZH_LINE}\n`], 'asr raw'));
+});
+
+test('倒序 + 标记被切开（E|N: … / Z|H: …）', () => {
+	const text = EN_BLOCK + ZH_BLOCK;
+	const deltas: string[] = [];
+	for (let i = 1; i < text.length; i += 2) deltas.push(text.slice(i - 1, i + 1));
+	if (deltas.join('') !== text) deltas.push(text.slice(deltas.join('').length));
+	assertReversed(run(deltas, 'asr raw'));
+});
+
+test('倒序 + 前面有噪声', () => {
+	assertReversed(run([`Here you go:\n${EN_BLOCK}${ZH_BLOCK}`], 'asr raw'));
+});
+
+test('只有 EN: 没等到 ZH: → 与桌面同的老兜底（全文当中文、英文用原文）', () => {
+	const r = run(['EN: only english, no marker at all.'], 'the raw asr');
+	assert.equal(r.en, 'the raw asr');
+	assert.equal(r.zh, 'EN: only english, no marker at all.');
+});
+
+test('正序回归：倒序支持不影响正序（整块 / 逐字符）', () => {
+	const text = `ZH: ${ZH_LINE}\nEN: ${EN_LINE}`;
+	for (const deltas of [[text], [...text]]) {
+		const r = run(deltas, 'asr raw');
+		assert.equal(r.zh, ZH_LINE);
+		assert.equal(r.en, EN_LINE);
+	}
+});

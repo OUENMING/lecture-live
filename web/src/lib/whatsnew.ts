@@ -21,6 +21,15 @@ export type WebRelease = {
 
 export const WEB_RELEASES: WebRelease[] = [
 	{
+		ver: '1.3.1',
+		day: '2026-12-04',
+		date: '12 月 4 日',
+		lines: [
+			'[改进] 电脑外放声音时，也能实现转录',
+			'[修复] 修复了一点点bug'
+		]
+	},
+	{
 		ver: '1.3.0',
 		day: '2026-12-02',
 		date: '12 月 2 日',

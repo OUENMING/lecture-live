@@ -138,6 +138,51 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(len(c.oks), 1)
         self.assertEqual(c.fails, [])
 
+    def test_idle_backoff_slows_claims_then_job_restores(self):
+        """T4：busy_window 过了就按 claim_idle_every 领；领到活立刻回快档。"""
+        class Counting(FakeLoopClient):
+            def __init__(self):
+                super().__init__()
+                self.jobs = []
+                self.claims = []
+
+            def claim(self, kinds=("note",)):
+                self.claims.append(time.monotonic())
+                return self.jobs.pop(0) if self.jobs else None
+
+        c = Counting()
+        logs: list = []
+        stop = threading.Event()
+        # 主循环每圈 stop.wait(0.25)，快档实际 ≈ 0.25 s 一次 → 时间尺度放到秒级
+        iv = dict(claim_every=0.05, beat_every=0.1, tick_every=0.15,
+                  claim_idle_every=2.0, tick_idle_every=2.0, busy_window=1.5)
+        th = threading.Thread(target=loop_mod.run_loop, args=(c,),
+                              kwargs=dict(home=Path(tempfile.gettempdir()), log=logs.append,
+                                          stop=stop, **iv), daemon=True)
+        t0 = time.monotonic()
+        th.start()
+        time.sleep(0.9)
+        fast = len(c.claims)                      # 忙窗口内：约 4 次
+        time.sleep(4.3)                           # 1.5 s 后空闲：2 s 一次
+        idle_claims = [t for t in c.claims if 1.7 < t - t0 < 5.2]
+        c.jobs.append(fakes.sample_job())         # 来活（最多等 2 s 才被领）
+        deadline = time.monotonic() + 5
+        while not c.oks and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.1)
+        n_before = len(c.claims)
+        time.sleep(1.1)
+        after = len(c.claims) - n_before          # 刚干完活：回到快档，约 4 次
+        stop.set()
+        th.join(3)
+        self.assertGreaterEqual(fast, 3)
+        self.assertLessEqual(len(idle_claims), 3)       # 快档同段约 16 次
+        self.assertEqual(len(c.oks), 1)
+        self.assertGreaterEqual(after, 3)
+        joined = "\n".join(logs)
+        self.assertIn("空闲，放慢轮询", joined)
+        self.assertIn("有活，恢复快档轮询", joined)
+
     def test_stop_exits_cleanly(self):
         c = FakeLoopClient()
         stop = threading.Event()

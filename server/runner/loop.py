@@ -1,6 +1,10 @@
-# loop —— runner 主循环（契约 §7）：每 5 s 领一条笔记任务，线程里跑，主线程心跳。
+# loop —— runner 主循环（契约 §7）：忙时每 5 s 领一条笔记任务，线程里跑，主线程心跳。
 # 管什么：领任务 / 30 s 心跳（LeaseLost → 叫停 worker、不交回）/ 20 s 捎带 summary_job.tick
 #   / SIGTERM 优雅退出。日志一行一事件到 stdout。
+# 闲时放慢（2026-12-04，T4）：周末没课时 claim 5 s + tick 20 s ≈ 2.16 万次/天，占 Workers 免费档
+#   每天 10 万 DO 请求的两成。「忙」= 手上有活 / 有直播课（summary 有 session）/ 最近 busy_window 内忙过；
+#   不忙时 claim 30 s、tick 60 s（≈ 0.43 万/天）。代价：闲了 15 分钟后来的第一条任务最多晚 30 s 领、
+#   新开的课最多晚 60 s 才开始实时总结；一忙起来立刻回到快档。
 # 对外接口：`python -m server.runner.loop` 或 `python server/runner/loop.py`；测试可直调
 #   `run_loop(client, *, home, log, stop, claim_every, beat_every, tick_every)`。
 # ⚠️ HOME 必须在任何桌面 import 之前指到 RUNNER_HOME（`paths.STATE_ROOT` import 时算）。
@@ -69,8 +73,10 @@ def _tick(summary, client, state: dict, log) -> None:
 
 def run_loop(client, *, home: Path, log=_log, stop: threading.Event | None = None,
              claim_every: float = 5.0, beat_every: float = 30.0,
-             tick_every: float = 20.0) -> None:
-    """主循环。home = 隔离桌面 HOME；stop 置位（SIGTERM）→ 等当前 worker 收尾后退出。"""
+             tick_every: float = 20.0, claim_idle_every: float = 30.0,
+             tick_idle_every: float = 60.0, busy_window: float = 900.0) -> None:
+    """主循环。home = 隔离桌面 HOME；stop 置位（SIGTERM）→ 等当前 worker 收尾后退出。
+    闲时（见文件头）claim / tick 改用 *_idle_every。"""
     stop = stop or threading.Event()
     summary = _load_summary_job(log)
     summary_state: dict = {}
@@ -79,9 +85,20 @@ def run_loop(client, *, home: Path, log=_log, stop: threading.Event | None = Non
     lease_lost = threading.Event()
     last = {"claim": 0.0, "beat": 0.0, "tick": 0.0}
     ticker: threading.Thread | None = None
+    last_busy = time.monotonic()        # 刚起来先按忙算一个窗口（重启多半是部署，可能正有课）
+    idle_logged = False
 
     while not stop.is_set():
         now = time.monotonic()
+        # ---- 忙闲判定：有活 / 有直播课（summary 那边跟着的 session，含收尾中）----
+        if worker is not None or summary_state.get("sessions"):
+            last_busy = now
+        idle = now - last_busy >= busy_window
+        if idle != idle_logged:
+            idle_logged = idle
+            log("空闲，放慢轮询" if idle else "有活，恢复快档轮询")
+        c_every = claim_idle_every if idle else claim_every
+        t_every = tick_idle_every if idle else tick_every
         # ---- 心跳（主线程）：worker 活着才发 ----
         if worker is not None and worker.is_alive() and now - last["beat"] >= beat_every:
             last["beat"] = now
@@ -94,7 +111,7 @@ def run_loop(client, *, home: Path, log=_log, stop: threading.Event | None = Non
             job = None
             lease_lost.clear()
         # ---- 领任务（手上没活才领，最多 1 条）----
-        if worker is None and now - last["claim"] >= claim_every:
+        if worker is None and now - last["claim"] >= c_every:
             last["claim"] = now
             try:
                 job = client.claim()
@@ -102,6 +119,7 @@ def run_loop(client, *, home: Path, log=_log, stop: threading.Event | None = Non
                 log(f"claim 失败：{type(e).__name__}: {str(e)[:120]}")
                 job = None
             if job:
+                last_busy = now
                 lease_lost.clear()
                 # 私有键：心跳发现 LeaseLost 时从这里叫停 run_note（不进任何交回体）
                 job["_cancel"] = threading.Event()
@@ -113,7 +131,7 @@ def run_loop(client, *, home: Path, log=_log, stop: threading.Event | None = Non
                 log(f"领到任务 {job.get('job_id')}（attempt {job.get('attempt')}，"
                     f"{(job.get('input') or {}).get('course')}）")
         # ---- 实时总结支（W24）：放自己的线程 —— tick 里的 HTTP 慢了（单请求最坏 ~90 s）也不拖住心跳 ----
-        if now - last["tick"] >= tick_every and summary is not None \
+        if now - last["tick"] >= t_every and summary is not None \
                 and (ticker is None or not ticker.is_alive()):
             last["tick"] = now
             ticker = threading.Thread(target=_tick, args=(summary, client, summary_state, log),

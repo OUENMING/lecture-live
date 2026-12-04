@@ -1,0 +1,17 @@
+<!doctype html><html><body><script>
+window.go = async (ec, ns, agc, secs) => {
+  const st = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:ec,noiseSuppression:ns,autoGainControl:agc,channelCount:1}});
+  const tr = st.getAudioTracks()[0]; const settings = tr.getSettings();
+  const rd = new MediaStreamTrackProcessor({track: tr}).readable.getReader();
+  const bufs=[]; let rate=0, ch=0; const t0=performance.now();
+  while (performance.now()-t0 < secs*1000) {
+    const {value, done} = await rd.read(); if (done) break;
+    rate=value.sampleRate; ch=value.numberOfChannels;
+    const a=new Float32Array(value.numberOfFrames); value.copyTo(a,{planeIndex:0, format:'f32-planar'}); bufs.push(a); value.close();
+  }
+  tr.stop();
+  let len=0; for(const b of bufs) len+=b.length; const out=new Float32Array(len); let o=0; for(const b of bufs){out.set(b,o);o+=b.length}
+  let s=''; const u=new Uint8Array(out.buffer); for(let i=0;i<u.length;i+=32768) s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));
+  return {settings, rate, n: bufs.length, k: ch, state: 'tp', b64: btoa(s)};
+};
+</script></body></html>

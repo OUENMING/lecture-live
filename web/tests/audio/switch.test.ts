@@ -53,7 +53,7 @@ async function rig(opts: { deviceId?: string; gum?: (c: MediaStreamConstraints) 
 test('micConstraints(deviceId) 走 exact；不传就不带 deviceId', () => {
 	const audio = micConstraints('dev-1').audio as MediaTrackConstraints;
 	assert.deepEqual(audio.deviceId, { exact: 'dev-1' });
-	assert.equal(audio.echoCancellation, true);
+	assert.equal(audio.echoCancellation, false);
 	assert.equal((micConstraints().audio as MediaTrackConstraints).deviceId, undefined);
 });
 

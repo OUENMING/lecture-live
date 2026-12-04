@@ -33,12 +33,15 @@ export interface MicOptions {
 }
 
 /**
- * S2b 建议 1 的三开关；麦克风约束的唯一出口。
+ * 三个开关全关（2026-12-04 起回声消除也关，和 Soniox 官方浏览器 SDK 的默认值一致）；麦克风约束的唯一出口。
+ * 为什么关回声消除：我们自己不放声音，回声消除没东西可消。Chrome 开着它时会把 Chrome 里**所有标签页**放出的声音
+ * 当回声减掉（实测减 37–43 dB），学生用扬声器放网课录像再让网页听，讲课声会被吃掉。
+ * Safari 上开它还会连带打开自动增益。没外放时开/关对讲课声音没区别（docs/experiments/browser_ec_20261204）。
  * 传了 deviceId 就 `exact`（要的就是这一只，别的不要 —— 静默换设备会让字幕突然变小声/变噪声）。
  */
 export function micConstraints(deviceId?: string): MediaStreamConstraints {
 	const audio: MediaTrackConstraints = {
-		echoCancellation: true,
+		echoCancellation: false,
 		noiseSuppression: false,
 		autoGainControl: false,
 		channelCount: 1,

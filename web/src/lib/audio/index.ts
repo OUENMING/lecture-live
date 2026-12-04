@@ -1,6 +1,6 @@
 // lib/audio —— 麦克风、worklet 重采样、电平。M1 实现。
 // 起点：~/classlive-web-spike/s2/web/worklet.js（127-tap sinc → 16 kHz、100 ms 一帧、s16le；S2 实测 WER 追平桌面）。
-// 默认约束：echoCancellation 开 / noiseSuppression 关 / autoGainControl 关（R1 结论）。
+// 默认约束：echoCancellation / noiseSuppression / autoGainControl 全关（12-04 起回声消除也关，见 mic.ts）。
 // 采音走 worklet 还是 MediaRecorder，等 S2 真麦两组结果定。
 
 export interface AudioFrame {

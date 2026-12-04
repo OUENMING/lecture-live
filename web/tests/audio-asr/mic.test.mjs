@@ -116,7 +116,7 @@ export async function run(report = makeReport()) {
 	const audio = c.audio;
 	report.check(
 		'默认约束 EC=true / NS=false / AGC=false / channelCount=1',
-		audio.echoCancellation === true &&
+		audio.echoCancellation === false &&
 			audio.noiseSuppression === false &&
 			audio.autoGainControl === false &&
 			audio.channelCount === 1 &&

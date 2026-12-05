@@ -15,7 +15,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, {
   _leaseForTests, _resetCmdChat, _resetFastLlm, _resetOpenCode, _resetRoutes,
-  openCodeSession,
+  openCodeSession, openCodeHeaderMs, backupUpstream,
 } from "./src/handler.js";
 import { defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from "./src/routes.js";
 import { PassCore } from "./src/passes-core.js";
@@ -557,5 +557,106 @@ test("12 admin routes/get：DO 读失败 -> 502，绝不装成空表（cl_admin 
     assert.equal(r.status, 502);
     assert.ok(r.json.error);
     assert.equal("stored" in r.json, false);
+  } finally { h.restore(); }
+});
+
+
+// ---------- 12. 2026-12-05：少花 DeepSeek 直连 —— 订阅通道互为备用 + opencode 大预算等 75 s ----------
+test("12a openCodeHeaderMs：大预算 75 s，小预算 10 s，env 可覆盖", () => {
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }), 75_000);
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 4000 }), 75_000);
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 3999 }), 10_000);
+  assert.equal(openCodeHeaderMs({}, {}), 10_000);
+  assert.equal(openCodeHeaderMs({ OPENCODE_LONG_HEADER_MS: "90000" }, { max_tokens: 14000 }), 90_000);
+  assert.equal(openCodeHeaderMs({ OPENCODE_HEADER_MS: "30" }, { max_tokens: 900 }), 30);
+});
+
+test("12b backupUpstream：opencode→cc 只给大预算；cc→opencode 不限；没 key 不换", () => {
+  _resetCmdChat(); _resetOpenCode();
+  const both = { OPENCODE_GO_KEY: "o", CMD_CHAT_KEY: "c" };
+  assert.equal(backupUpstream(both, "opencode", { max_tokens: 14000 }), "cc");
+  assert.equal(backupUpstream(both, "opencode", { max_tokens: 900 }), "");
+  assert.equal(backupUpstream(both, "cc", { max_tokens: 900 }), "opencode");
+  assert.equal(backupUpstream({ CMD_CHAT_KEY: "c" }, "cc", { max_tokens: 14000 }), "");
+  assert.equal(backupUpstream({ OPENCODE_GO_KEY: "o" }, "opencode", { max_tokens: 14000 }), "");
+  assert.equal(backupUpstream(both, "deepseek", { max_tokens: 14000 }), "");
+});
+
+test("12c 大预算 opencode 429（额度用完）→ 换 cc，不碰 DeepSeek；冷却期内直接走 cc", async () => {
+  const h = harness({
+    oc: () => J(429, { error: { type: "GoUsageLimitError" } }),
+    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "note=opencode" },
+  });
+  try {
+    const r1 = await h.call(BODY({ max_tokens: 14000 }));
+    assert.equal(r1.status, 200);
+    assert.equal((await r1.json()).choices[0].message.content, "cc");
+    await h.settle();
+    assert.equal(h.calls.deepseek.length, 0, "订阅通道能用就不许花 DeepSeek 的钱");
+    assert.equal(h.calls.ae[0].blobs[3], "opencode:429>cmd:200");
+    const r2 = await h.call(BODY({ max_tokens: 14000 }));
+    await r2.text();
+    await h.settle();
+    assert.equal(h.calls.oc.length, 1, "429 冷却期内不再打 opencode");
+    assert.equal(h.calls.cc.length, 2);
+    assert.equal(h.calls.ae[1].blobs[3], "cmd:200");
+  } finally { h.restore(); }
+});
+
+test("12d 小预算 opencode 429 → 不换 cc（cc 关不掉思考），退 DeepSeek", async () => {
+  const h = harness({
+    oc: () => J(429, {}),
+    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "chapter=opencode" },
+  });
+  try {
+    const r = await h.call(BODY({ max_tokens: 2000 }), { cls: "chapter" });
+    await r.text();
+    await h.settle();
+    assert.equal(h.calls.cc.length, 0);
+    assert.equal(h.calls.ae[0].blobs[3], "opencode:429>deepseek:200");
+  } finally { h.restore(); }
+});
+
+test("12e opencode 超时 → 不再等 cc（时间已花掉），直接退 DeepSeek", async () => {
+  const h = harness({
+    oc: (body, n, signal) => new Promise((resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+    }),
+    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "note=opencode", OPENCODE_LONG_HEADER_MS: "30" },
+  });
+  try {
+    const r = await h.call(BODY({ max_tokens: 14000 }));
+    await r.text();
+    await h.settle();
+    assert.equal(h.calls.cc.length, 0);
+    assert.equal(h.calls.ae[0].blobs[3], "opencode:timeout>deepseek:200");
+  } finally { h.restore(); }
+});
+
+test("12f cc 402 → 换 opencode（小预算也行）：cmd:402>opencode:200", async () => {
+  const h = harness({
+    cc: () => J(402, {}),
+    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "atom=cc" },
+  });
+  try {
+    const r = await h.call(BODY({ max_tokens: 900 }), { cls: "atom" });
+    assert.equal((await r.json()).choices[0].message.content, "oc");
+    await h.settle();
+    assert.equal(h.calls.deepseek.length, 0);
+    assert.equal(h.calls.ae[0].blobs[3], "cmd:402>opencode:200");
+  } finally { h.restore(); }
+});
+
+test("12g 两家都坏 → 才退 DeepSeek，tag 按尝试顺序", async () => {
+  const h = harness({
+    oc: () => J(429, {}), cc: () => J(402, {}),
+    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "note=opencode" },
+  });
+  try {
+    const r = await h.call(BODY({ max_tokens: 14000 }));
+    await r.text();
+    await h.settle();
+    assert.equal(h.calls.deepseek.length, 1);
+    assert.equal(h.calls.ae[0].blobs[3], "opencode:429>cmd:402>deepseek:200");
   } finally { h.restore(); }
 });

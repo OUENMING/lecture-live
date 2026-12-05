@@ -222,13 +222,23 @@ const OPENCODE_MODEL_DEFAULT = "deepseek-v4.1-flash";
 //: 口径同 CC：先等响应头，再换正文预算；超时 / 断流都算失败（退回 DeepSeek）。
 const OPENCODE_HEADER_MS = 10_000;
 const OPENCODE_BODY_MS = 30_000;
-//: ⭐ 2026-12-05：大预算（≥ CMD_CHAT_LONG_TOKENS）与 cc 同口径等 75 s —— Go 也是非流式、写完才回头，
-//    11-30 实测 14000 预算 p50 约 36 s；10 s 的头预算会让每条大笔记都 `opencode:timeout` 再退 DeepSeek。
-const OPENCODE_LONG_HEADER_MS = 75_000;
-export function openCodeHeaderMs(env, body) {
+//: ⭐ 2026-12-05（作者定：笔记优先 opencode，给足时间，不行再换 cc）：大预算（≥ CMD_CHAT_LONG_TOKENS）等得久 ——
+//    Go 也是非流式、写完才回头，11-30 实测 14000 预算 p50 约 36 s。
+//    客户端单次上限 `NOTE_DEADLINE_S`：3.14.1 起 150 s → 等 110 s；更老的 90 s → 只等 75 s（再久客户端先断）。
+const OPENCODE_LONG_HEADER_MS = 110_000;
+const OPENCODE_LONG_HEADER_OLD_MS = 75_000;
+//: 客户端版本 ≥ 3.14.1（单次笔记上限 150 s 的第一版）？版本串取不到 / 形状不合 → 当老客户端（保守）。
+export function client150(ver) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(ver || ""));
+  if (!m) return false;
+  const [a, b, c] = m.slice(1).map(Number);
+  return a > 3 || (a === 3 && (b > 14 || (b === 14 && c >= 1)));
+}
+export function openCodeHeaderMs(env, body, ver = "") {
   const big = (Number(body?.max_tokens) || 0) >= (Number(env?.CMD_CHAT_LONG_TOKENS) || CMD_CHAT_LONG_TOKENS);
-  return big ? (Number(env?.OPENCODE_LONG_HEADER_MS) || OPENCODE_LONG_HEADER_MS)
-             : (Number(env?.OPENCODE_HEADER_MS) || OPENCODE_HEADER_MS);
+  if (!big) return Number(env?.OPENCODE_HEADER_MS) || OPENCODE_HEADER_MS;
+  return client150(ver) ? (Number(env?.OPENCODE_LONG_HEADER_MS) || OPENCODE_LONG_HEADER_MS)
+                        : (Number(env?.OPENCODE_LONG_HEADER_OLD_MS) || OPENCODE_LONG_HEADER_OLD_MS);
 }
 const openCodeHashes = new Map();   // install -> sha256 前 8 位（isolate 内复用，别每个请求算一遍）
 
@@ -398,14 +408,14 @@ async function fetchCmdChat(env, body) {
   Number(env.CMD_CHAT_BODY_MS) || CMD_CHAT_BODY_MS);
 }
 
-async function fetchOpenCode(env, body, session) {
+async function fetchOpenCode(env, body, session, ver = "") {
   return fetchTwoPhase(OPENCODE_URL, {
     authorization: `Bearer ${env.OPENCODE_GO_KEY}`,
     "content-type": "application/json",
     "user-agent": CMD_CHAT_UA,
     "x-opencode-session": session,
   }, openCodeBody(env, body),
-  openCodeHeaderMs(env, body),
+  openCodeHeaderMs(env, body, ver),
   Number(env.OPENCODE_BODY_MS) || OPENCODE_BODY_MS);
 }
 
@@ -473,8 +483,8 @@ async function attemptLongChat({ body, prefix, state, send }) {
 const cmdChatAttempt = (env, body) =>
   attemptLongChat({ body, prefix: "cmd", state: cmdState, send: () => fetchCmdChat(env, body) });
 
-const openCodeAttempt = (env, body, session) =>
-  attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session) });
+const openCodeAttempt = (env, body, session, ver = "") =>
+  attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver) });
 
 // 只放行客户端真用的模型（`main.py --cloud-model` / `keyentry` 的默认值），别让码变成任意模型的代付。
 const LLM_MODELS = new Set(["deepseek-flash", "deepseek-chat"]);
@@ -777,7 +787,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   // session 只要「同一安装同一调用类稳定」，install 缺失 / 形状不合 → anon。
   const tryOc = async () => {
     const a = await openCodeAttempt(env, body,
-      await openCodeSession(request.headers.get("x-classlive-install") || "", callClass));
+      await openCodeSession(request.headers.get("x-classlive-install") || "", callClass), ev.ver);
     oc = a.tag;
     chain.push(a.tag);
     return a.r;
@@ -795,6 +805,15 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
     if (!up && !forced && !/timeout$/.test(tag)) {
       const b = backupUpstream(env, target, body);
       if (b) up = await (b === "cc" ? tryCc() : tryOc());
+    }
+    // ⭐ 大预算 opencode **超时**：这次的时间已经花掉，不在本次里再等 cc，也**不退 DeepSeek**（作者：少花直连的钱）——
+    //    回 504，客户端按自己的重试（`note_v2.one` 一块 3 次）再来；opencode 此时在 60 s 短冷却里，
+    //    重试会经 `chatUpstream` 直接落到备用 cc（满 75 s）。cc 也不可用才照旧退 DeepSeek。
+    if (!up && !forced && target === "opencode" && /timeout$/.test(oc)
+        && backupUpstream(env, "opencode", body) === "cc") {
+      ev.up = `${chain.join(">")}>retry-cc`;
+      return new Response(JSON.stringify({ error: { message: "opencode timed out; retry will use the backup channel",
+        type: "upstream_timeout" } }), { status: 504, headers: { "content-type": "application/json" } });
     }
   }
   if (!up && useFastLlm(env, body, ev.country)) {

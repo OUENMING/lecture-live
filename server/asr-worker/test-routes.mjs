@@ -15,7 +15,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, {
   _leaseForTests, _resetCmdChat, _resetFastLlm, _resetOpenCode, _resetRoutes,
-  openCodeSession, openCodeHeaderMs, backupUpstream,
+  openCodeSession, openCodeHeaderMs, backupUpstream, client150,
 } from "./src/handler.js";
 import { defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from "./src/routes.js";
 import { PassCore } from "./src/passes-core.js";
@@ -562,13 +562,19 @@ test("12 admin routes/get：DO 读失败 -> 502，绝不装成空表（cl_admin 
 
 
 // ---------- 12. 2026-12-05：少花 DeepSeek 直连 —— 订阅通道互为备用 + opencode 大预算等 75 s ----------
-test("12a openCodeHeaderMs：大预算 75 s，小预算 10 s，env 可覆盖", () => {
-  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }), 75_000);
-  assert.equal(openCodeHeaderMs({}, { max_tokens: 4000 }), 75_000);
-  assert.equal(openCodeHeaderMs({}, { max_tokens: 3999 }), 10_000);
+test("12a openCodeHeaderMs：大预算新客户端 110 s / 老客户端 75 s，小预算 10 s，env 可覆盖", () => {
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "3.15.1"), 110_000);
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 4000 }, "3.14.1"), 110_000);
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "3.14.0"), 75_000, "3.14.0 客户端只等 90 s");
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, ""), 75_000, "版本未知按老的算");
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 3999 }, "3.15.1"), 10_000);
   assert.equal(openCodeHeaderMs({}, {}), 10_000);
-  assert.equal(openCodeHeaderMs({ OPENCODE_LONG_HEADER_MS: "90000" }, { max_tokens: 14000 }), 90_000);
+  assert.equal(openCodeHeaderMs({ OPENCODE_LONG_HEADER_MS: "90000" }, { max_tokens: 14000 }, "3.15.1"), 90_000);
   assert.equal(openCodeHeaderMs({ OPENCODE_HEADER_MS: "30" }, { max_tokens: 900 }), 30);
+  assert.equal(client150("4.0.0"), true);
+  assert.equal(client150("3.14.10"), true);
+  assert.equal(client150("3.9.9"), false);
+  assert.equal(client150("web-1.3.1"), false);
 });
 
 test("12b backupUpstream：opencode→cc 只给大预算；cc→opencode 不限；没 key 不换", () => {
@@ -617,18 +623,59 @@ test("12d 小预算 opencode 429 → 不换 cc（cc 关不掉思考），退 Dee
   } finally { h.restore(); }
 });
 
-test("12e opencode 超时 → 不再等 cc（时间已花掉），直接退 DeepSeek", async () => {
+test("12e 大预算 opencode 超时 + cc 可用 → 回 504 让客户端重试，不碰 DeepSeek；重试落到 cc", async () => {
   const h = harness({
     oc: (body, n, signal) => new Promise((resolve, reject) => {
       signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
     }),
-    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "note=opencode", OPENCODE_LONG_HEADER_MS: "30" },
+    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "note=opencode",
+           OPENCODE_LONG_HEADER_MS: "30", OPENCODE_LONG_HEADER_OLD_MS: "30" },
+  });
+  try {
+    const r1 = await h.call(BODY({ max_tokens: 14000 }));
+    assert.equal(r1.status, 504);
+    await r1.text();
+    await h.settle();
+    assert.equal(h.calls.cc.length, 0, "这一次不在请求里再等 cc");
+    assert.equal(h.calls.deepseek.length, 0, "也不退 DeepSeek");
+    assert.equal(h.calls.ae[0].blobs[3], "opencode:timeout>retry-cc");
+    assert.equal(h.calls.usage.length, 0, "504 不记用量");
+    const r2 = await h.call(BODY({ max_tokens: 21000 }));
+    assert.equal((await r2.json()).choices[0].message.content, "cc", "重试：opencode 短冷却中 → 备用 cc");
+    await h.settle();
+    assert.equal(h.calls.oc.length, 1);
+    assert.equal(h.calls.ae[1].blobs[3], "cmd:200");
+  } finally { h.restore(); }
+});
+
+test("12e2 opencode 超时但 cc 不可用（没 key）→ 照旧退 DeepSeek", async () => {
+  const h = harness({
+    oc: (body, n, signal) => new Promise((resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+    }),
+    env: { OPENCODE_GO_KEY: "k", CHAT_ROUTES: "note=opencode", OPENCODE_LONG_HEADER_OLD_MS: "30" },
   });
   try {
     const r = await h.call(BODY({ max_tokens: 14000 }));
+    assert.equal(r.status, 200);
     await r.text();
     await h.settle();
-    assert.equal(h.calls.cc.length, 0);
+    assert.equal(h.calls.ae[0].blobs[3], "opencode:timeout>deepseek:200");
+  } finally { h.restore(); }
+});
+
+test("12e3 小预算 opencode 超时 → 照旧退 DeepSeek（不回 504）", async () => {
+  const h = harness({
+    oc: (body, n, signal) => new Promise((resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+    }),
+    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "chapter=opencode", OPENCODE_HEADER_MS: "30" },
+  });
+  try {
+    const r = await h.call(BODY({ max_tokens: 2000 }), { cls: "chapter" });
+    assert.equal(r.status, 200);
+    await r.text();
+    await h.settle();
     assert.equal(h.calls.ae[0].blobs[3], "opencode:timeout>deepseek:200");
   } finally { h.restore(); }
 });

@@ -92,6 +92,8 @@ STREAM_SLICE = Slice("stream_core.py", "stream_asr.py", (
     "END_PUNCT",
     "CONTROL",
     "_is_end",
+    "_decimal_dot",
+    "_end_at",
     "Tok",
     "Sealed",
     "_HAN",

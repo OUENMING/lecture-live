@@ -326,7 +326,8 @@ th:first-child,td:first-child{padding-left:22px} th:last-child,td:last-child{pad
 .gantt .gl .who i{width:8px;height:8px;border-radius:50%;flex:none}
 .gantt .track{position:relative;height:14px}
 .gantt .track::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--sep2)}
-.gantt .track b{position:absolute;top:0;bottom:0;border-radius:4px;min-width:5px;cursor:pointer;transition:filter .15s}
+/* 条只用状态色：正常 = 中性灰；人的颜色只在左边圆点（以前条用人的颜色，boluo 恰好是红，和「红 = 没正常下课」撞了） */
+.gantt .track b{position:absolute;top:0;bottom:0;border-radius:4px;min-width:5px;cursor:pointer;transition:filter .15s;background:var(--ink3)}
 .gantt .track b:hover{filter:brightness(1.15)}
 .gantt .track b.bad{background:var(--red-d)!important} .gantt .track b.warn{background:var(--orange-d)!important}
 .gantt .days{position:relative;height:16px;font-size:10.5px;color:var(--ink3);margin-left:102px}
@@ -695,22 +696,52 @@ function api(name, body){
   .then(function(r){ return r.json().catch(function(){ throw new Error("HTTP " + r.status + "（回包不是 JSON）"); })
     .then(function(j){ if(!r.ok) throw new Error(j.error || ("HTTP " + r.status)); return j; }); });
 }
+/* 取数回来**只在内容真变了才重画**（cache_age 每次都变，比较时剔掉）；画也走 dataSoon() 攒一批再画。
+   以前每回来一个就整页重建一次：开面板 ~19 个请求 = 17 次重建 + 每次重播入场动画 → 「跳很多次」；
+   重建时恰好按着鼠标，mousedown / mouseup 落在新旧两个节点上 → 点击丢了（「点不开」）。 */
+function sigOf(j){ try { return JSON.stringify(j, function(k, v){ return k === "cache_age" ? undefined : v; }); } catch(e){ return String(Math.random()); } }
 function load(name, body, quiet){
   var s = S[name] || (S[name] = {});
-  s.busy = true; if(!quiet) schedule();
+  s.busy = true; if(!quiet) spin();
   return api(name, body).then(function(j){
     if(j && j.error){ s.err = j.error; } else { s.data = j; s.err = null; }
     s.at = Date.now();
   }, function(e){ s.err = e.message || String(e); s.at = Date.now(); })
-  .then(function(){ s.busy = false; if(name === "habits") state.habits = s.data; schedule(); });
+  .then(function(){
+    s.busy = false; if(name === "habits") state.habits = s.data;
+    var sig = (s.err || "") + "\u0000" + (s.err ? "" : sigOf(s.data));
+    if(sig !== s.sig){ s.sig = sig; dataSoon(); } else spin();
+  });
 }
 function D(name){ var s = S[name]; return s && s.data && !s.err ? s.data : null; }
 function ageOf(name){ var s = S[name]; if(!s || !s.at) return null; var base = s.data && typeof s.data.cache_age === "number" ? s.data.cache_age * 1000 : 0; return base + (Date.now() - s.at); }
 
 var RT = {view: lsGet("clui2-view", "overview"), days: lsGet("clui2-days", 7), theme: lsGet("clui2-theme", "auto"),
-  showRevoked: false, sheet: null, animUntil: 0, knowOpen: null, wsFilter: "all", prices: lsGet("clui-prices", null) || PRICES_DEF, prevNums: {}};
-var rq = 0;
-function schedule(){ if(rq) return; rq = requestAnimationFrame(function(){ rq = 0; render(); }); }
+  showRevoked: false, sheet: null, animPending: false, animNow: false, goAt: 0, knowOpen: null, wsFilter: "all", prices: lsGet("clui-prices", null) || PRICES_DEF, prevNums: {}};
+var rq = 0, dq = 0, dqFirst = 0, held = false, ptrDown = false, settleUntil = 0;
+/* 用户操作（切页、点按钮）：下一帧就画。按着鼠标时先不画，松手、click 派发完再画（不然点击会丢）。 */
+function schedule(){
+  if(ptrDown){ held = true; return; }
+  if(rq) return; rq = requestAnimationFrame(function(){ rq = 0; clearTimeout(dq); dq = 0; dqFirst = 0; render(); });
+}
+/* 数据回来：安静 120 ms 再画、最多攒 400 ms；刚打开（settleUntil 之前）还有请求在路上就继续等，最多 900 ms。 */
+function dataSoon(){
+  var now = Date.now(); if(!dqFirst) dqFirst = now;
+  clearTimeout(dq);
+  var wait = now < settleUntil && anyBusy() ? settleUntil - now : Math.min(120, dqFirst + 400 - now);
+  dq = setTimeout(function(){ dq = 0; dqFirst = 0; schedule(); }, Math.max(0, wait));
+  spin();
+}
+function anyBusy(){ return Object.keys(S).some(function(k){ return S[k].busy; }) || Object.keys(MIN).some(function(k){ return MIN[k].busy; }); }
+function spin(){
+  var busy = Object.keys(S).some(function(k){ return S[k].busy; }), b = document.getElementById("reload");
+  if(b) b.className = "icbtn" + (busy ? " spin" : "");
+}
+document.addEventListener("pointerdown", function(){ ptrDown = true; }, true);
+function ptrUp(){ if(!ptrDown) return; ptrDown = false; if(held){ held = false; setTimeout(schedule, 0); } }
+document.addEventListener("pointerup", ptrUp, true);
+document.addEventListener("pointercancel", ptrUp, true);
+addEventListener("blur", ptrUp);
 
 /* ================================================================
    提示框（tooltip）
@@ -755,7 +786,8 @@ function drawGrid(svg, W, H, pad, yt, fmt){
 }
 /* 柱状（可堆叠）：labels[]、series[{key,name,color,vals[]}]
    段与段之间留 2px 底色缝、顶上 4px 圆角（只给最上面那段）；悬停整列高亮 + 提示框。 */
-function animOn(){ return Date.now() < RT.animUntil && !matchMedia("(prefers-reduced-motion:reduce)").matches; }
+/* 入场动画只放一次：切页 / 换范围后第一张「数据到齐」的图（render 里定 RT.animNow），之后的重画不再重播。 */
+function animOn(){ return RT.animNow && !matchMedia("(prefers-reduced-motion:reduce)").matches; }
 function barChart(labels, series, opt){
   opt = opt || {};
   return chartBox(opt.h || 200, function(box, W, H){
@@ -1296,7 +1328,7 @@ function minutesOf(code, day){
   var k = code + "|" + day, m = MIN[k];
   if(!m || (!m.busy && Date.now() - m.at > (day === utcToday() ? 3 : 60) * 60000)){
     m = MIN[k] = m || {}; m.busy = true;
-    api("minutes", {code: code, day: day}).then(function(r){ m.data = r; m.err = null; }, function(e){ m.err = e.message; }).then(function(){ m.busy = false; m.at = Date.now(); schedule(); });
+    api("minutes", {code: code, day: day}).then(function(r){ m.data = r; m.err = null; }, function(e){ m.err = e.message; }).then(function(){ m.busy = false; m.at = Date.now(); var sig = (m.err || "") + "\u0000" + sigOf(m.data); if(sig !== m.sig){ m.sig = sig; dataSoon(); } });
   }
   return m;
 }
@@ -1396,7 +1428,7 @@ function calendar(days){
   for(var p = 0; p < wd; p++) grid.appendChild(h("i.pad"));
   var lv = function(v){ return v <= 0 ? 0 : v / mx < .15 ? 1 : v / mx < .35 ? 2 : v / mx < .65 ? 3 : 4; }, op = [0, .28, .5, .74, 1];
   keys.forEach(function(k, i){ var v = vals[k], L = lv(v), cell = h("i" + (k === utcToday() ? ".today" : ""), {style: L ? {background: "var(--seq)", opacity: op[L]} : null});
-    if(Date.now() < RT.animUntil) cell.style.animationDelay = Math.min(700, i * 12) + "ms";
+    if(animOn()) cell.style.animationDelay = Math.min(700, i * 12) + "ms";
     hover(cell, function(){ var pp = by[k]; return tipBox(k + "（" + "一二三四五六日"[(new Date(k + "T00:00:00Z").getUTCDay() + 6) % 7] + "）", Object.keys(pp).sort(function(a, b){ return pp[b] - pp[a]; }).map(function(n){ return [n, fmtDur(pp[n]), personColor(n)]; }), v ? fmtDur(v) : "没课"); });
     grid.appendChild(cell); });
   var weeks = Math.ceil((wd + keys.length) / 7);
@@ -1745,7 +1777,7 @@ function gantt(ss){
   var box = h("div.gantt");
   names.forEach(function(nm){ var col = personColor(nm), tr = h("div.track");
     by[nm].forEach(function(s){ var w = webLevel(s), a = (s.first_t - t0) / span, b = ((s.last_t || s.first_t) - t0) / span;
-      var blk = h("b" + (w.lv === "bad" ? ".bad" : w.lv === "warn" ? ".warn" : ""), {style:{left: a * 100 + "%", width: Math.max(.4, (b - a) * 100) + "%", background: col}, on:{click: function(){ openSheet({kind: "web", name: s.name, session: s.session}); }}});
+      var blk = h("b" + (w.lv === "bad" ? ".bad" : w.lv === "warn" ? ".warn" : ""), {style:{left: a * 100 + "%", width: Math.max(.4, (b - a) * 100) + "%"}, on:{click: function(){ openSheet({kind: "web", name: s.name, session: s.session}); }}});
       hover(blk, function(){ var r = s.report || {}; return tipBox(nm + " · " + whenIn(s.first_t, nm), [["状态", w.txt], ["时长", r.dur_s != null ? fmtDur(r.dur_s) : fmtDur((s.last_t - s.first_t) / 1000)], ["句数", num(r.sentences)], ["延迟 p50", ms(r.total_p50)]]); });
       tr.appendChild(blk); });
     box.appendChild(h("div.gl", null, h("div.who", null, h("i", {style:{background: col}}), nm), tr)); });
@@ -2237,7 +2269,7 @@ var VIEWS = [
   {id: "platform", name: "平台", icon: "cloud", fn: viewPlatform},
   {id: "desktop", name: "桌面课", icon: "desktop", fn: viewDesktop}
 ];
-function go(v){ if(!VIEWS.some(function(x){ return x.id === v; })) v = "overview"; RT.view = v; lsSet("clui2-view", v); RT.animUntil = Date.now() + 2500; if(location.hash !== "#" + v) history.replaceState(null, "", "#" + v); scrollTo({top: 0}); schedule(); }
+function go(v){ if(!VIEWS.some(function(x){ return x.id === v; })) v = "overview"; RT.view = v; lsSet("clui2-view", v); RT.animPending = true; RT.goAt = Date.now(); if(location.hash !== "#" + v) history.replaceState(null, "", "#" + v); scrollTo({top: 0}); schedule(); }
 function render(){
   ROs.forEach(function(r){ r.disconnect(); }); ROs = [];
   var al = alerts(), v = VIEWS.filter(function(x){ return x.id === RT.view; })[0] || VIEWS[0];
@@ -2253,8 +2285,12 @@ function render(){
   Array.prototype.forEach.call(document.querySelectorAll("#range button"), function(b){ b.setAttribute("aria-pressed", String(+b.dataset.v === RT.days)); });
   document.getElementById("range").style.visibility = (v.id === "web" || v.id === "queue") ? "hidden" : "";
   var busy = Object.keys(S).some(function(k){ return S[k].busy; });
-  document.getElementById("reload").className = "icbtn" + (busy ? " spin" : "");
-  var box = document.getElementById("view"), y = scrollY; box.classList.toggle("anim", Date.now() < RT.animUntil); box.innerHTML = ""; box.appendChild(v.fn()); if(Math.abs(scrollY - y) > 2) scrollTo({top: y});
+  spin();
+  RT.animNow = RT.animPending && (!anyBusy() || Date.now() - RT.goAt > 900); if(RT.animNow) RT.animPending = false;
+  /* 先把旧高度撑住再清空：不然页面瞬间变矮、浏览器把滚动位置夹回顶部，再滚回来 = 一跳 */
+  var box = document.getElementById("view"), y = scrollY; box.style.minHeight = box.offsetHeight + "px";
+  box.classList.toggle("anim", RT.animNow); box.innerHTML = ""; box.appendChild(v.fn()); box.style.minHeight = "";
+  if(Math.abs(scrollY - y) > 2) scrollTo({top: y});
   if(RT.sheet && (RT.sheet.kind !== "web")) renderSheet();
 }
 var FAST = ["list", "quota", "routes/get", "terms/stats"];
@@ -2274,7 +2310,7 @@ function startAuto(){
 function applyTheme(){
   var t = RT.theme; if(t === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
   Array.prototype.forEach.call(document.querySelectorAll("#theme button"), function(b){ b.setAttribute("aria-pressed", String(b.dataset.v === t)); });
-  RT.animUntil = 0; schedule();
+  RT.animPending = false; schedule();
 }
 function init(){
   document.getElementById("reload").appendChild(icon("reload"));
@@ -2284,14 +2320,14 @@ function init(){
   document.getElementById("shclose").addEventListener("click", closeSheet);
   document.addEventListener("keydown", function(e){ if(e.key === "Escape" && RT.sheet && !document.querySelector(".modal")) closeSheet(); });
   Array.prototype.forEach.call(document.querySelectorAll("#range button"), function(b){ b.addEventListener("click", function(){
-    RT.days = +b.dataset.v; lsSet("clui2-days", RT.days); RT.animUntil = Date.now() + 2500; schedule(); }); });
+    RT.days = +b.dataset.v; lsSet("clui2-days", RT.days); RT.animPending = true; RT.goAt = Date.now(); schedule(); }); });
   Array.prototype.forEach.call(document.querySelectorAll("#theme button"), function(b){ b.addEventListener("click", function(){ RT.theme = b.dataset.v; lsSet("clui2-theme", RT.theme); applyTheme(); }); });
   addEventListener("scroll", function(){ document.getElementById("toolbar").classList.toggle("scrolled", scrollY > 4); }, {passive: true});
   addEventListener("hashchange", function(){ go(location.hash.slice(1)); });
   document.addEventListener("visibilitychange", function(){ var dot = document.getElementById("livedot"); dot.classList.toggle("off", document.hidden); document.getElementById("livetxt").textContent = document.hidden ? "页面在后台 · 暂停刷新" : "自动刷新中"; if(!document.hidden) schedule(); });
   if(location.hash.length > 1) RT.view = location.hash.slice(1);
   if([0, 1, 7].indexOf(RT.days) < 0) RT.days = 7;
-  applyTheme(); go(RT.view); loadAll(false); startAuto();
+  settleUntil = Date.now() + 900; applyTheme(); go(RT.view); loadAll(false); startAuto();
 }
 init();
 })();

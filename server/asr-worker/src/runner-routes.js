@@ -8,6 +8,7 @@ import { SESSION_ID_RE } from "./web-session-core.js";
 import { courseKeyOf } from "./web-terms-core.js";
 import { personalTerms, sharedMerged } from "./web-terms.js";
 import { listSessionMaterials, sessionState } from "./web-materials.js";
+import { contextDuties, findRecap, recapKey } from "./web-recap.js";
 
 const COMPLETE_MAX = 8 * 1024 * 1024;   // 契约 §4.3：产物合计 8 MiB 上限
 const SUMMARY_MAX = 1024 * 1024;        // 契约 §3：summary.json ≤ 1 MiB
@@ -18,7 +19,7 @@ const HUB_STATUS = { bad_body: 400, not_found: 404, lease_mismatch: 409, stale_a
 const RUNNER_METHODS = {
   "/v1/runner/claim": "POST", "/v1/runner/heartbeat": "POST", "/v1/runner/complete": "POST",
   "/v1/runner/lines": "GET", "/v1/runner/live": "GET", "/v1/runner/summary": "PUT",
-  "/v1/runner/context": "GET",
+  "/v1/runner/context": "GET", "/v1/runner/recap": "PUT",
 };
 
 const json = (obj, status = 200) =>
@@ -128,6 +129,7 @@ export async function runnerRoute(request, env, path) {
   const url = new URL(request.url);
   if (path === "/v1/runner/lines") return linesRoute(env, url);
   if (path === "/v1/runner/context") return contextRoute(env, url);
+  if (path === "/v1/runner/recap") return recapRoute(request, env, url);
   return summaryRoute(request, env, url);
 }
 
@@ -256,7 +258,10 @@ async function contextRoute(env, url) {
   const materials = env.WEB_DATA
     ? (await listSessionMaterials(env, hash, sid).catch(() => [])).map((f) => ({ name: f.name, text: f.text }))
     : [];
-  return json({ course, terms: { personal, shared }, materials });
+  // 一些事儿 + 上一节回顾（2026-12-08）：全 fail-soft，拿不到 = 空数组 / null，笔记照出。
+  const duties = await contextDuties(env, hash, sid);
+  const prev_recap = await findRecap(env, hash, course, { exclude: sid });
+  return json({ course, terms: { personal, shared }, materials, duties, prev_recap });
 }
 
 // 写实时总结（W24 调）：≤ 1 MiB 的 JSON 原文落 R2。课不在 404、已删 410（防「删了又长回来」）。
@@ -276,6 +281,28 @@ async function summaryRoute(request, env, url) {
   if (st.status !== 200) return err("upstream", 502);
   await st.body?.cancel?.();
   await env.WEB_DATA.put(`web/${hash}/sessions/${sid}/summary.json`, text,
+    { httpMetadata: { contentType: "application/json" } });
+  return new Response(null, { status: 204 });
+}
+
+// 写课前回顾（2026-12-08）：runner 出完笔记交回回顾数据，≤ 64 KiB 的 JSON 原文落 R2。
+// 课不在 404、已删 410（同 summaryRoute 的语义）；形状不筑巢 —— 只有「是 JSON」这一道。
+async function recapRoute(request, env, url) {
+  const hash = url.searchParams.get("hash") || "";
+  const sid = url.searchParams.get("session_id") || "";
+  if (!HASH_RE.test(hash) || !SESSION_ID_RE.test(sid)) return err("bad_body", 400);
+  if (!env.WEB_DATA || !env.WEB_SESSIONS) return err("upstream", 503, "web_data");
+  if (Number(request.headers.get("content-length")) > SMALL_MAX) return err("too_large", 413);
+  const blob = await readCapped(request.body, SMALL_MAX);
+  if (!blob) return err("too_large", 413);
+  const text = await blob.text();
+  try { JSON.parse(text); } catch { return err("bad_body", 400, "json"); }
+  const st = await sessionState(env, hash, sid);
+  if (st.status === 404) return err("not_found", 404);
+  if (st.status === 410) return err("session_deleted", 410);
+  if (st.status !== 200) return err("upstream", 502);
+  await st.body?.cancel?.();
+  await env.WEB_DATA.put(recapKey(hash, sid), text,
     { httpMetadata: { contentType: "application/json" } });
   return new Response(null, { status: 204 });
 }

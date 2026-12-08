@@ -37,6 +37,12 @@ export function normalizeCourse(raw) {
   return s.length >= 1 && s.length <= COURSE_MAX ? s : null;
 }
 
+// 课名「宽松相等」键（2026-12-08 课前回顾）：去空白、不分大小写 —— 同码同课名串起前后两节课，
+// 只比对不落盘；课号那套严格的 courseKeyOf 是术语共享池用的，别混。
+export function looseCourseKey(raw) {
+  return String(raw ?? "").replace(/\s+/g, "").toLowerCase();
+}
+
 // 一批逐句的形状 / 大小。返回稳定的错误码（null = 收）。体积判在 handler（要真字节数）。
 export function checkLines(lines) {
   if (!Array.isArray(lines) || lines.length === 0) return "bad_body";

@@ -12,7 +12,7 @@
 // 规则全在 web-session-core.js（幂等 / confirmed_seq / seq_too_far / 批大小 / 状态机），这里只做 I/O。
 // ⚠️ 30 天生命周期配在桶上（`wrangler r2 bucket lifecycle add …`），代码里不删 —— 未部署。
 import {
-  SessionLedger, endDecision, jobUpdate, newSession, newId, normalizeMarks, renameCourse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
+  SessionLedger, endDecision, jobUpdate, newSession, newId, normalizeMarks, renameCourse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, looseCourseKey,
 } from "./web-session-core.js";
 
 // ⚠️ **动态** import 而不是静态：本文件的测试（test-web-session.mjs）要直接 new 这个类、喂内存 storage
@@ -26,6 +26,10 @@ try {
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
 const DAY_MS = 86400000;
+
+// /recap 最多回几节课（也 = Worker 找 recap.json 最多 get 几次）：子请求预算友好，
+// 超过 = 这门课 50 节内都没有回顾，再翻也没意义。
+const RECAP_SCAN_MAX = 50;
 
 // R2 10058 = 同一对象并发写过快。只对它重试；别的错照旧抛。
 const R2_SAME_OBJECT = /\(10058\)/;
@@ -65,6 +69,7 @@ export class WebSessions extends DurableObjectBase {
       case "/rename": return this.#rename(body);
       case "/state": return this.#state(url.searchParams.get("session_id"));
       case "/list": return this.#list(url.searchParams);
+      case "/recap": return this.#recapList(url.searchParams);
       case "/job_update": return this.#jobUpdate(body);
       case "/delete": return this.#delete(body);
       default: return json({ error: "not_found" }, 404);
@@ -241,6 +246,21 @@ export class WebSessions extends DurableObjectBase {
     }
     const more = from + limit < metas.length;
     return json({ sessions: out, next_before: more ? page.at(-1).session_id : null });
+  }
+
+  // 同课名会话列表（2026-12-08 课前回顾，GET /v1/web/recap 与 runner context 共用）：
+  // 去空白不分大小写比对课名，按开课时间倒序；exclude = 排除某节课（context 找「上一节」时传当前节）。
+  // 只回元数据 —— 有没有 recap.json 由 Worker 去 R2 看（每节一次 get，取回前 RECAP_SCAN_MAX 个封顶）。
+  async #recapList(params) {
+    const key = looseCourseKey(params.get("course") || "");
+    const exclude = String(params.get("exclude") || "");
+    if (!key) return json({ sessions: [] });
+    const metas = [...(await this.storage.list({ prefix: "meta:" }))].filter(Boolean)
+      .filter(([, m]) => m.session_id !== exclude && looseCourseKey(m.course) === key)
+      .map(([, m]) => m)
+      .sort((a, b) => (String(a.created_at) < String(b.created_at) ? 1 : -1))
+      .slice(0, RECAP_SCAN_MAX);
+    return json({ sessions: metas.map((m) => ({ session_id: m.session_id, course: m.course, created_at: m.created_at })) });
   }
 
   // 先账本后对象（契约 §6.3）：先把元数据 / seq 水位 / 任务删掉并落 tombstone —— 之后 lines 一律 410，

@@ -28,11 +28,19 @@ export interface PrepFailure {
 	reason: string;
 }
 
+/** 一份课件抽出的纯文字（2026-12-08）：runner 出笔记的课件核对要用 —— 块文字用空行连起来。 */
+export interface PrepText {
+	name: string;
+	text: string;
+}
+
 /** 这条流水线的产出。`terms` **只含复核通过的**（桌面 `prepare()` 里 `verified` 那条判据）。 */
 export interface PrepResult {
 	terms: string[];
 	stats: PrepStatsSummary;
 	failed: PrepFailure[];
+	/** 每份抽出来的课件一条（坏文件不在）；逐份 `putMaterial` 上云后 runner 那头拼进笔记 */
+	texts: PrepText[];
 }
 
 /** 审计数字：抽到了多少、分了几块；界面的「一份课件都没抽出来」靠它判。 */
@@ -64,6 +72,13 @@ export interface PrepareOptions {
 /** 默认上限：比桌面的 `DEFAULT_MAX_AUTO`（40）宽 —— 网页版由人勾选，不自动写盘。 */
 export const PREP_TERM_LIMIT = 100;
 
+/** 一份课件文字的字符上限 —— 与服务端 `MATERIALS_TEXT_MAX` 同一个数（超了 413）。 */
+export const MATERIALS_TEXT_MAX = 200_000;
+
+/** 抽出来的块 → 一份课件的纯文字：块间空行相连，截到上传上限。 */
+const textOf = (blocks: readonly PrepBlock[]): string =>
+	blocks.map((b) => b[0]).join('\n\n').slice(0, MATERIALS_TEXT_MAX);
+
 /**
  * 主流程。**永不抛**（除了调用方传错类型）：坏文件进 `failed`，一块抽不出来进 `failed`，
  * 其余照常往下走 —— 一个 PDF 坏了不该让另外五份课件白抽。
@@ -93,11 +108,7 @@ export async function prepareTerms(
 	}
 
 	if (!perFile.length) {
-		return {
-			terms: [],
-			stats: { files: 0, blocks: 0, chars: 0, chunks: 0 },
-			failed
-		};
+		return { terms: [], stats: { files: 0, blocks: 0, chars: 0, chunks: 0 }, failed, texts: [] };
 	}
 
 	const groups = py.chunks(perFile);
@@ -132,7 +143,8 @@ export async function prepareTerms(
 		return {
 			terms: [],
 			stats: { files: perFile.length, blocks: blocks.length, chars, chunks: groups.length },
-			failed
+			failed,
+			texts: perFile.map(([name, bs]) => ({ name, text: textOf(bs) }))
 		};
 	}
 
@@ -141,7 +153,8 @@ export async function prepareTerms(
 	return {
 		terms,
 		stats: { files: perFile.length, blocks: blocks.length, chars, chunks: groups.length },
-		failed
+		failed,
+		texts: perFile.map(([name, bs]) => ({ name, text: textOf(bs) }))
 	};
 }
 

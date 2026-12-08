@@ -61,3 +61,21 @@ T_act=0.14 时任何 M 都零错、覆盖 33 的最大 M=0.03；T_ask = T_act（
 中档漏的 2 节都是 ECON10730（语料里仅 2 节，冷启动）——产品路径上用户点「不是」进否定表，可恢复。
 
 **P1/P2 采用**：签名 = 命中池词表按 idf 截前 80；相似度 = idf 加权 Jaccard；T_act=0.14、M=0.03、T_ask=0.14。
+
+## 实现记录（2026-12-08，后端与纯逻辑 pi 交）
+
+- **P0**（commit 06c919b）：`docs/experiments/course-match-20261208/{data,eval_sigs,export_fixture}.py`。选①；
+  零错邻域与每节分档明细见脚本输出与 `~/pi-runs/coursematch-20261208/P0.md`。
+- **P1**（commit 688d0d3）：`web/src/lib/course/{signature,decide,naming}.ts` +
+  `web/tests/course/{signature,decide,naming}.test.ts`（19 例）+ `fixture.json`（62 KB，三节真课，
+  Python 与 TS 逐数对：签名 / 两两相似度 / 三档判定 / 否定降档）。
+  **偏离**：`signature(lines, pool)` 比计划多了 pool（term→idf）参数——①的口径必须吃池，池从哪取是页面层的事，
+  纯函数不该自己找；`T_ask` 定为 = `T_act`（不设死区，见 P0 结果）。
+- **P2**（commit a96cb41）：四个接口落在 `web-session-core.js`（形状判据）+ DO `POST /sig /sigs /cmeta /neg`
+  + `handler.js`（路由 / 16 KiB 真字节判）；`test-web-course.mjs`（9 例，含 DELETE 后三族键全清）；
+  `npm test` 383 例全绿。
+- **P3**（本 commit）：契约文档同步——`docs/API-web-v0-20261117.md` 新增 §3.11（四接口 + 错误码表 +
+  鉴权 / CORS 说明），顶部版本摘要同步。**未动** `CONTRACT-runner-20261120.md`：runner 不碰这条线。
+- **留给页面的三件事**：① 池（term→idf）从哪取（候选：Worker 共享池加一个无课号的整体出口，或
+  首次用 GET /sigs 的历史签名并池）；② 否定表缺 GET（重开页面拿不回已点过的「不是」，§3.11 末已记）；
+  ③ 建议名两级（`heardCode` → 第一个章节标题）的页面接线。

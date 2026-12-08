@@ -84,12 +84,13 @@ test('texts 截到上传上限：超长块文字只留前 200 000 字符', async
 	assert.equal(res.texts[0].text.slice(0, 4), 'seed');
 });
 
-test('uploadMaterials：逐份 PUT、参数透传；一份失败不带走其余、永不抛', async () => {
-	const calls: { course: string; name: string; text: string }[] = [];
+test('uploadMaterials：逐份 PUT、sessionId 透传；一份失败不带走其余、永不抛', async () => {
+	const SID = 's_0123456789ab';
+	const calls: { sessionId: string; name: string; text: string }[] = [];
 	let n = 0;
 	const api = {
-		putMaterial: async (course: string, name: string, text: string) => {
-			calls.push({ course, name, text });
+		putMaterial: async (sessionId: string, name: string, text: string) => {
+			calls.push({ sessionId, name, text });
 			n += 1;
 			if (n === 2) throw new Error('413 too_large');
 		}
@@ -100,16 +101,16 @@ test('uploadMaterials：逐份 PUT、参数透传；一份失败不带走其余�
 		{ name: 'wk3.pptx', text: 'c' },
 		{ name: 'bad', text: 1 as unknown as string }
 	];
-	const got = await uploadMaterials(api, 'ECON 10770', texts);
+	const got = await uploadMaterials(api, SID, texts);
 	assert.deepEqual(got, { ok: 2, failed: 2 });
 	assert.deepEqual(
 		calls.map((c) => c.name),
 		['wk1.pptx', 'wk2.pptx', 'wk3.pptx'],
 		'形状不对的那条不发请求，只计数'
 	);
-	assert.equal(calls[0].course, 'ECON 10770', '课名原样透传（归一在服务端）');
+	assert.equal(calls[0].sessionId, SID, 'sessionId 原样透传（与课名无关，改名不影响）');
 	// 全挂也回计数、不抛
 	const dead = { putMaterial: async () => Promise.reject(new Error('network')) };
-	assert.deepEqual(await uploadMaterials(dead, 'C', [{ name: 'x', text: '' }]), { ok: 0, failed: 1 });
-	assert.deepEqual(await uploadMaterials(dead, 'C', []), { ok: 0, failed: 0 });
+	assert.deepEqual(await uploadMaterials(dead, SID, [{ name: 'x', text: '' }]), { ok: 0, failed: 1 });
+	assert.deepEqual(await uploadMaterials(dead, SID, []), { ok: 0, failed: 0 });
 });

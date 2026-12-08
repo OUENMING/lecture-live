@@ -222,6 +222,24 @@ const OPENCODE_MODEL_DEFAULT = "deepseek-v4.1-flash";
 //: 口径同 CC：先等响应头，再换正文预算；超时 / 断流都算失败（退回 DeepSeek）。
 const OPENCODE_HEADER_MS = 10_000;
 const OPENCODE_BODY_MS = 30_000;
+//: ⭐ 2026-12-05（作者定：笔记优先 opencode，给足时间，不行再换 cc）：大预算（≥ CMD_CHAT_LONG_TOKENS）等得久 ——
+//    Go 也是非流式、写完才回头，11-30 实测 14000 预算 p50 约 36 s。
+//    客户端单次上限 `NOTE_DEADLINE_S`：3.14.1 起 150 s → 等 110 s；更老的 90 s → 只等 75 s（再久客户端先断）。
+const OPENCODE_LONG_HEADER_MS = 110_000;
+const OPENCODE_LONG_HEADER_OLD_MS = 75_000;
+//: 客户端版本 ≥ 3.14.1（单次笔记上限 150 s 的第一版）？版本串取不到 / 形状不合 → 当老客户端（保守）。
+export function client150(ver) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(ver || ""));
+  if (!m) return false;
+  const [a, b, c] = m.slice(1).map(Number);
+  return a > 3 || (a === 3 && (b > 14 || (b === 14 && c >= 1)));
+}
+export function openCodeHeaderMs(env, body, ver = "") {
+  const big = (Number(body?.max_tokens) || 0) >= (Number(env?.CMD_CHAT_LONG_TOKENS) || CMD_CHAT_LONG_TOKENS);
+  if (!big) return Number(env?.OPENCODE_HEADER_MS) || OPENCODE_HEADER_MS;
+  return client150(ver) ? (Number(env?.OPENCODE_LONG_HEADER_MS) || OPENCODE_LONG_HEADER_MS)
+                        : (Number(env?.OPENCODE_LONG_HEADER_OLD_MS) || OPENCODE_LONG_HEADER_OLD_MS);
+}
 const openCodeHashes = new Map();   // install -> sha256 前 8 位（isolate 内复用，别每个请求算一遍）
 
 // ---- 上游路由表（唯一定义点是 routes.js；这里只负责「表从哪来」和「闸在哪」）----
@@ -251,16 +269,36 @@ async function chatRoutes(env) {
 
 //: 表里说哪家 + 三道闸（流式 / key / 冷却）。**纯函数**：表从参数来，方便判据直接喂。
 //  任何一条不满足都回 deepseek —— 表写错、key 没配、上游在冷却，都只是「这条路不通」，不是错误。
-export function chatUpstream(env, routes, body, callClass = "", rawMaxTok = undefined) {
+export function chatUpstream(env, routes, body, callClass = "", rawMaxTok = undefined, { backup = true } = {}) {
   if (body?.stream) return "deepseek";      // 流式（实时翻译 / 草稿）永远不走 cc / opencode
   const want = resolveRoute(routes, callClass, { max_tokens: rawMaxTok === undefined ? body?.max_tokens : rawMaxTok });
   if (want === "cc") {
-    return (env.CMD_CHAT_KEY || env.JEV_CC_KEY) && Date.now() >= cmdState.down ? "cc" : "deepseek";
+    if (ccReady(env)) return "cc";
+    return (backup && backupUpstream(env, "cc", body)) || "deepseek";
   }
   if (want === "opencode") {
-    return env.OPENCODE_GO_KEY && Date.now() >= ocState.down ? "opencode" : "deepseek";
+    if (ocReady(env)) return "opencode";
+    return (backup && backupUpstream(env, "opencode", body)) || "deepseek";
   }
   return "deepseek";
+}
+
+const ccReady = (env) => !!(env.CMD_CHAT_KEY || env.JEV_CC_KEY) && Date.now() >= cmdState.down;
+const ocReady = (env) => !!env.OPENCODE_GO_KEY && Date.now() >= ocState.down;
+
+//: ⭐ 2026-12-05（作者定：尽量少花 DeepSeek 官方直连的钱）：cc / opencode 是**订阅额度**，DeepSeek 直连按量扣钱。
+//    主通道不可用（冷却 / 额度用完 / 很快就失败）时，先换另一家订阅通道，两家都不行才退 DeepSeek。
+//    · opencode → cc：**只给大预算**（≥ CMD_CHAT_LONG_TOKENS）。cc 关不掉思考，小预算会被推理吃光（见 cmdHeaderMs 注释）。
+//    · cc → opencode：不限预算（Go 认 thinking:disabled，小预算也能写出正文）。
+//    · 主通道**超时**之后不换（见 handler 里的调用处）：大预算一次就等了 75 s，客户端单次 150 s，不够再等一家。
+//    回上游名，或 "" = 没有可换的。
+export function backupUpstream(env, primary, body) {
+  if (primary === "opencode") {
+    const big = (Number(body?.max_tokens) || 0) >= (Number(env?.CMD_CHAT_LONG_TOKENS) || CMD_CHAT_LONG_TOKENS);
+    return big && ccReady(env) ? "cc" : "";
+  }
+  if (primary === "cc") return ocReady(env) ? "opencode" : "";
+  return "";
 }
 
 //: 生产路径：等一下表（60 s 一次），再过闸。
@@ -370,14 +408,14 @@ async function fetchCmdChat(env, body) {
   Number(env.CMD_CHAT_BODY_MS) || CMD_CHAT_BODY_MS);
 }
 
-async function fetchOpenCode(env, body, session) {
+async function fetchOpenCode(env, body, session, ver = "") {
   return fetchTwoPhase(OPENCODE_URL, {
     authorization: `Bearer ${env.OPENCODE_GO_KEY}`,
     "content-type": "application/json",
     "user-agent": CMD_CHAT_UA,
     "x-opencode-session": session,
   }, openCodeBody(env, body),
-  Number(env.OPENCODE_HEADER_MS) || OPENCODE_HEADER_MS,
+  openCodeHeaderMs(env, body, ver),
   Number(env.OPENCODE_BODY_MS) || OPENCODE_BODY_MS);
 }
 
@@ -445,8 +483,8 @@ async function attemptLongChat({ body, prefix, state, send }) {
 const cmdChatAttempt = (env, body) =>
   attemptLongChat({ body, prefix: "cmd", state: cmdState, send: () => fetchCmdChat(env, body) });
 
-const openCodeAttempt = (env, body, session) =>
-  attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session) });
+const openCodeAttempt = (env, body, session, ver = "") =>
+  attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver) });
 
 // 只放行客户端真用的模型（`main.py --cloud-model` / `keyentry` 的默认值），别让码变成任意模型的代付。
 const LLM_MODELS = new Set(["deepseek-flash", "deepseek-chat"]);
@@ -739,20 +777,44 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   // ⭐ 单请求指定上游（2026-11-17）：只给**测试码**（默认 `test1`，env `ROUTE_OVERRIDE_PASSES` 可改）——
   //    A/B 三家时不用动全局表，正在上课的别人不受影响。三道闸（流式 / key / 冷却）照样过。
   const override = String(request.headers.get("x-classlive-route") || "").trim().toLowerCase();
-  const target = override && UPSTREAMS.includes(override) && routeOverrideAllowed(env, ev.name)
-    ? chatUpstream(env, { "*": override }, body, callClass, rawMaxTok)
+  // 测试码点名上游 = A/B 要的就是**那一家**：不换备用通道（主通道不可用就照旧退 DeepSeek）。
+  const forced = !!(override && UPSTREAMS.includes(override) && routeOverrideAllowed(env, ev.name));
+  const target = forced
+    ? chatUpstream(env, { "*": override }, body, callClass, rawMaxTok, { backup: false })
     : await pickChatUpstream(env, body, callClass, rawMaxTok);
   let up = null, fast = "", cmd = "", oc = "";
-  if (target === "cc") {
+  const chain = [];   // cc / opencode 按实际尝试顺序记 tag（主通道 → 备用），进 ev.up
+  // session 只要「同一安装同一调用类稳定」，install 缺失 / 形状不合 → anon。
+  const tryOc = async () => {
+    const a = await openCodeAttempt(env, body,
+      await openCodeSession(request.headers.get("x-classlive-install") || "", callClass), ev.ver);
+    oc = a.tag;
+    chain.push(a.tag);
+    return a.r;
+  };
+  const tryCc = async () => {
     const a = await cmdChatAttempt(env, body);
     cmd = a.tag;
-    up = a.r;
-  } else if (target === "opencode") {
-    // session 只要「同一安装同一调用类稳定」，install 缺失 / 形状不合 → anon。
-    const a = await openCodeAttempt(env, body,
-      await openCodeSession(request.headers.get("x-classlive-install") || "", callClass));
-    oc = a.tag;
-    up = a.r;
+    chain.push(a.tag);
+    return a.r;
+  };
+  if (target === "cc" || target === "opencode") {
+    up = await (target === "cc" ? tryCc() : tryOc());
+    // 主通道很快就失败（402 / 429 / 坏内容…）→ 换另一家订阅通道一次；超时不换（时间已经花掉了）。
+    const tag = target === "cc" ? cmd : oc;
+    if (!up && !forced && !/timeout$/.test(tag)) {
+      const b = backupUpstream(env, target, body);
+      if (b) up = await (b === "cc" ? tryCc() : tryOc());
+    }
+    // ⭐ 大预算 opencode **超时**：这次的时间已经花掉，不在本次里再等 cc，也**不退 DeepSeek**（作者：少花直连的钱）——
+    //    回 504，客户端按自己的重试（`note_v2.one` 一块 3 次）再来；opencode 此时在 60 s 短冷却里，
+    //    重试会经 `chatUpstream` 直接落到备用 cc（满 75 s）。cc 也不可用才照旧退 DeepSeek。
+    if (!up && !forced && target === "opencode" && /timeout$/.test(oc)
+        && backupUpstream(env, "opencode", body) === "cc") {
+      ev.up = `${chain.join(">")}>retry-cc`;
+      return new Response(JSON.stringify({ error: { message: "opencode timed out; retry will use the backup channel",
+        type: "upstream_timeout" } }), { status: 504, headers: { "content-type": "application/json" } });
+    }
   }
   if (!up && useFastLlm(env, body, ev.country)) {
     try {
@@ -795,11 +857,11 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
       });
       ev.up = [oc, cmd].filter(Boolean).join(">");   // opencode:402>deepseek:402>cmd:200（OCR 11-17）
     } else {
-      const pre = [oc, cmd, fast].filter(Boolean).join(">");   // opencode:402>deepseek:200 / cmd:timeout>deepseek:200
+      const pre = [...chain, fast].filter(Boolean).join(">");   // opencode:402>deepseek:200 / cmd:timeout>deepseek:200
       ev.up = pre ? `${pre}>deepseek:${dsStatus}` : `deepseek:${dsStatus}`;
     }
   } else {
-    ev.up = oc || cmd || fast;   // opencode:<status> / cmd:<status> / openrouter:<status>
+    ev.up = [...chain, fast].filter(Boolean).join(">");   // opencode:200 / opencode:402>cmd:200 / openrouter:200
   }
   const headers = { "content-type": up.headers.get("content-type") || "application/json" };
   if (!up.ok || !up.body) {

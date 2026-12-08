@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import threading
@@ -29,6 +30,11 @@ except ImportError:                  # 脚本式 import（server/runner 在 sys.
             pass
 
 import live_summary as _live
+# 2026-12-08 一些事儿：复用桌面的纯函数（识别 / 日期换算），一条不另写
+import duty as _duty
+#: summary.json 里一条「一些事儿」的字段（契约 §5）：就这几个 —— zh / src 那些留在桌面那条路
+_DUTY_KEYS = ("type", "title", "quote", "quote_kind", "date", "time",
+              "inferred", "phrase", "undecided")
 # W16 §K：只关「逐段刷新」这一支（`_maybe_interim` 运行时读模块全局），
 # 首段（FIRST_INTERIM_AFTER_S=0）与封章照旧 → 每章 ≈2 次模型调用。
 _live.REFRESH_GAP_S = float("inf")
@@ -77,6 +83,20 @@ def _chat_for(hash16: str):
     return chat
 
 
+def _day_for(started_at, tz) -> "date":
+    """开课当天（按这节课的 tz；认不出就 UTC 今天）—— `duty.candidate` 换算日期的锚。"""
+    try:
+        ts = datetime.fromisoformat(str(started_at or "").replace("Z", "+00:00"))
+        try:
+            from zoneinfo import ZoneInfo
+            tzinfo = ZoneInfo(str(tz) or "UTC")
+        except Exception:                                  # noqa: BLE001
+            tzinfo = timezone.utc
+        return ts.astimezone(tzinfo).date()
+    except Exception:                                      # noqa: BLE001
+        return datetime.now(timezone.utc).date()
+
+
 def _hms(sec: float) -> str:
     """课内秒 → "HH:MM:SS"（桌面 feed 第 2 元素同形；`_span_s` 只取差，锚点无关）。"""
     n = int(max(0.0, sec))
@@ -86,8 +106,9 @@ def _hms(sec: float) -> str:
 class _Session:
     """一节课：游标 + 桌面状态机 + 它自己的 worker 线程（时钟 = 内容秒锚 + 墙钟漂移）。"""
 
-    def __init__(self, hash16: str, session_id: str):
+    def __init__(self, hash16: str, session_id: str, x: dict):
         self.hash, self.sid = hash16, session_id
+        self.day = _day_for(x.get("started_at"), x.get("tz"))   # 开课当天（按 tz）：日期锚
         self.after = 0                 # 游标：已喂到的最大 seq
         self.vbase = 0.0               # 时钟锚：最新一句的课内秒
         self.vwall = time.monotonic()  # 锚定那一刻的墙钟
@@ -96,6 +117,7 @@ class _Session:
         self.done = False              # 可从 state 移除
         self.lock = threading.Lock()
         self.chapters = {}             # 章 id → 最新 emit 记录（worker 线程写）
+        self.duties = {}               # id → 一些事儿条目（先到先占，同 id 只留第一份）
         self.running = threading.Event()
         self.running.set()
         self.summ = _live.LiveSummarizer(chat=_chat_for(hash16),
@@ -109,12 +131,37 @@ class _Session:
         return self.vbase + (time.monotonic() - self.vwall)
 
     def _emit(self, p: dict) -> None:
-        """只收章节（summary.json 只装它）；deadline / atoms / gap 忽略。"""
-        if isinstance(p, dict) and p.get("kind") == "chapter":
+        """收章节 + 一些事儿（summary.json 只装这两样）；atoms / gap 忽略。"""
+        if not isinstance(p, dict):
+            return
+        kind = p.get("kind")
+        if kind == "chapter":
             c = p.get("chapter") or {}
             with self.lock:
                 self.chapters[c.get("id")] = c
                 self.dirty = True
+        elif kind == "deadline":
+            self._offer_duty(p)
+
+    def _offer_duty(self, p: dict) -> None:
+        """deadline payload → 条目（纯函数 `duty.candidate`）；过了的加稳定 id 存内存。
+
+        id = sha1(quote) 前 12 位：同一条话重复报只留一份（网页「记下 / 忽略」按 id 对账）。
+        新条目置 dirty —— 章节不会再变时也要写回（下个 tick 就走）。
+        ⚠️ 跑在 LiveSummarizer 的 worker 线程 —— candidate 纯函数、失败整条丢弃，绝不抛。
+        """
+        try:
+            cand = _duty.candidate(p, day=self.day)
+            if not cand:
+                return
+            rid = hashlib.sha1(str(cand.get("quote") or "").encode("utf-8")).hexdigest()[:12]
+            item = {"id": rid, **{k: cand[k] for k in _DUTY_KEYS}}
+            with self.lock:
+                if rid not in self.duties:
+                    self.duties[rid] = item
+                    self.dirty = True
+        except Exception:                                  # noqa: BLE001
+            pass
 
 
 def _para_zh(para) -> str:
@@ -144,9 +191,11 @@ def _doc(s: _Session, final: bool) -> dict:
         "points": [z for z in (str(x.get("zh") or x.get("en") or "")
                                for x in (c.get("sentences") or ())) if z.strip()],
     } for i, c in enumerate(chs)]
+    with s.lock:
+        duties = list(s.duties.values())
     return {"session_id": s.sid,
             "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "final": bool(final), "chapters": chapters}
+            "final": bool(final), "chapters": chapters, "duties": duties}
 
 
 def _gone(e) -> bool:
@@ -244,7 +293,7 @@ def _tick(client, state: dict) -> None:
             print(f"[summary] 同时 {MAX_SESSIONS} 节课，跳过新课 {k[1]}", flush=True)
             continue
         try:
-            sessions[k] = _Session(k[0], k[1])
+            sessions[k] = _Session(k[0], k[1], x)
         except Exception as e:         # noqa: BLE001
             print(f"[summary] 开课失败 {k[1]}: {e}", flush=True)
     for k, s in list(sessions.items()):

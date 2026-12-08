@@ -11,11 +11,13 @@
 from __future__ import annotations
 
 import os
+import hashlib
 import shutil
 import sys
 import tempfile
 import time
 import unittest
+from datetime import date
 from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,8 +37,10 @@ CHAPTER_REPLY = {"title": "Elasticity", "title_zh": "弹性",
                                 "src": [1]}],
                  "para": {"lead": {"en": "Lead", "zh": "第一段结论", "src": [1]},
                           "body": []}}
-TOP_KEYS = {"session_id", "updated_at", "final", "chapters"}          # 契约 §5
+TOP_KEYS = {"session_id", "updated_at", "final", "chapters", "duties"}   # 契约 §5（2026-12-08 加 duties）
 CH_KEYS = {"idx", "title", "start_seq", "end_seq", "closed", "summary", "points"}
+DUTY_KEYS = {"id", "type", "title", "quote", "quote_kind", "date", "time",
+              "inferred", "phrase", "undecided"}     # 契约 §5 duties 条目形状
 
 
 class FakeClient:
@@ -274,6 +278,75 @@ class TestLifecycle(TickBase):
             self.assertEqual(c.puts, [])        # 不收尾、不写 final
 
 
+class TestDuties(TickBase):
+    """2026-12-08 一些事儿：deadline payload → duties（docs/PLAN-web-recap-duties-20261208.md）。
+    白盒直调 `_emit`（判据全在 `_duty.candidate`，桌面侧另有表驱动测试）。"""
+
+    def _session(self):
+        h, sid = "dddd00000000000d", "s_duty"
+        c = FakeClient()
+        c.live_now = [live_entry(h, sid)]
+        c.lines_by[(h, sid)] = mklines(0, 5, 0, 2)
+        c.visible[(h, sid)] = 5
+        st = {}
+        fake, _ = make_fake_chat()
+        with mock.patch("build_notes._chat_json", fake):
+            summary_job.tick(c, st, 0.0)
+            return st["sessions"][(h, sid)]
+
+    def test_day_for_tz(self):
+        # 开课当天按 job 的 tz：都柏林 09:00 UTC = 当天；坏 tz / 空 started_at 兑底不炸
+        self.assertEqual(summary_job._day_for("2026-11-20T09:00:00Z", "Europe/Dublin"),
+                         date(2026, 11, 20))
+        self.assertEqual(summary_job._day_for("2026-11-20T23:30:00Z", "Asia/Shanghai"),
+                         date(2026, 11, 21), "跨日按本地时区算")
+        self.assertEqual(summary_job._day_for("2026-11-20T09:00:00Z", "Not/AZone"),
+                         date(2026, 11, 20), "坏 tz 名 → UTC 兕底")
+        self.assertIsInstance(summary_job._day_for("", "Europe/Dublin"), date)
+
+    def test_deadline_emit_dedup_and_doc(self):
+        s = self._session()
+        self.assertEqual(s.day, date(2026, 11, 20), "开课当天作日期锚（live 表的 tz）")
+        # 没时间指向 → 不认（`has_time_pointer` 那道闸门）
+        s._emit({"kind": "deadline", "t": "00:01:00",
+                 "quote": "There is an assignment on Brightspace", "zh": "有个作业",
+                 "src": [1], "source": "regex", "changed": False})
+        self.assertEqual(s.duties, {})
+        # 有日期 → 认，id = sha1(quote) 前 12 位，字段一个不多一个不少
+        s._emit({"kind": "deadline", "t": "00:02:00",
+                 "quote": "The midterm is due next Friday", "zh": "期中考试下周五交",
+                 "src": [2], "source": "regex", "changed": False})
+        self.assertEqual(len(s.duties), 1)
+        item = next(iter(s.duties.values()))
+        self.assertEqual(set(item), DUTY_KEYS, item)
+        self.assertEqual(item["id"],
+                         hashlib.sha1(b"The midterm is due next Friday").hexdigest()[:12])
+        self.assertEqual((item["type"], item["title"]), ("考试", "期中考试下周五交"))
+        self.assertEqual(item["date"], "2026-11-27", "按开课当天推算的日期")
+        self.assertFalse(item["undecided"])
+        # 同 quote 再来（模型那条后到）→ 去重，不重置 dirty；新条目才置 dirty，下个 tick 就写回
+        s.dirty = False
+        s._emit({"kind": "deadline", "t": "00:03:00",
+                 "quote": "The midterm is due next Friday", "zh": "",
+                 "src": [3], "source": "model", "changed": True})
+        self.assertEqual(len(s.duties), 1)
+        self.assertFalse(s.dirty, "重复条目不重置 dirty")
+        # 不同 quote → 第二条；_doc 带 duties（没有 → []）
+        s._emit({"kind": "deadline", "t": "00:04:00",
+                 "quote": "We moved the exam to December 20", "zh": "考试改到12月20日",
+                 "src": [4], "source": "model", "changed": True})
+        self.assertTrue(s.dirty, "新条目也要写回，别等下一章")
+        doc = summary_job._doc(s, False)
+        self.assertEqual(set(doc), TOP_KEYS)
+        self.assertEqual(len(doc["duties"]), 2)
+        self.assertEqual([d["id"] for d in doc["duties"]], list(s.duties),
+                         "顺序 = 认到的先后")
+        self.assertTrue(all(set(d) == DUTY_KEYS for d in doc["duties"]))
+        # 没认到任何条目的课：duties = []（不是缺字段）
+        s2 = self._session()
+        self.assertEqual(summary_job._doc(s2, True)["duties"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
@@ -292,7 +365,7 @@ class TestDirtyRace(unittest.TestCase):
 
         made = {}
 
-        def mk(h, sid):
+        def mk(h, sid, entry=None):
             made["s"] = S(h, sid)
             return made["s"]
 

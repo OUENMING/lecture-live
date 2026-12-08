@@ -14,6 +14,7 @@ import { openStore, type LineStore } from '../store';
 import { Translator, createPrompt } from '../translate';
 import { appendTerms, mergeForContext, termsForClass } from '../terms/cloud';
 import { attachSync, type SyncView } from './sync';
+import { probeSummary, regionChoice } from './region-probe';
 import { startClassTelemetry } from './class-telemetry';
 import { marksOf, termsText } from '../env';
 import { personalTerms } from '../terms/personal';
@@ -108,9 +109,11 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 	// 测试数据（旁路，出错只丢数据）：开课前就起，领 key 失败也要记下来
 	const ct = startClassTelemetry({ session_id, course });
 	const k0 = performance.now();
+	// 选区：首页后台量好的结果（`region-probe.ts`）；没有 / 过期 / 差不到 80 ms 就不带，交给 Worker 默认。只读、不等。
+	const pick = regionChoice();
 	let first: SonioxKey;
 	try {
-		first = await getSonioxKey();
+		first = await getSonioxKey(pick.region || undefined);
 	} catch (e) {
 		ct.track('key_failed', { ms: Math.round(performance.now() - k0), err: String((e as Error)?.message ?? e).slice(0, 300), kind: (e as { kind?: string })?.kind });
 		void ct.end({ reason: 'key_failed' });
@@ -118,7 +121,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 		stopBeat(!resumed);
 		throw e;
 	}
-	ct.track('key_ok', { ms: Math.round(performance.now() - k0), region: first.region, max_session_s: first.max_session_s, web_rt_left_s: first.web_rt_left_s });
+	ct.track('key_ok', { ms: Math.round(performance.now() - k0), region: first.region, max_session_s: first.max_session_s, web_rt_left_s: first.web_rt_left_s, probe: probeSummary(pick) });
 	if (opts.sonioxZh) ct.track('sxzh_on'); // 实验：Soniox 中文草稿（逐句延迟在 tr 句子打点的 lat.sx_ms 里）
 	let quotaEndsAt = first.web_rt_left_s === null ? null : Date.now() + first.web_rt_left_s * 1000;
 	let spare: string | null = first.api_key;
@@ -288,6 +291,8 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 					reason,
 					rows: session.rows.length,
 					latency: session.latency(),
+					// 标点崩塌硬切了几次（gate 多 = 该接模型找切点了，见 docs/reference/DECISION-web-semantic-seal-20261208.md）
+					caps: session.caps(),
 					sync: syncer?.state() ?? null,
 					persistent: !!store,
 					note: opts.note !== false,

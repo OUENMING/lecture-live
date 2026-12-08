@@ -25,6 +25,7 @@
 		type BrowserVerdict
 	} from '#lib/env.ts';
 	import { ApiError, api, checkPasscode } from '#lib/api/index.ts';
+	import { startRegionProbe } from '#lib/live/region-probe.ts';
 	import { pullTerms, retryPendingTerms, saveTermsSynced, shareEnabled, setShareEnabled } from '#lib/terms/cloud.ts';
 
 	let verdict = $state<BrowserVerdict>('ok');
@@ -174,6 +175,8 @@
 		autoXmas(); // 圣诞季每天第一次打开门面播一遍（同桌面开课面板）
 		// 术语以云端为准：换电脑、清过浏览器也找得回来（通行码就是账号）
 		if (!needPass) {
+			// Soniox 选区：后台量一次各区建连 + 往返（3 s 内，30 分钟有效），上课页只读结果、不等它
+			void startRegionProbe();
 			void retryPendingTerms(api).catch(() => {});
 			void pullTerms(api)
 				.then((r) => {

@@ -68,3 +68,59 @@
 3. `ClassLive.app/Contents/MacOS/python scripts/check.py` 全绿。
 4. `cd web && node --import tsx --test tests/prep/*.test.ts` 和 api 相关测试全绿；`npm run check` 零 error。
 5. Claude 抽查：用测试替身跑一遍 `run_note`，看笔记头不再写「本课未做课件核对」。
+
+## 实现记录（2026-12-08，pi 执行）
+
+四段各一个 commit，全部测试绿后再进下一段：
+
+1. `cc24f2d` —— `main.rebuild_note_for` 加 `glossary_path` 关键字参数（不给 = 仓库根
+   `glossary.txt`，给了就透传给 `ObsidianWriter`）；`tests/test_wrapup.py` 新用例
+   `t_rebuild_note_for_glossary_path` 钉「默认不变 + 透传」。
+2. `23da377` —— Worker：新文件 `src/web-materials.js`（PUT/GET `/v1/web/materials`，
+   键 `web/<hash>/materials/<materialsCourseKey(课名)>/<sha256(name)16>.json`，text ≤ 200 000
+   → 413、每课 ≤ 30 份 → 409 `too_many`、同名覆盖幂等）；`runner-routes.js` 加
+   `GET /v1/runner/context`（课名以账本为准、404/410 同 `linesRoute`、术语/课件全 fail-soft）；
+   `web-terms.js` 抽出 `personalTerms`（课名精确优先、折叠唯一命中）与 `sharedMerged`
+   （与 `/terms/shared` 同一条）给 context 复用；`DELETE /v1/web/data` 的前缀 `web/<hash>/`
+   本就覆盖 materials（代码没动，新测试钉住）。新测试 `test-web-materials.mjs`（M1–M5）、
+   `test-runner-context.mjs`（C1–C4），都进了 `package.json` 的 test 脚本。
+3. `a5acb7e` —— runner：`client.context(hash, session_id)`（任何失败回 `None` 不抛）；
+   `note_job.run_note` 拉 context → `<work>/glossary.txt`（仓库根拷贝）+
+   `<work>/glossary/<课名>.txt`（personal 前 shared 补、折叠去重、≤300）+
+   `RUNNER_HOME/.classlive/courses/<课名>/materials/*.md`（先清空 `courses/`，并发 1 的前提
+   写在注释里）；`glossary_path` 透传 `rebuild_note_for` 与 `_run_fallback` 两条管道；
+   finally 连 `courses/` 一起删。课名带 `/`、`\`、`..`、点开头 → 跳过课件/课程术语、记日志。
+   测试：`test_note_job.py` 4 条新用例（写入位置 / 缺 context 照常 / 仓库根 glossary 不动 /
+   `..` 课名）、`test_client.py` 2 条（context 正常 / 各种失败回 None）、`fakes.py` 假 Worker
+   加 context 端点。
+4. `b519097` —— 网页：`lib/api/web-materials.ts`（`putMaterial` / `listMaterials`，挂上
+   `api`）；`prepare.ts` 的 `PrepResult` 加 `texts`（每份课件一条、块文字空行相连、截
+   `MATERIALS_TEXT_MAX` = 200 000，与服务端同一个数）；新文件 `lib/prep/upload.ts`
+   （`uploadMaterials` 逐份上传、永不抛、回 `{ok, failed}`）。测试
+   `web/tests/api/web-materials.test.ts`、`web/tests/prep/materials.test.ts`（假 `PrepPython`，
+   不 boot Pyodide）。界面接线（`+page.svelte`）与隐私文案留给 Claude。
+
+与计划的偏差（计划没写、执行时定的）：
+
+- **课名键 `materialsCourseKey`**：计划写的是 `courseKeyOf(course)`，但它对自由文字课名
+  （`微观经济学`、`FE L10.1`）返回 null —— 而这恰是网页用户课名的主流。执行版 =
+  「去全部空白转大写 + `encodeURIComponent`」：课号结果与 `courseKeyOf` 完全一致，
+  自由文字也能当键、不会因含 `/` `.` 撞别人前缀。PUT 与 context 用同一段代码拼前缀。
+- **个人术语按课名取**：课名以账本为准后，改名只动大小写/空格会让精确键落空 ——
+  `personalTerms` 精确优先，否则按「去空白 + 小写」折叠唯一命中；两个候选宁可不要
+  （同 `paths.course_dir` 的纪律）。
+- **术语课名不安全时同样跳过**（计划只写了课件那条）：`<work>/glossary/<课名>.txt` 的
+  课名带 `/` `..` 会跑出 `<work>`，与课件同一套 `_safe_course` 判据，跳过、记日志。
+- **`uploadMaterials` 的 `{ok, failed}` 是计数**（各几份），不带失败名单。
+- **`run_note` 里 `client.context` 用 `getattr` 取**：老 Worker / 老测试替身没这个方法也照跑
+  （滚动升级窗口 + 存量 FakeClient 不用改）。
+
+环境注记（非代码问题，已核实在主检出同样内容是绿的）：
+
+- 本 worktree 的 `web/node_modules` 是指向主检出的软链，TS realpath 后 `$app/tsconfig` 的
+  rootDirs 落在主检出 —— `npm run check` 因此恒有 1 条 `+layout.svelte` 的 `./$types`
+  找不到（stash 掉全部改动后依旧；同一 commit 在主检出 `web/` 跑 0 error）。本次新增/
+  修改的文件 0 诊断。
+- worktree 缺被 gitignore 的 `xmas/page/assets`（五张猫图），`scripts/check.py` 的
+  `test_xmas.py` 因此挂；照 `link-runtime.sh` 的同款做法补了一条只读软链
+  `xmas/page/assets -> ~/lecture-live/xmas/page/assets`，之后 check.py 全绿。

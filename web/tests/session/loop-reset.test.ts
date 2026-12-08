@@ -109,3 +109,11 @@ test('客户端没有 restart 能力（磁带）时只记账不炸', async () =>
 	assert.equal(restarts(), 0);
 	assert.equal(resets(), 0, '没重开就不该发 asr_loop_reset');
 });
+
+test('硬切计数（2026-12-08）：按 gate / hard 分开数，同一句不重复数，按句号封的不算', async () => {
+	const { s, push, row } = await setup(false);
+	assert.deepEqual(s.caps(), { gate: 0, hard: 0, segs: [] });
+	push([row(1, 'Normal sentence.'), { ...row(2, 'no punctuation at all for a long while'), cut: 'gate' }]);
+	push([row(1, 'Normal sentence.'), { ...row(2, 'no punctuation at all for a long while'), cut: 'gate' }, { ...row(3, 'commas, commas, but no period'), cut: 'hard' }]);
+	assert.deepEqual(s.caps(), { gate: 1, hard: 1, segs: [2, 3] });
+});

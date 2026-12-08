@@ -142,3 +142,19 @@ test('noticeView：行与时钟不动，只挂提示、rev 前进', () => {
 	assert.deepEqual(view.status, { notice: 'worker 挂了' });
 	assert.equal(state.notice, 'worker 挂了');
 });
+
+test('硬切出来的句子：行上带 cut（gate / hard）；按句号封的没有这个键', () => {
+	const { view } = project(
+		EMPTY_PROJ,
+		snap({
+			sealed: [
+				{ text: 'a b c.', lang: 'en', start: 0, end: 1 },
+				{ text: 'x y z', lang: 'en', start: 1, end: 2, cut: 'cap', cap: 'hard' },
+				{ text: 'p q r', lang: 'en', start: 2, end: 3, cut: 'cap' }
+			]
+		})
+	);
+	assert.equal('cut' in view.rows[0], false);
+	assert.equal(view.rows[1].cut, 'hard');
+	assert.equal(view.rows[2].cut, 'gate', '旧 rt.py 没有 cap 键 → 当 gate');
+});

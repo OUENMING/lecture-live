@@ -234,6 +234,10 @@ class RealtimeCore:
             return []
         if n < HARD_WORDS and _PUNCT.search(" ".join(words)):
             return []                            # 有标点：句号路径会封，别抢
+        # 哪条路切的（2026-12-08，遥测分开数）：gate = 通篇没标点（真·标点崩塌，桌面这时会问模型找切点）；
+        # hard = 有逗号、一路没句号到 HARD_WORDS（语速快的老师常见，12-08 两节 864 句里 11 次）。
+        # 网页**不接**模型那一步，判据与触发条件见 docs/reference/DECISION-web-semantic-seal-20261208.md。
+        path = "hard" if _PUNCT.search(" ".join(words)) else "gate"
         off = max(0, n - WINDOW_WORDS)
         cut = cap_cut(words[off:])
         if cut is None:
@@ -244,7 +248,7 @@ class RealtimeCore:
         self._caps += 1
         held = self._out([self._held]) if self._held else []
         self._held = None
-        return held + [dict(d, cut="cap") for d in self._out(self._core.take_sentences())]
+        return held + [dict(d, cut="cap", cap=path) for d in self._out(self._core.take_sentences())]
 
     # ---- 输出
 

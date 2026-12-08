@@ -364,8 +364,10 @@ export class LiveSession {
 				draftSeg = r.seg;
 				continue;
 			}
-			if (!this.#sealedAt.has(r.seg)) this.#newFinal(r.seg, r.en, r.t_s, r.spk ?? '', r.zhDraft);
-			else if (this.#deps.sonioxZh && r.zhDraft) this.#growPh(r.seg, r.zhDraft.trim());
+			if (!this.#sealedAt.has(r.seg)) {
+				if (r.cut) this.#caps.push({ seg: r.seg, cut: r.cut });
+				this.#newFinal(r.seg, r.en, r.t_s, r.spk ?? '', r.zhDraft);
+			} else if (this.#deps.sonioxZh && r.zhDraft) this.#growPh(r.seg, r.zhDraft.trim());
 		}
 		if (this.#deps.sonioxZh) {
 			const zh = vs.draftZh ?? '';
@@ -605,6 +607,15 @@ export class LiveSession {
 	 * 没有段尾），所以封口那一段会量得偏短。要权威数字用 `scripts/measure-latency.ts`
 	 * （它拿得到 `Snapshot.sealed[].end`）。
 	 */
+	/** 本课按词数硬切的句子（标点崩塌兜底，`rt.py` `_seal_cap`）。遥测下课总账用，界面不读。 */
+	#caps: { seg: number; cut: 'gate' | 'hard' }[] = [];
+
+	/** 硬切计数：gate = 通篇没标点（真·标点崩塌）/ hard = 有逗号没句号；`segs` 前 20 句的句号，回头查原文用。 */
+	caps(): { gate: number; hard: number; segs: number[] } {
+		const n = (k: 'gate' | 'hard') => this.#caps.filter((c) => c.cut === k).length;
+		return { gate: n('gate'), hard: n('hard'), segs: this.#caps.slice(0, 20).map((c) => c.seg) };
+	}
+
 	latency(): LatencyReport {
 		return latencyOf([...this.#samples.values()]);
 	}

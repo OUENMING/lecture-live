@@ -20,6 +20,8 @@ export interface SealedLine {
 	cut?: 'cap';
 	/** Soniox 自带翻译给这句的中文（实验开关开时才有） */
 	zh_draft?: string;
+	/** 硬切走的哪条路：gate = 通篇没标点；hard = 有逗号、一路没句号（2026-12-08 起有这个键） */
+	cap?: 'gate' | 'hard';
 }
 
 /** `rt.py` 一拍输出的快照。 */
@@ -103,7 +105,9 @@ export function project(
 			t_s: ms(s.start),
 			// 只有别人说的才带（主讲不标）：没有这个键 = 不标，旧磁带的投影逐字不变
 			...(s.spk ? { spk: s.spk } : {}),
-			...(s.zh_draft ? { zhDraft: s.zh_draft } : {})
+			...(s.zh_draft ? { zhDraft: s.zh_draft } : {}),
+			// 硬切出来的才带（遥测数崩塌）：没有这个键 = 按句号封的，旧磁带的投影逐字不变
+			...(s.cut === 'cap' ? { cut: s.cap ?? 'gate' } : {})
 		});
 	}
 	for (const [seg, text] of snap.zh_add ?? []) {

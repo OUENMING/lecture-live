@@ -20,6 +20,8 @@ export interface Row {
 	spk?: string;
 	/** Soniox 自带翻译给这句的中文（实验开关开时才有）：定稿译文回来前当占位 */
 	zhDraft?: string;
+	/** 按词数硬切出来的（`rt.py` `_seal_cap`）：gate = 通篇没标点 / hard = 有逗号没句号；按句号封的没有这个键 */
+	cut?: 'gate' | 'hard';
 }
 
 export interface Status {

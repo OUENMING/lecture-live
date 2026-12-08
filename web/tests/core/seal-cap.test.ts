@@ -32,7 +32,7 @@ const PHRASE = 'we are going to talk about the market structure and then we look
 /** 每个词一条 final 消息（崩塌时 Soniox 就是这样：词一直变 final，就是不出标点） */
 function feedWords(c: CoreLoad, words: string[]) {
 	let t = 0;
-	const sealed: { text: string; cut?: string }[] = [];
+	const sealed: { text: string; cut?: string; cap?: string }[] = [];
 	let last = c.feed('{"tokens":[]}');
 	words.forEach((w, i) => {
 		last = c.feed(JSON.stringify({ tokens: [{ text: (i ? ' ' : '') + w, start_ms: t, end_ms: t + 300, is_final: true, language: 'en' }] }));
@@ -52,6 +52,7 @@ test('标点崩塌：126 词没标点 → 每句 ≤40 词硬切，草稿不无�
 		const n = s.text.trim().split(/\s+/).length;
 		assert.ok(n >= 5 && n <= 40, `一句 ${n} 词`);
 		assert.equal(s.cut, 'cap');
+		assert.equal(s.cap, 'gate', '通篇没标点 = gate');
 	}
 	assert.ok(last.draft.trim().split(/\s+/).length < 40, '草稿留下的尾巴不到 40 词');
 	assert.equal((last as unknown as { caps: number }).caps, sealed.length);
@@ -66,4 +67,14 @@ test('有标点的正常讲课：一次都不硬切', async () => {
 	const { sealed, last } = feedWords(c, words.slice(0, 55));
 	assert.deepEqual(sealed, [], '55 词带逗号：交给句号路径，不抢');
 	assert.equal((last as unknown as { caps: number }).caps, 0);
+});
+
+test('有逗号、一路没句号到 60 词：硬切，记成 hard', async () => {
+	const c = await core();
+	c.reset();
+	const words = Array.from({ length: 4 }, () => (PHRASE + ',').split(' ')).flat(); // 84 词、只有逗号
+	const { sealed, last } = feedWords(c, words);
+	assert.ok(sealed.length >= 1, `切了 ${sealed.length} 句`);
+	for (const s of sealed) assert.deepEqual([s.cut, s.cap], ['cap', 'hard']);
+	assert.equal((last as unknown as { caps: number }).caps, sealed.length);
 });

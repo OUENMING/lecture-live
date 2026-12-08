@@ -118,6 +118,9 @@ async function boot() {
 				latency() {
 					return null;
 				}
+				caps() {
+					return { gate: 0, hard: 0, segs: [] };
+				}
 				restartAsr() {
 					return true;
 				}

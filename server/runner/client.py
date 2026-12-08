@@ -1,7 +1,8 @@
 # RunnerClient —— 跑者 ↔ Worker 的唯一 HTTP 出口（契约 §7，签名一字不差，W24 并行在用）。
-# 管什么：claim / heartbeat / complete / lines / live / put_summary 六条 runner 路由（契约 §3）。
+# 管什么：claim / heartbeat / complete / lines / live / put_summary / context 七条 runner 路由（契约 §3）。
 # 异常映射：heartbeat 404/409/410 → LeaseLost；lines 404/410 → SessionGone；
 #   其余 4xx → WorkerError（不重试）；5xx 与网络错误重试 2 次（退避 1 s、3 s）。
+#   context 例外：它只是笔记的加分项，**任何失败都回 None 不抛**（调用方 fail-soft）。
 # 为什么默认 httpx.request：一次性请求、无连接池常驻 —— runner 每 5 s 才醒一次，
 #   池子的 keepalive 反而是负担；`http=` 参数留给测试注入假 request。
 from __future__ import annotations
@@ -164,6 +165,22 @@ class RunnerClient:
 
     def live(self) -> list:
         return list(self._json("GET", "/v1/runner/live").get("sessions") or [])
+
+    def context(self, hash: str, session_id: str) -> dict | None:
+        """拉本课上下文（课名 / 个人+共享术语 / 课件文字，2026-12-08）。
+
+        **失败返回 None、不抛**（网络 / 4xx / 5xx 重试完都算失败）：术语和课件只是
+        笔记的加分项，拿不到就按老路径继续出笔记，不该为它拦任务。
+        """
+        try:
+            status, raw = self._request("GET", "/v1/runner/context",
+                                       params={"hash": hash, "session_id": session_id})
+            if status >= 400:
+                return None
+            data = json.loads(raw) if raw else {}
+            return data if isinstance(data, dict) else None
+        except Exception:                             # noqa: BLE001
+            return None
 
     def put_summary(self, hash: str, session_id: str, doc: dict) -> None:
         status, _ = self._request(

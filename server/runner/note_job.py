@@ -2,6 +2,9 @@
 # 管什么：`run_note(client, job, *, home, log)`（永不抛；`job["_cancel"]` 置位 = 租约丢了，
 #   各阶段边界停手、**不交回**）；其余异常 → `complete_fail(类名: 前 200 字)`。
 # 对外接口：run_note 之外只有 `install_bill_to`（把 `X-ClassLive-Bill-To` 塞进模型请求头）。
+# 2026-12-08：每任务自带本课术语表与课件（GET /v1/runner/context 拉来，写进 <work> 与
+#   RUNNER_HOME 的 courses/，跑完全删）—— 全程 fail-soft，拿不到就按老路径出笔记；
+#   仓库根 glossary/ 不再被读写（跨用户串数据的修法，docs/PLAN-web-notes-materials-20261208.md）。
 # ⭐ 计费 seam 的选择：桌面所有模型调用都经 `llm_client.headers` —— `chat_json` 在
 #   llm_client.py 里以**模块全局**调 `headers(key, call_class)`，Jev/CommandCode（keypoints.py
 #   的 urllib 那条）也是 `{**llm_client.headers(token), ...}`。改这一个模块属性 = 两条路全覆盖、
@@ -20,6 +23,17 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 _COURSE_DATE = re.compile(r"^#\s*(.+?)\s*·\s*(\d{4}-\d{2}-\d{2})\s*·")
+
+#: 每任务课程术语表的条数上限：personal 在前、shared 补位 —— 与网页上课时的 300 条同口径
+#: （`web/src/lib/terms/cloud.ts` 的 CONTEXT_TERMS_MAX）。
+_GLOSSARY_COURSE_MAX = 300
+#: 课名里带这些就不当文件名用：路径分隔 / 上一级 / 点开头（隐藏文件区）。
+_UNSAFE_COURSE = re.compile(r"[/\\]|\.\.|^\.")
+
+
+def _safe_course(course: str) -> bool:
+    c = str(course or "")
+    return bool(c) and not _UNSAFE_COURSE.search(c)
 
 
 class _Cancelled(Exception):
@@ -85,7 +99,8 @@ def _try_import_main(log):
         return None
 
 
-def _fallback_pipeline(session_path: Path, *, home: Path, key, raw: bool, log):
+def _fallback_pipeline(session_path: Path, *, home: Path, key, raw: bool, log,
+                        glossary_path: str | None = None):
     """`scripts/rebuild_note.py` 的 in-process 版（main 不可用时）。
 
     只抄它的**必要骨架**（构造 mode="no" 的 writer → 接管成已跑完的一节 → close()），
@@ -104,7 +119,7 @@ def _fallback_pipeline(session_path: Path, *, home: Path, key, raw: bool, log):
     _say(log, f"fallback 管道：{course} · {date} · {n} 句")
     w = ow.ObsidianWriter(vault=None, course=course, mode="no",
                           api_key=(None if raw else key), model="deepseek-flash",
-                          glossary_path=str(_REPO_ROOT / "glossary.txt"),
+                          glossary_path=str(glossary_path or _REPO_ROOT / "glossary.txt"),
                           polish=False,
                           keypoints_fn=(None if raw else keypoints.pick),
                           desk=True, desk_home=home)
@@ -128,11 +143,13 @@ def _fallback_pipeline(session_path: Path, *, home: Path, key, raw: bool, log):
     return {"md": md, "html": html, "stats": stats, "msg": str(msg or "")}
 
 
-def _run_pipeline(session_path: Path, *, home: Path, key, raw: bool, log) -> dict:
+def _run_pipeline(session_path: Path, *, home: Path, key, raw: bool, log,
+                  glossary_path: str | None = None) -> dict:
     main = _try_import_main(log)
     if main is not None:
         out = main.rebuild_note_for(session_path, vault=None, polish=False,
-                                    log=log, desk_home=home, raw=raw)
+                                    log=log, desk_home=home, raw=raw,
+                                    glossary_path=glossary_path)
         if not out.get("ok"):
             raise RuntimeError(str(out.get("error") or "close() 没写出笔记"))
         md = Path(out["note"])
@@ -142,7 +159,80 @@ def _run_pipeline(session_path: Path, *, home: Path, key, raw: bool, log) -> dic
         stats = {k: out.get(k) for k in ("review_total", "review_ok", "degraded")}
         return {"md": md, "html": html, "stats": stats,
                 "msg": str(out.get("msg") or "")}
-    return _fallback_pipeline(session_path, home=home, key=key, raw=raw, log=log)
+    return _fallback_pipeline(session_path, home=home, key=key, raw=raw, log=log,
+                               glossary_path=glossary_path)
+
+
+def _write_context_glossary(work: Path, ctx: dict, course: str, log) -> None:
+    """每任务术语表：`<work>/glossary.txt`（公共表 = 仓库根那份的**拷贝**，没有就空文件）
+    + `<work>/glossary/<课名>.txt`（personal 在前、shared 补位、去重、≤300 条；一行一条）。
+    管道只认 `glossary_path` 这一个入口 —— 仓库根 `glossary/` 不再被 runner 读写。"""
+    gdir = work / "glossary"
+    gdir.mkdir(parents=True, exist_ok=True)
+    gl = work / "glossary.txt"
+    base = _REPO_ROOT / "glossary.txt"
+    if base.is_file():
+        shutil.copy2(base, gl)
+    else:
+        gl.write_text("", encoding="utf-8")
+    terms = ctx.get("terms") if isinstance(ctx.get("terms"), dict) else {}
+    rows: list = []
+    seen: set = set()
+    for tier in ("personal", "shared"):
+        for t in (terms.get(tier) or []):
+            s = str(t).strip()
+            if not s or s.lower() in seen:
+                continue
+            seen.add(s.lower())
+            rows.append(s)
+            if len(rows) >= _GLOSSARY_COURSE_MAX:
+                break
+        if len(rows) >= _GLOSSARY_COURSE_MAX:
+            break
+    if not rows:
+        return
+    if not _safe_course(course):
+        _say(log, f"课名不能当文件名（{course!r}），课程术语 {len(rows)} 条不落盘")
+        return
+    (gdir / f"{course}.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def _write_context_materials(home: Path, ctx: dict, course: str, log) -> None:
+    """课件：先整个清掉 RUNNER_HOME 的 `courses/`，再把每份写成
+    `paths.materials_dir(课名) / <安全文件名>.md`（Materials.for_course 只收 .md/.txt）。
+    ⚠️ 每任务清空的前提：runner 并发是 1（loop.py 一次只有一条 note 线程在跑）。
+    课名不安全（/、\\、..、点开头）或写出的路径跑出 `courses/` → 跳过课件、记日志。"""
+    import paths                                       # noqa: PLC0415
+    root = home / ".classlive" / "courses"
+    shutil.rmtree(root, ignore_errors=True)
+    mats = ctx.get("materials")
+    if not isinstance(mats, list) or not mats:
+        return
+    if not _safe_course(course):
+        _say(log, f"课名不能当目录名（{course!r}），{len(mats)} 份课件不落盘")
+        return
+    root_res = root.resolve()
+    n = 0
+    for m in mats:
+        if not isinstance(m, dict):
+            continue
+        name = str(m.get("name") or "").strip()
+        text = m.get("text")
+        if not name or not isinstance(text, str) or not text.strip():
+            continue
+        fname = re.sub(r"[^0-9A-Za-z._\-\u4e00-\u9fff]", "_", name)[:120].strip("._ ") or "material"
+        target = paths.materials_dir(course) / (fname + ".md")
+        try:
+            if not target.resolve().is_relative_to(root_res):
+                _say(log, f"课件路径跑出 courses/：{target}，跳过")
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            n += 1
+        except Exception as e:                            # noqa: BLE001
+            _say(log, f"课件 {name[:40]!r} 写不进（{type(e).__name__}），跳过")
+    if n:
+        _say(log, f"课件 {n}/{len(mats)} 份 → courses/{course}/materials/")
 
 
 def run_note(client, job: dict, *, home: Path, log=None) -> None:
@@ -179,11 +269,39 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
             raise ValueError("这节课一句都没有，拒绝生成空笔记")
         _check_cancel(job)
 
+        # 2026-12-08：拉本课上下文（术语 + 课件文字）。拿不到就照老路径出笔记（fail-soft）——
+        # 老客户端没这个方法也不炸，正好兼容滚动升级的那几天。
+        ctx_fn = getattr(client, "context", None)
+        ctx = None
+        if ctx_fn is not None:
+            try:
+                ctx = ctx_fn(hash16, session_id)
+            except Exception as e:                       # noqa: BLE001
+                _say(log, f"[{jid}] 拉上下文抛了（{type(e).__name__}: {str(e)[:80]}），按无处理")
+        if not isinstance(ctx, dict):
+            ctx = None
+        if ctx is None:
+            _say(log, f"[{jid}] 没拿到本课上下文，笔记照常（无术语 / 无课件）")
+        else:
+            if ctx.get("course"):
+                # 课名以账本为准（课后改名用新名）：术语表 / 课件 / 会话抬头都跟上，三处不打架
+                course = str(ctx["course"])
+            terms = ctx.get("terms")
+            n_terms = len(terms.get("personal") or []) + len(terms.get("shared") or []) \
+                if isinstance(terms, dict) else 0
+            _say(log, f"[{jid}] 上下文：{n_terms} 条术语 · "
+                      f"{len(ctx.get('materials') or [])} 份课件（{course}）")
+        _check_cancel(job)
+
         from server.runner import session_md
         # 每条任务一个独立目录（Claude 11-20）：runner 替**所有**用户出笔记，同日同课名的两位用户
         # 在共用的桌面笔记库里会撞文件名 / 互相当「上一份」；做完就删，用户数据不在 VPS 上留存。
         work = home / "jobs" / re.sub(r"[^A-Za-z0-9_-]", "_", jid)
         shutil.rmtree(work, ignore_errors=True)
+        # 每任务术语表 / 课件都落在自己的地方，跑完随 finally 删（仓库根 glossary/ 一概不动）
+        _write_context_glossary(work, ctx or {}, course, log)
+        if ctx:
+            _write_context_materials(home, ctx, course, log)
         md_session = session_md.write_session(
             lines, course=course, started_at=started_at, tz=tz,
             out_dir=work / "sessions")
@@ -194,7 +312,8 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
             _say(log, f"[{jid}] 课上标记 {got}/{len(marks)} 条 → ❓ 旁路文件")
         _check_cancel(job)
 
-        out = _run_pipeline(md_session, home=work, key=key, raw=raw, log=log)
+        out = _run_pipeline(md_session, home=work, key=key, raw=raw, log=log,
+                            glossary_path=str(work / "glossary.txt"))
         _check_cancel(job)
         md = out["md"].read_text(encoding="utf-8", errors="replace")
         html = out["html"].read_text(encoding="utf-8", errors="replace")
@@ -227,3 +346,6 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
             pass
         if work is not None:
             shutil.rmtree(work, ignore_errors=True)
+        # ⚠️ 每任务清空 courses/ 的前提：runner 并发是 1（loop.py 一次只有一条 note 线程）；
+        #    并发改成 >1 的那天要先给课件换地方（每任务子目录），否则两条任务至删互喙。
+        shutil.rmtree(home / ".classlive" / "courses", ignore_errors=True)

@@ -2,6 +2,7 @@
 # 与失败路径（缺通行码 / SessionGone / 租约丢）。全程 HOME 指向临时目录（读写两端一起隔离）。
 # ⚠️ HOME 在 import 桌面模块之前设好（paths.STATE_ROOT import 时算）；与其他 runner 测试共用。
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -26,20 +27,29 @@ _TEST_KEY = "sk-test-runner-key"
 
 
 class FakeClient:
-    """假 Worker client：只要 lines / complete_ok / complete_fail。"""
+    """假 Worker client：只要 lines / context / complete_ok / complete_fail。"""
 
-    def __init__(self, rows=None, err=None):
+    def __init__(self, rows=None, err=None, ctx=None, ctx_err=None):
         self.rows = rows or []
         self.err = err
+        self.ctx = ctx
+        self.ctx_err = ctx_err
         self.oks: list = []
         self.fails: list = []
         self.lines_calls = 0
+        self.context_calls: list = []
 
     def lines(self, hash, session_id, after=0):
         self.lines_calls += 1
         if self.err:
             raise self.err
         return [r for r in self.rows if int(r.get("seq") or 0) > int(after)]
+
+    def context(self, hash, session_id):
+        self.context_calls.append((hash, session_id))
+        if self.ctx_err:
+            raise self.ctx_err
+        return self.ctx
 
     def complete_ok(self, job, md, html, meta):
         self.oks.append({"job": dict(job), "md": md, "html": html, "meta": dict(meta)})
@@ -189,6 +199,87 @@ class NoteJobTest(unittest.TestCase):
         self.assertEqual(len(c.oks), 1)
         self.assertEqual(self.calls, [])       # 纯转录档：一个模型请求都不发
         self.assertIn("ECON10770", c.oks[0]["md"])
+
+    def _hold_rmtree(self, *hold: Path):
+        """按住 run_note finally 里对这几个目录的删除（验尸用），测试自己满小心地清。"""
+        real = note_job.shutil.rmtree
+        holds = {Path(p) for p in hold}
+
+        def wrapped(p, ignore_errors=False, *a, **k):
+            if Path(p) in holds:
+                return
+            return real(p, ignore_errors=ignore_errors, *a, **k)
+        note_job.shutil.rmtree = wrapped
+        self.addCleanup(lambda: setattr(note_job.shutil, "rmtree", real))
+        return holds
+
+    def test_context_writes_glossary_and_materials(self):
+        # 2026-12-08：context 的术语 → <work>/glossary/<课名>.txt（personal 前、shared 补、
+        # 折叠去重）；课件 → RUNNER_HOME 的 courses/<课名>/materials/；仓库根 glossary/ 一条不动。
+        ctx = {"course": "ECON10770",
+               "terms": {"personal": ["price elasticity", "Marginal Cost"],
+                         "shared": ["Price Elasticity", "deadweight loss"]},
+               "materials": [{"name": "wk1.pdf", "text": "chapter one"},
+                             {"name": "wk2.pptx", "text": "chapter two"}]}
+        c = FakeClient(rows=fakes.sample_lines(), ctx=ctx)
+        work = self.home / "jobs" / "j1"
+        courses = self.home / ".classlive" / "courses"
+        self._hold_rmtree(work, courses)
+        repo_gl = note_job._REPO_ROOT / "glossary"
+        before = sorted(p.name for p in repo_gl.iterdir())
+        try:
+            note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        finally:
+            after = sorted(p.name for p in repo_gl.iterdir())
+            shutil.rmtree(work, ignore_errors=True)
+            shutil.rmtree(courses, ignore_errors=True)
+        self.assertEqual(len(c.oks), 1, self.logs)
+        self.assertEqual(c.fails, [])
+        self.assertEqual(after, before, "仓库根 glossary/ 不新增、不改动")
+        # 术语表写在 work 里：personal 在前、shared 补位、大小写折叠去重
+        gl = (work / "glossary" / "ECON10770.txt").read_text(encoding="utf-8")
+        self.assertTrue(gl.startswith(
+            "price elasticity\nMarginal Cost\ndeadweight loss\n"), repr(gl))
+        self.assertTrue((work / "glossary.txt").exists(), "公共表拷进 work（管道入口）")
+        # 课件写在 RUNNER_HOME 的 courses/ 下（Materials.for_course 认 .md）
+        mats = sorted(p.name for p in (courses / "ECON10770" / "materials").iterdir())
+        self.assertEqual(mats, ["wk1.pdf.md", "wk2.pptx.md"])
+        self.assertEqual(c.oks[0]["meta"]["course"], "ECON10770")
+
+    def test_context_missing_fail_soft(self):
+        # context 拿不到（网络 / 4xx / 老客户端设 None）：照常出笔记，日志记一行
+        c = FakeClient(rows=fakes.sample_lines(), ctx=None)
+        note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1)
+        self.assertEqual(c.fails, [])
+        self.assertTrue(any("没拿到本课上下文" in str(x) for x in self.logs), self.logs)
+        # 跑完 <work> 与 courses/ 都没了（fail-soft 也不留垃圾；jobs/ 外壳可以留但必须空）
+        jobs = self.home / "jobs"
+        self.assertEqual(list(jobs.iterdir()) if jobs.exists() else [], [], "work 删干净")
+        self.assertFalse((self.home / ".classlive" / "courses").exists())
+
+    def test_context_unsafe_course_skips_materials(self):
+        # 课名带 .. → 课件不落盘（不许跑出 courses/）；术语课名不安全也只记日志
+        ctx = {"course": "../evil",
+               "terms": {"personal": ["bad idea"], "shared": []},
+               "materials": [{"name": "x.pdf", "text": "evil"}]}
+        c = FakeClient(rows=fakes.sample_lines(), ctx=ctx)
+        note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1, "笔记照出（fail-soft）")
+        self.assertFalse((self.home / ".classlive" / "courses").exists(),
+                         "不安全课名不建目录")
+        # 会话抬头用的是账本课名（跟到底）；不安全课名只记日志不建目录
+        self.assertTrue(any("课名不能当" in str(x) for x in self.logs), self.logs)
+        self.assertIn("evil", c.oks[0]["md"], "抬头是 session_md 洗过的安全课名")
+
+    def test_context_error_fail_soft(self):
+        # 老客户端 / 接口拋异常 → run_note 不炸、照常交回
+        c = FakeClient(rows=fakes.sample_lines(),
+                       ctx_err=RuntimeError("legacy worker"))
+        note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1)
+        self.assertEqual(c.fails, [])
+        self.assertTrue(any("拉上下文抛了" in str(x) for x in self.logs), self.logs)
 
 
 if __name__ == "__main__":

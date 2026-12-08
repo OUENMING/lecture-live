@@ -126,6 +126,17 @@ class _Handler(BaseHTTPRequestHandler):
             with self.fw.lock:
                 sess = list(self.fw.live_sessions)
             self._send(200, {"sessions": sess})
+        elif u.path == "/v1/runner/context":
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            key = (q.get("hash") or "", q.get("session_id") or "")
+            with self.fw.lock:
+                ctx = self.fw.context_store.get(key)
+                code = self.fw.context_status
+                self.fw.context_calls.append(key)
+            if ctx is None or code >= 400:
+                self._send(404 if code < 400 else code, {"error": "not_found"})
+            else:
+                self._send(200, ctx)
         else:
             self._send(404, {"error": "not_found"})
 
@@ -160,6 +171,9 @@ class FakeWorker:
         self.lines_page: int = 10**9      # 默认一页装完；分页测试显式改小
         self.lines_queries: list = []     # 每次 GET /lines 的 query（断言 cursor 透传用）
         self.live_sessions: list = []
+        self.context_store: dict = {}    # (hash, session_id) → GET /v1/runner/context 的回包
+        self.context_status: int = 200   # 可编程状态码（≥400 或没存过 → 回错）
+        self.context_calls: list = []    # 每次调用的 (hash, session_id)
         self.fail_next: dict = {}
         self.counts: Counter = Counter()
         self._srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)

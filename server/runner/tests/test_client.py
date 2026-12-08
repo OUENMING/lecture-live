@@ -178,6 +178,39 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(WorkerError):
             bad.claim()
 
+    def test_context_ok(self):
+        # 2026-12-08：拉本课上下文（术语 / 课件）—— 正常路径原样回 dict
+        ctx = {"course": "ECON10770",
+               "terms": {"personal": ["elasticity"], "shared": []},
+               "materials": [{"name": "wk1.pdf", "text": "t"}]}
+        self.fw.context_store[("0123456789abcdef", "s_1")] = ctx
+        self.fw.context_calls.clear()
+        got = self.c.context("0123456789abcdef", "s_1")
+        self.assertEqual(got, ctx)
+        self.assertEqual(self.fw.context_calls,
+                         [("0123456789abcdef", "s_1")])
+
+    def test_context_fail_soft_none(self):
+        # 任何失败（4xx / 5xx 重试完 / 没存过 / 网络不通）都回 None 不抛 —— 加分项不拦任务
+        self.assertIsNone(self.c.context("0123456789abcdef", "s_1"), "没存过 → 404 → None")
+        self.fw.context_store[("0123456789abcdef", "s_1")] = {"course": "C"}
+        self.fw.context_status = 404
+        self.assertIsNone(self.c.context("0123456789abcdef", "s_1"))
+        sleeps = []
+        orig = client_mod._sleep
+        client_mod._sleep = lambda s: sleeps.append(s)
+        try:
+            self.fw.context_status = 500
+            self.assertIsNone(self.c.context("0123456789abcdef", "s_1"),
+                              "5xx 重试完也回 None")
+            self.assertEqual(sleeps, [1.0, 3.0])
+            dead = RunnerClient("http://127.0.0.1:1", "t", timeout=1.0)
+            self.assertIsNone(dead.context("0123456789abcdef", "s_1"),
+                              "网络不通也回 None 不抛")
+        finally:
+            client_mod._sleep = orig
+            self.fw.context_status = 200
+
 
 if __name__ == "__main__":
     unittest.main()

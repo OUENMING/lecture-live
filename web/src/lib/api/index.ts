@@ -130,16 +130,16 @@ export const api = {
 	/** GET /v1/web/terms/shared?course= —— 同课共享池（≥2 枚码写过的词） */
 	sharedTerms: (course: string, opts?: WebTermsOptions): Promise<SharedTermsResult> =>
 		sharedTerms(course, opts),
-	/** PUT /v1/web/materials —— 上传一份课件抽出的文字（runner 出笔记时用） */
+	/** PUT /v1/web/materials —— 上传一份课件抽出的文字（按会话存，runner 出笔记时用） */
 	putMaterial: (
-		course: string,
+		sessionId: string,
 		name: string,
 		text: string,
 		opts?: WebMaterialsOptions
-	): Promise<void> => putMaterial(course, name, text, opts),
-	/** GET /v1/web/materials?course= —— 这门课已存的课件 */
-	listMaterials: (course: string, opts?: WebMaterialsOptions): Promise<MaterialsList> =>
-		listMaterials(course, opts),
+	): Promise<void> => putMaterial(sessionId, name, text, opts),
+	/** GET /v1/web/materials?session_id= —— 这节课已存的课件 */
+	listMaterials: (sessionId: string, opts?: WebMaterialsOptions): Promise<MaterialsList> =>
+		listMaterials(sessionId, opts),
 	/** GET /v1/web/session/:id/summary —— 实时总结（没出 = null） */
 	getSummary: (id: string, opts?: ArtifactOptions): Promise<LiveSummary | null> => getSummary(id, opts),
 	/** GET /v1/web/session/:id/note?fmt= —— 课后笔记原文（没出 = null） */

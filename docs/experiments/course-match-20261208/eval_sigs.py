@@ -129,5 +129,6 @@ def run(name, sigs, sim):
     return rows, (TA, M, T_ASK)
 
 
-rows1, th1 = run('签名① 池词表命中', {t['id']: sig_pool(t) for t in T}, wjac)
-rows2, th2 = run('签名② tf×罕见度短语', {t['id']: sig_phrases(t) for t in T}, wjac)
+if __name__ == '__main__':
+    rows1, th1 = run('签名① 池词表命中', {t['id']: sig_pool(t) for t in T}, wjac)
+    rows2, th2 = run('签名② tf×罕见度短语', {t['id']: sig_phrases(t) for t in T}, wjac)

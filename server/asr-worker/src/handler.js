@@ -112,7 +112,7 @@ import { CODE_RE } from "./passes-core.js";
 import { preflight, withCors } from "./cors.js";
 import { checkWebPrompt } from "./prompt-guard.js";
 import {
-  MAX_BODY_BYTES, MAX_LINES_PER_BATCH, MAX_SESSION_S, SESSION_ID_RE, codeHashHex, normalizeCourse,
+  MAX_BODY_BYTES, MAX_LINES_PER_BATCH, MAX_SESSION_S, SESSION_ID_RE, codeHashHex, normalizeCourse, SIG_BODY_MAX,
 } from "./web-session-core.js";
 import { UPSTREAMS, defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from "./routes.js";
 import { adminTail } from "./admin-tail.js";
@@ -1507,11 +1507,16 @@ async function route(request, env, ctx, ev, path, t0) {
 const WEB_ONE = /^\/v1\/web\/session\/(s_[0-9a-f]{12})$/;
 const WEB_LINES = /^\/v1\/web\/session\/(s_[0-9a-f]{12})\/lines$/;
 const WEB_END = /^\/v1\/web\/session\/(s_[0-9a-f]{12})\/end$/;
+const WEB_SIG = /^\/v1\/web\/session\/(s_[0-9a-f]{12})\/sig$/;
+const WEB_CMETA = /^\/v1\/web\/session\/(s_[0-9a-f]{12})\/course-meta$/;
 const WEB_GONE_MS = 12 * 3600000;   // tombstone 可读窗口（契约 §3.4）
 
 function webMatch(method, path) {
   if (path === "/v1/web/session") return method === "POST" ? { kind: "open" } : null;
   if (path === "/v1/web/sessions") return method === "GET" ? { kind: "list" } : null;
+  // 按内容认课（2026-12-08，P2）：签名存 / 全量读 / 课元数据 / 否定表
+  if (path === "/v1/web/sigs") return method === "GET" ? { kind: "sigs" } : null;
+  if (path === "/v1/web/course-neg") return method === "PUT" ? { kind: "neg" } : null;
   if (path === "/v1/web/data") return method === "DELETE" ? { kind: "delete" } : null;
   // 术语上云（W19，契约 CONTRACT-terms.md / 文档 §3.9）：路径匹配在 web-terms.matchTermsPath（"shared" 排前）。
   // 它不碰 WebSessions（个人术语走 WEB_TERMS），所以排在「这个 DO 有没有绑」那道检查之前。
@@ -1535,6 +1540,10 @@ function matchSessionPath(method, path) {
   if (m) return method === "PUT" ? { kind: "lines", id: m[1] } : null;
   m = path.match(WEB_END);
   if (m) return method === "POST" ? { kind: "end", id: m[1] } : null;
+  m = path.match(WEB_SIG);
+  if (m) return method === "PUT" ? { kind: "sig", id: m[1] } : null;
+  m = path.match(WEB_CMETA);
+  if (m) return method === "PUT" ? { kind: "cmeta", id: m[1] } : null;
   m = path.match(WEB_ONE);
   if (m) {
     if (method === "GET") return { kind: "state", id: m[1] };
@@ -1545,7 +1554,7 @@ function matchSessionPath(method, path) {
 
 const DO_ERROR_STATUS = {
   not_found: 404, session_deleted: 410, session_ended: 409, seq_too_far: 409,
-  too_large: 413, bad_body: 400, upstream: 502,
+  too_large: 413, bad_body: 400, upstream: 502, neg_limit: 409,
 };
 
 async function webRoute(request, env, ctx, ev, path) {
@@ -1695,6 +1704,34 @@ async function webRoute(request, env, ctx, ev, path) {
     // hub 通知点⑤（Claude 11-20）：课名「下课再起」，排队中的笔记要用新名字；不阻塞，丢了 claim 时还会从账本补
     if (rr.status === 200) ctx?.waitUntil?.(hubSend(env, "/rename", { hash, session_id: hit.id, course }));
     return relay(rr);
+  }
+
+  // ---- 按内容认课（2026-12-08，P2）：签名 / 课元数据 / 否定表。鉴权 / 查码上面已过，这里只搬运。 ----
+  if (hit.kind === "sig") {
+    const body = await readWebBody(request);
+    if (body.error) return json(413, { error: body.error });
+    // 体积用真字节数判（Content-Length 可以谎报，同 readWebBody 的立场）：重序列化 sig 部分，
+    // 上限 SIG_BODY_MAX = 16 KiB（P0 口径：80 条约 2 KB，这里是护栏）。
+    const bytes = new TextEncoder().encode(JSON.stringify(body.json?.sig ?? null)).byteLength;
+    if (bytes > SIG_BODY_MAX) return json(413, { error: "too_large" });
+    return relay(await call("/sig", { session_id: hit.id, sig: body.json?.sig }));
+  }
+
+  if (hit.kind === "sigs") {
+    return relay(await call("/sigs"));
+  }
+
+  if (hit.kind === "cmeta") {
+    const body = await readWebBody(request);
+    if (body.error) return json(413, { error: body.error });
+    // session_id 以路径为准，body 里带了也只当没带（谁也不能改别节的元数据）
+    return relay(await call("/cmeta", { ...body.json, session_id: hit.id }));
+  }
+
+  if (hit.kind === "neg") {
+    const body = await readWebBody(request);
+    if (body.error) return json(413, { error: body.error });
+    return relay(await call("/neg", body.json));
   }
 
   if (hit.kind === "list") {

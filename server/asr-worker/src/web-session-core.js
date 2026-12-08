@@ -16,6 +16,8 @@ export const DEFAULT_LIST_LIMIT = 20;
 export const MAX_LIST_LIMIT = 50;
 // 控制字符（C0 + DEL + C1）—— 课名来自用户随手输入，别让它们进账本 / JSON key。
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+// `.test()` 用的那份不能带 /g（带 /g 会推进 lastIndex，跨调用串状态）；replace 仍用 CONTROL。
+const CONTROL_TEST = /[\u0000-\u001f\u007f-\u009f]/;
 
 // 通行码 -> 路径 / DO 名字里唯一和「人」相关的部分（同 upload-worker 的 hash16 形状）。
 // 明文码**永远不进** DO 名字、R2 键、日志。
@@ -163,4 +165,65 @@ export function jobUpdate(job, { job_id, status, attempt, objects, reason } = {}
   if (objects !== undefined) next.objects = Array.isArray(objects) ? objects : null;
   if (reason !== undefined) next.reason = typeof reason === "string" ? reason : null;
   return { job: next };
+}
+
+// ---- 按内容认课（2026-12-08，docs/PLAN-web-course-match-20261208.md P2）----
+// 签名 / 课元数据 / 否定表的形状判据全在这里；DO 壳只做 I/O。阈值与 P0 对齐：
+// lib 侧只发 ≤ 80 条（SIG_MAX），这里容忍到 SIG_TERMS_MAX；体积由 handler 用真字节数判（SIG_BODY_MAX）。
+export const SIG_TERMS_MAX = 200;
+export const SIG_TERM_MAX = 64;
+export const SIG_BODY_MAX = 16 * 1024;
+export const SIG_LIST_LIMIT = 50;        // GET /v1/web/sigs 最多回几节（与 MAX_LIST_LIMIT 同值但各管各的）
+export const SUGGEST_MAX = 3;            // course_suggest 候选课数（产品：2–3 个）
+export const LECTURE_MAX = 40;           // 讲次副标题长度护栏
+export const NEG_MAX_PER_SESSION = 64;    // 每节否定对上限（护栏，不是产品预期值）
+
+// 节签名：{术语: idf}。术语 1–64 字无控制字符；权重是有限正数。空签名也收（没命中池词的节）。
+export function checkSig(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "bad_body" };
+  const keys = Object.keys(raw);
+  if (keys.length > SIG_TERMS_MAX) return { error: "too_large" };
+  for (const k of keys) {
+    if (typeof k !== "string" || k.length < 1 || k.length > SIG_TERM_MAX || CONTROL_TEST.test(k)) return { error: "bad_body" };
+    const v = raw[k];
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return { error: "bad_body" };
+  }
+  return { sig: { ...raw } };
+}
+
+// 课后课元数据：{course_auto?, course_suggest?, lecture?}——至少带一个字段，否则这次 PUT 什么都不是。
+// 只收给出的字段（合并进已有那一份），设过的不会被后来的省略抹掉。
+export function checkCourseMeta(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "bad_body" };
+  const out = {};
+  if (raw.course_auto !== undefined) {
+    if (typeof raw.course_auto !== "boolean") return { error: "bad_body", detail: "course_auto" };
+    out.course_auto = raw.course_auto;
+  }
+  if (raw.course_suggest !== undefined) {
+    if (!Array.isArray(raw.course_suggest) || raw.course_suggest.length > SUGGEST_MAX) {
+      return { error: "bad_body", detail: "course_suggest" };
+    }
+    const cs = [];
+    for (const c of raw.course_suggest) {
+      const n = normalizeCourse(c);
+      if (n === null) return { error: "bad_body", detail: "course_suggest" };
+      cs.push(n);
+    }
+    out.course_suggest = cs;
+  }
+  if (raw.lecture !== undefined) {
+    const l = String(raw.lecture).replace(CONTROL, "").trim();
+    if (l.length < 1 || l.length > LECTURE_MAX) return { error: "bad_body", detail: "lecture" };
+    out.lecture = l;
+  }
+  if (Object.keys(out).length === 0) return { error: "bad_body", detail: "empty" };
+  return { meta: out };
+}
+
+// 否定表存储键：`neg:<session_id>:<course>`。course 与课名同一套归一（1–80 字、无控制字符）。
+export function courseNegKey(session_id, rawCourse) {
+  const course = normalizeCourse(rawCourse);
+  if (course === null) return { error: "bad_body", detail: "course" };
+  return { key: `neg:${session_id}:${course}`, course };
 }

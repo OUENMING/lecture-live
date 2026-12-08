@@ -6,6 +6,10 @@
 //   POST /end    {session_id, ended_at, lines_total, level}   -> 只入队（status=queued），不跑笔记
 //   POST /rename {session_id, course}                         -> 课后改课名（W18），账本只改 course 一个字段
 //   GET  /state?session_id=…   /  GET /list?limit=&before=
+//   GET  /sigs                                                    -> 有签名的最近 50 节（按内容认课，2026-12-08）
+//   POST /sig    {session_id, sig}                                  -> 存这节的签名（幂等覆盖，≤ 16 KiB 在 handler 判）
+//   POST /cmeta  {session_id, course_auto?, course_suggest?, lecture?} -> 课元数据，只改给出的字段
+//   POST /neg    {session_id, course}                               -> 否定对（这节不是这门课）追加
 //   POST /delete {hash}                                       -> 先删账本（标 deleted），再按前缀删 R2
 //   POST /job_update {session_id, job_id, status, attempt, objects?, reason?}（W22）
 //      —— RunnerHub 回写任务终态；只改这几个字段，#state 里的 note.state 随之变（规则在 core 的 jobUpdate）
@@ -13,6 +17,7 @@
 // ⚠️ 30 天生命周期配在桶上（`wrangler r2 bucket lifecycle add …`），代码里不删 —— 未部署。
 import {
   SessionLedger, endDecision, jobUpdate, newSession, newId, normalizeMarks, renameCourse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, looseCourseKey,
+  checkSig, checkCourseMeta, courseNegKey, SIG_LIST_LIMIT, NEG_MAX_PER_SESSION,
 } from "./web-session-core.js";
 
 // ⚠️ **动态** import 而不是静态：本文件的测试（test-web-session.mjs）要直接 new 这个类、喂内存 storage
@@ -70,6 +75,10 @@ export class WebSessions extends DurableObjectBase {
       case "/state": return this.#state(url.searchParams.get("session_id"));
       case "/list": return this.#list(url.searchParams);
       case "/recap": return this.#recapList(url.searchParams);
+      case "/sig": return this.#sig(body);
+      case "/sigs": return this.#sigs();
+      case "/cmeta": return this.#cmeta(body);
+      case "/neg": return this.#neg(body);
       case "/job_update": return this.#jobUpdate(body);
       case "/delete": return this.#delete(body);
       default: return json({ error: "not_found" }, 404);
@@ -263,6 +272,61 @@ export class WebSessions extends DurableObjectBase {
     return json({ sessions: metas.map((m) => ({ session_id: m.session_id, course: m.course, created_at: m.created_at })) });
   }
 
+  // ---- 按内容认课（2026-12-08，P2）：签名 / 课元数据 / 否定表，全存 DO storage，不碰 R2 ----
+
+  // PUT /v1/web/session/:id/sig：幂等覆盖同一节的签名；不存在 / 已删同 GET 的判据。
+  async #sig({ session_id, sig }) {
+    const meta = await this.storage.get(`meta:${session_id}`);
+    if (!meta) return this.#gone();
+    const r = checkSig(sig);
+    if (r.error) return json({ error: r.error, ...(r.detail ? { detail: r.detail } : {}) }, r.error === "too_large" ? 413 : 400);
+    await this.storage.put(`sig:${session_id}`, { sig: r.sig });
+    return json({ session_id, terms: Object.keys(r.sig).length });
+  }
+
+  // GET /v1/web/sigs：有签名的节按开课时间倒序，最多 SIG_LIST_LIMIT 节；
+  // course 取自账本，course_auto 取自课元数据（没写过 = false），签名原样回（页面拿去逐节算相似度）。
+  async #sigs() {
+    const withSig = new Set([...(await this.storage.list({ prefix: "sig:" })).keys()].map((k) => k.slice(4)));
+    const metas = [...(await this.storage.list({ prefix: "meta:" })).values()]
+      .filter(Boolean)
+      .filter((m) => withSig.has(m.session_id))
+      .sort((a, b) => (String(a.created_at) < String(b.created_at) ? 1 : -1))
+      .slice(0, SIG_LIST_LIMIT);
+    const out = [];
+    for (const m of metas) {
+      const cm = await this.storage.get(`cmeta:${m.session_id}`);
+      const sig = (await this.storage.get(`sig:${m.session_id}`))?.sig ?? {};
+      out.push({ session_id: m.session_id, course: m.course, course_auto: !!(cm && cm.course_auto), sig });
+    }
+    return json({ sigs: out });
+  }
+
+  // PUT /v1/web/session/:id/course-meta：只改给出的字段，合并进已有那一份（设过的不会被后面的省略抹掉）。
+  async #cmeta(body) {
+    const meta = await this.storage.get(`meta:${body?.session_id}`);
+    if (!meta) return this.#gone();
+    const r = checkCourseMeta(body);
+    if (r.error) return json({ error: r.error, detail: r.detail }, 400);
+    const cur = (await this.storage.get(`cmeta:${meta.session_id}`)) || {};
+    const next = { ...cur, ...r.meta };
+    await this.storage.put(`cmeta:${meta.session_id}`, next);
+    return json({ session_id: meta.session_id, ...next });
+  }
+
+  // PUT /v1/web/course-neg：否定对（这节不是这门课）追加；同对再发不重复写。上限 NEG_MAX_PER_SESSION 护栏。
+  async #neg({ session_id, course }) {
+    const meta = await this.storage.get(`meta:${session_id}`);
+    if (!meta) return this.#gone();
+    const r = courseNegKey(session_id, course);
+    if (r.error) return json({ error: r.error, detail: r.detail }, 400);
+    if (await this.storage.get(r.key)) return json({ ok: true, dedupe: true });
+    const n = (await this.storage.list({ prefix: `neg:${session_id}:` })).size;
+    if (n >= NEG_MAX_PER_SESSION) return json({ error: "neg_limit" }, 409);
+    await this.storage.put(r.key, { at: new Date().toISOString() });
+    return json({ ok: true, course: r.course });
+  }
+
   // 先账本后对象（契约 §6.3）：先把元数据 / seq 水位 / 任务删掉并落 tombstone —— 之后 lines 一律 410，
   // 不会「删了又被写回来」；再按前缀把 R2 删干净。R2 失败回 502（**不回 200**）。
   async #delete({ hash }) {
@@ -270,8 +334,13 @@ export class WebSessions extends DurableObjectBase {
     const jobs = [...(await this.storage.list({ prefix: "job:" })).keys()];
     const seqs = [...(await this.storage.list({ prefix: "seq:" })).keys()];
     const ids = [...(await this.storage.list({ prefix: "idem:" })).keys()];
+    // 认课那三族（2026-12-08）：签名 / 课元数据 / 否定表也全在这枚码的 DO 里，一并删 ——
+    // 「删了不再长回来」对它们同样成立（DELETE 后 GET /v1/web/sigs 应当为空，测试钉着）。
+    const sigs = [...(await this.storage.list({ prefix: "sig:" })).keys()];
+    const cmetas = [...(await this.storage.list({ prefix: "cmeta:" })).keys()];
+    const negs = [...(await this.storage.list({ prefix: "neg:" })).keys()];
     // DO 的多键 delete 一次最多 128 个，超了直接抛（OCR D2）—— 一节课的 seq: 就有几百个，分片删
-    const all = [...metas, ...jobs, ...seqs, ...ids, "tombstone"];
+    const all = [...metas, ...jobs, ...seqs, ...ids, ...sigs, ...cmetas, ...negs, "tombstone"];
     for (let i = 0; i < all.length; i += 128) await this.storage.delete(all.slice(i, i + 128));
     await this.storage.put("tombstone", { at: Date.now() });
     try {

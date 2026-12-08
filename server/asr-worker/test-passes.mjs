@@ -638,7 +638,7 @@ test("事件（Analytics Engine）：每个非管理请求一条，只有码名�
     assert.deepEqual(chat.blobs.slice(0, 5), ["/v1/chat/completions", "amy", "deepseek-flash", "deepseek:200", "3.9.6"]);
     assert.deepEqual([chat.doubles[0], ...chat.doubles.slice(2, 7)], [200, 0, 100, 20, 64, 0]);
     // 速度列（10-15）：词数 / 首字 / 完成 / max_tokens。非流式首字 = 完成；转写记词数（假 Groq 回 "hi" = 1 词）。
-    assert.equal(chat.doubles.length, 13);
+    assert.equal(chat.doubles.length, 16, "12-08 追加三列（测速配对），只往后加");
     assert.equal(chat.doubles[10], 50);
     assert.equal(chat.doubles[8], chat.doubles[9]);
     // 11-07 新增两列：可见字数 / 推理 token（`status=200 但内容坏` 只有这两列分得清）

@@ -105,6 +105,8 @@ function toBase64(buf) {
 }
 
 import { gitMirror, isGitPath } from "./git-mirror.js";
+import { raceFirst } from "./fast-race.js";
+import { probeWanted, runProbe } from "./probe.js";
 import { TURBO, V3 } from "./quota-core.js";
 import { CODE_RE } from "./passes-core.js";
 import { preflight, withCors } from "./cors.js";
@@ -143,6 +145,11 @@ const maxTokensCap = (web, callClass = "") =>
 const FAST_LLM_HEADER_MS = 1500;             // 只等响应头（OpenRouter 等供应商首字节才回头）；实测 max 0.78–2.8 s
 const FAST_LLM_COOLDOWN_MS = 10 * 60_000;
 const FAST_LLM_COOLDOWN_STATUS = new Set([401, 402, 403]);
+// ⭐ 首字对冲（2026-12-08，见 fast-race.js）：`FAST_LLM_HEDGE` = "deepseek" 或 "or:<供应商 slug>"（如 or:wafer/us）；
+//    不配 = 老行为（等头 FAST_LLM_HEADER_MS 再退 DeepSeek）。配了以后主路不再 1.5 s 掐头，而是 HEDGE_MS 起备路、
+//    谁先出正文首字用谁；两路都没首字到 FIRST_CAP_MS 才算失败（照旧退 DeepSeek）。
+const FAST_LLM_HEDGE_MS = 800;
+const FAST_LLM_FIRST_CAP_MS = 8000;
 let fastLlmDownUntil = 0;                    // 本 isolate 内存：跟 lease 一样，回收就丢
 // 测试用：清掉冷却。
 export function _resetFastLlm() { fastLlmDownUntil = 0; }
@@ -679,17 +686,20 @@ function track(env, ev) {
   try {
     env.AE?.writeDataPoint({
       indexes: [ev.name],
+      // blob12–14 / double14–16（2026-12-08 追加，只往后加、不挪老列）：OpenRouter 实际供应商、对冲结果、
+      // 测速配对号；配对那条真请求的首字 / 输入 / 缓存命中（只有 /probe 事件填）。
       blobs: [ev.path, ev.name, ev.model, ev.up.slice(0, 200), ev.ver, ev.country, ev.colo, ev.tz,
-              ev.finish, ev.call_class, ev.bill_to],
+              ev.finish, ev.call_class, ev.bill_to, ev.or_prov || "", ev.hedge || "", ev.pair || ""],
       doubles: [ev.status, ev.ms, ev.audio_s, ev.tokens_in, ev.tokens_out, ev.cache_hit, ev.jev_q,
-                ev.words, ev.first_ms, ev.done_ms, ev.max_tok, ev.visible_chars, ev.reasoning_tok],
+                ev.words, ev.first_ms, ev.done_ms, ev.max_tok, ev.visible_chars, ev.reasoning_tok,
+                ev.pair_first || 0, ev.pair_tin || 0, ev.pair_hit || 0],
     });
   } catch { /* 记账失败不影响请求 */ }
 }
 
 // 从 SSE 流里捞最后那块的 usage（`stream_options.include_usage` 时 DeepSeek 在末尾单独发一块）。
 // onFirst：第一块带正文的 delta 到达时调一次（翻译首字）。
-async function usageFromStream(stream, onFirst = () => {}) {
+async function usageFromStream(stream, onFirst = () => {}, onProvider = null) {
   const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "", usage = null;
   for (;;) {
@@ -704,6 +714,7 @@ async function usageFromStream(stream, onFirst = () => {}) {
       try {
         const o = JSON.parse(line.slice(5));
         if (o.usage) usage = o.usage;
+        if (onProvider && o.provider) { onProvider(String(o.provider).slice(0, 32)); onProvider = null; }
         if (onFirst && o.choices?.[0]?.delta?.content) { onFirst(); onFirst = null; }
       } catch { /* [DONE] 等 */ }
     }
@@ -739,6 +750,32 @@ function fastLlmBody(env, body) {
     allow_fallbacks: true,
   };
   return out;
+}
+
+// 对冲用的两种发法（signal 由 raceFirst 管）。`order` 给了就钉死那一家、不许 OpenRouter 再改派。
+function sendOpenRouter(env, body, signal, order = null) {
+  const b = fastLlmBody(env, body);
+  if (order) b.provider = { order: [order], allow_fallbacks: false };
+  return fetch(OPENROUTER_URL, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify(b), signal,
+  });
+}
+function sendDeepSeek(env, body, signal) {
+  return fetch(DEEPSEEK_URL, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.DEEPSEEK_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify(body), signal,   // 原 body，同退回那条
+  });
+}
+/** `FAST_LLM_HEDGE` → 备路 { tag, send }；不认识 / 没配 → null（老行为）。 */
+export function hedgeTarget(env) {
+  const h = String(env.FAST_LLM_HEDGE || "").trim().toLowerCase();
+  if (h === "deepseek") return { tag: "deepseek", send: (body, signal) => sendDeepSeek(env, body, signal) };
+  const m = /^or:([a-z0-9._/-]{2,60})$/.exec(h);
+  if (m) return { tag: `or:${m[1]}`, send: (body, signal) => sendOpenRouter(env, body, signal, m[1]) };
+  return null;
 }
 
 // 只等响应头：FAST_LLM_HEADER_MS 内没到就 abort。头部一到就清计时器，后面的流不受影响。
@@ -832,7 +869,26 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
         type: "upstream_timeout" } }), { status: 504, headers: { "content-type": "application/json" } });
     }
   }
-  if (!up && useFastLlm(env, body, ev.country)) {
+  const hedge = (!up && useFastLlm(env, body, ev.country)) ? hedgeTarget(env) : null;
+  if (hedge) {
+    const r = await raceFirst({
+      primary: (signal) => sendOpenRouter(env, body, signal),
+      backup: (signal) => hedge.send(body, signal),
+      hedgeMs: Number(env.FAST_LLM_HEDGE_MS) || FAST_LLM_HEDGE_MS,
+      capMs: Number(env.FAST_LLM_FIRST_CAP_MS) || FAST_LLM_FIRST_CAP_MS,
+    });
+    if (FAST_LLM_COOLDOWN_STATUS.has(r.primaryStatus)) fastLlmDownUntil = Date.now() + FAST_LLM_COOLDOWN_MS;
+    ev.hedge = r.hedged ? `${hedge.tag}:${r.winner || "none"}` : "";
+    if (r.winner === "primary") { up = r.up; fast = "openrouter:200"; }
+    else if (r.winner === "backup") {
+      up = r.up;
+      // 主路先失败才发的（不是对冲赢的）→ 记法同老的「退回」，面板口径不变：openrouter:500>deepseek:200
+      const pre = r.primaryStatus ? `openrouter:${r.primaryStatus}` : "openrouter:hedge";
+      fast = hedge.tag === "deepseek" ? `${pre}>deepseek:200` : `${pre}>${hedge.tag}:200`;
+    } else {
+      fast = `openrouter:${r.primaryStatus || "timeout"}` + (r.hedged ? `>${hedge.tag}:${r.backupStatus || "timeout"}` : "");
+    }
+  } else if (!up && useFastLlm(env, body, ev.country)) {
     try {
       const r = await fetchFastLlm(env, body);
       fast = `openrouter:${r.status}`;
@@ -885,14 +941,22 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   }
   if (body.stream) {
     const [toClient, toMeter] = up.body.tee();
-    const p = usageFromStream(toMeter, () => { ev.first_ms = Date.now() - ev.t0; })
+    let usage = null;
+    const p = usageFromStream(toMeter, () => { ev.first_ms = Date.now() - ev.t0; }, (v) => { ev.or_prov = v; })
       .then(async (u) => {
+        usage = u;
         Object.assign(ev, usageFields(u));
         ev.done_ms = Date.now() - ev.t0;
         if (await ok) return passes(env, "/usage", { code, ver: clientVer(request), ...usageFields(u) });
       })
       .catch(() => {});
     ctx?.waitUntil?.(p);
+    // ⭐ 亚洲供应商测速（2026-12-08，见 probe.js）：真请求流完以后，按抽样发**合成句**（不带用户原文）给几家对照。
+    if (probeWanted(env, ev, body)) {
+      ev.pair = crypto.randomUUID().slice(0, 12);   // 真请求那条事件也带上，分析时按它配对
+      const sendArm = (arm, b, signal) => (arm === "deepseek" ? sendDeepSeek(env, b, signal) : sendOpenRouter(env, b, signal, arm.slice(3)));
+      ctx?.waitUntil?.(p.then(() => runProbe(env, body, ev, usage, track, sendArm)).catch(() => {}));
+    }
     ev.pending = p;   // 事件等 usage 到了再写（见 fetch 末尾）
     return new Response(toClient, { status: up.status, headers });
   }

@@ -431,7 +431,7 @@ test("R6 计费头：只有 runner 码认 X-ClassLive-Bill-To（chat / jev 两�
     });
     await (await h.send(chatReq(runnerCode, billTo))).text();
     assert.equal(h.ae.at(-1).blobs[10], billTo, "runner 码 + 合法头 → 记进 blob11");
-    assert.equal(h.ae.at(-1).blobs.length, 11);
+    assert.equal(h.ae.at(-1).blobs.length, 14);   // 12-08 追加三列（OR 供应商 / 对冲 / 配对号），只往后加
     await (await h.send(chatReq(runnerCode, "nothex"))).text();
     assert.equal(h.ae.at(-1).blobs[10], "", "形状不对（非 16 hex）→ 忽略");
     await (await h.send(chatReq(amyCode, billTo))).text();

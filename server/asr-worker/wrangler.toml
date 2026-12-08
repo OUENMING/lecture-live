@@ -201,3 +201,12 @@ WEB_DAILY_RT_S = "14400"
 #   依据：AE 首 token（double9）HKG→DeepSeek 官方 605–786 ms，OpenRouter（DUB/SJC）281–349 ms；
 #   「离 DeepSeek 近、绕美国反而慢」只在都柏林测过。回退：删掉这一行再部署（回到代码默认 CN,HK,MO）。
 FAST_LLM_SKIP = ""
+# 2026-12-08 首字对冲（作者定）：OpenRouter 800 ms 还没出正文首字 → 同时发 DeepSeek，谁先出字用谁（src/fast-race.js）。
+#   回退：删掉 FAST_LLM_HEDGE 再部署 = 老行为（等头 1.5 s 再退）。换备路：FAST_LLM_HEDGE = "or:wafer/us" 之类。
+FAST_LLM_HEDGE = "deepseek"
+FAST_LLM_HEDGE_MS = "800"
+# 2026-12-08 亚洲供应商测速（作者定：上课时同时测、不发用户原文；src/probe.js，设计 docs/experiments/probe_asia_20261208/）。
+#   中国区实时翻译按 PROBE_RATE 抽样，真请求流完后发合成句给各臂。到 PROBE_UNTIL 自动停；马上关 = PROBE_ARMS 置空再部署。
+PROBE_ARMS = "or:inference-net/fp8,or:alibaba,or:baidu/fp8,or:wafer/us,deepseek"
+PROBE_RATE = "0.25"
+PROBE_UNTIL = "2026-12-22"

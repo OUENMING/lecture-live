@@ -286,3 +286,107 @@ test("h OpenRouter 流末尾 usage：cached_tokens -> cache_hit，用量上报�
     );
   } finally { h.restore(); }
 });
+
+// ---------- h. 首字对冲（2026-12-08）：FAST_LLM_HEDGE 配了才启用；比的是正文首字，不是响应头 ----------
+// 先回头、ms 后才出正文的流（Crusoe / DeepSeek 都这样）；signal abort 时流报错。
+const slowBody = (ms, text, usage, signal) => new Response(new ReadableStream({
+  start(c) {
+    const enc = new TextEncoder();
+    c.enqueue(enc.encode(": OPENROUTER PROCESSING\n\n"));
+    const t = setTimeout(() => {
+      c.enqueue(enc.encode(`data: {"provider":"Crusoe","choices":[{"delta":{"content":"${text}"}}]}\n\n`));
+      c.enqueue(enc.encode(`data: {"choices":[],"usage":${JSON.stringify(usage)}}\n\ndata: [DONE]\n\n`));
+      c.close();
+    }, ms);
+    signal?.addEventListener("abort", () => { clearTimeout(t); try { c.error(new Error("aborted")); } catch { /* 已关 */ } }, { once: true });
+  },
+}), { status: 200, headers: { "content-type": "text/event-stream" } });
+const HEDGE = (extra = {}) => ({ OPENROUTER_KEY: "or-key", FAST_LLM_HEDGE: "deepseek", FAST_LLM_HEDGE_MS: "60", ...extra });
+
+test("h1 对冲开着、主路快 -> 不发备路，记法同老的 openrouter:200", async () => {
+  const h = harness({ env: HEDGE() });
+  try {
+    const res = await h.call(h.chatReq(BODY()));
+    assert.match(await res.text(), /data: \[DONE\]/);
+    await h.settle();
+    assert.equal(h.calls.deepseek.length, 0);
+    assert.equal(h.calls.ae[0].blobs[3], "openrouter:200");
+    assert.equal(h.calls.ae[0].blobs[12], "", "没对冲");
+  } finally { h.restore(); }
+});
+
+test("h2 主路先回头但正文晚（Crusoe 型）、DeepSeek 先出字 -> 用 DeepSeek，主路被掐；客户端拿到完整流和 usage", async () => {
+  const h = harness({
+    env: HEDGE(),
+    openrouter: (b, n, signal) => slowBody(400, "慢", { prompt_tokens: 1, completion_tokens: 1 }, signal),
+    deepseek: (b, n, signal) => slowBody(30, "深", { prompt_tokens: 100, completion_tokens: 20, prompt_cache_hit_tokens: 64 }, signal),
+  });
+  try {
+    const t0 = Date.now();
+    const res = await h.call(h.chatReq(BODY()));
+    const text = await res.text();
+    await h.settle();
+    assert.ok(Date.now() - t0 < 300, "不能等主路的 400 ms");
+    assert.match(text, /深/); assert.doesNotMatch(text, /慢/); assert.match(text, /\[DONE\]/);
+    assert.equal(h.calls.openrouter[0].signal.aborted, true, "输家要掐");
+    assert.equal(h.calls.deepseek[0].body.model, "deepseek-flash", "备路用原 body");
+    assert.equal(h.calls.ae[0].blobs[3], "openrouter:hedge>deepseek:200");
+    assert.equal(h.calls.ae[0].blobs[12], "deepseek:backup");
+    assert.equal(h.calls.ae[0].doubles[3], 100, "usage 照样记");
+  } finally { h.restore(); }
+});
+
+test("h3 主路 500 -> 不等对冲时刻，马上发 DeepSeek；记法同老的退回", async () => {
+  const h = harness({ env: HEDGE({ FAST_LLM_HEDGE_MS: "5000" }), openrouter: () => J(500, { error: { message: "boom" } }) });
+  try {
+    const t0 = Date.now();
+    const res = await h.call(h.chatReq(BODY()));
+    await res.text();
+    await h.settle();
+    assert.ok(Date.now() - t0 < 500);
+    assert.equal(h.calls.ae[0].blobs[3], "openrouter:500>deepseek:200");
+  } finally { h.restore(); }
+});
+
+test("h4 主路慢但仍比备路先出字 -> 用主路，备路被掐", async () => {
+  const h = harness({
+    env: HEDGE(),
+    openrouter: (b, n, signal) => slowBody(150, "快", { prompt_tokens: 1, completion_tokens: 1 }, signal),
+    deepseek: (b, n, signal) => slowBody(500, "深", { prompt_tokens: 1, completion_tokens: 1 }, signal),
+  });
+  try {
+    const res = await h.call(h.chatReq(BODY()));
+    assert.match(await res.text(), /快/);
+    await h.settle();
+    assert.equal(h.calls.deepseek.length, 1, "到 60 ms 发了备路");
+    assert.equal(h.calls.deepseek[0].signal.aborted, true);
+    assert.equal(h.calls.ae[0].blobs[3], "openrouter:200", "主路赢 = 老口径，面板统计不漏这几条");
+    assert.equal(h.calls.ae[0].blobs[11], "Crusoe", "记下 OpenRouter 实际派给谁");
+    assert.equal(h.calls.ae[0].blobs[12], "deepseek:primary");
+  } finally { h.restore(); }
+});
+
+test("h5 备路可以是 OpenRouter 另一家：钉死那一家、不许改派", async () => {
+  const h = harness({
+    env: HEDGE({ FAST_LLM_HEDGE: "or:wafer/us" }),
+    openrouter: (b, n, signal) => (n === 1 ? slowBody(400, "慢", {}, signal) : slowBody(20, "备", { prompt_tokens: 3, completion_tokens: 1 }, signal)),
+  });
+  try {
+    const res = await h.call(h.chatReq(BODY()));
+    assert.match(await res.text(), /备/);
+    await h.settle();
+    assert.equal(h.calls.openrouter.length, 2);
+    assert.deepEqual(h.calls.openrouter[1].body.provider, { order: ["wafer/us"], allow_fallbacks: false });
+    assert.equal(h.calls.deepseek.length, 0);
+    assert.equal(h.calls.ae[0].blobs[3], "openrouter:hedge>or:wafer/us:200");
+  } finally { h.restore(); }
+});
+
+test("h6 FAST_LLM_HEDGE 写错 / 没配 -> 老行为（等头超时再退）", async () => {
+  const { hedgeTarget } = await import("./src/handler.js");
+  assert.equal(hedgeTarget({}), null);
+  assert.equal(hedgeTarget({ FAST_LLM_HEDGE: "ds" }), null);
+  assert.equal(hedgeTarget({ FAST_LLM_HEDGE: "or:" }), null);
+  assert.equal(hedgeTarget({ FAST_LLM_HEDGE: "DeepSeek" }).tag, "deepseek");
+  assert.equal(hedgeTarget({ FAST_LLM_HEDGE: "or:wafer/us" }).tag, "or:wafer/us");
+});

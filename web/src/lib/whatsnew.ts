@@ -20,6 +20,13 @@ export type WebRelease = {
 };
 
 export const WEB_RELEASES: WebRelease[] = [
+	// ⏸ 12-08 记下、未发布（Owen：先不发）。发的时候把 day/date 改成发布当天。
+	{
+		ver: '1.3.2',
+		day: '2026-12-08',
+		date: '12 月 8 日',
+		lines: ['[修复] 修复笔记缺失标注']
+	},
 	{
 		ver: '1.3.1',
 		day: '2026-12-04',

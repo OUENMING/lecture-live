@@ -136,6 +136,17 @@ class ClientTest(unittest.TestCase):
         self.c.put_summary("h", "s", {"chapters": []})
         self.assertEqual(self.fw.summaries[-1][0]["session_id"], "s")
 
+    def test_put_recap(self):
+        # 2026-12-08：交回本节回顾 —— PUT /v1/runner/recap，204 即成；4xx 抛 WorkerError
+        self.c.put_recap("h", "s", {"course": "C", "points": []})
+        q, body = self.fw.recaps[-1]
+        self.assertEqual((q["hash"], q["session_id"]), ("h", "s"))
+        self.assertEqual(body["course"], "C")
+        # 5xx 重试后照成（同 put_summary 那条路）
+        self.fw.fail_next[("PUT", "/v1/runner/recap")] = 1
+        self.c.put_recap("h", "s", {})
+        self.assertEqual(len(self.fw.recaps), 2)
+
     def test_5xx_retries_then_ok(self):
         self.fw.fail_next[("POST", "/v1/runner/claim")] = 2
         sleeps = []

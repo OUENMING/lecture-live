@@ -1,7 +1,7 @@
 # fakes.py —— 本机假 Worker（http.server 线程），给 client / loop 测试用。
 # 管什么：契约 §3 六条 runner 路由的最小实现 + 请求计数 / 可编程的 5xx 与心跳状态码。
 # 对外接口：`FakeWorker(token)` → `.base` / `.stop()`；队列 `.jobs`、记录 `.completes`
-#   `.heartbeats` `.summaries`、逐句仓 `.lines_store[(hash, session_id)]`。
+#   `.heartbeats` `.summaries` `.recaps`、逐句仓 `.lines_store[(hash, session_id)]`。
 # 不 import 任何桌面模块（client 测试不碰 HOME）。
 from __future__ import annotations
 
@@ -151,6 +151,11 @@ class _Handler(BaseHTTPRequestHandler):
             with self.fw.lock:
                 self.fw.summaries.append((q, self._body()))
             self._send(204)
+        elif u.path == "/v1/runner/recap":
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            with self.fw.lock:
+                self.fw.recaps.append((q, self._body()))
+            self._send(204)
         else:
             self._send(404, {"error": "not_found"})
 
@@ -166,6 +171,7 @@ class FakeWorker:
         self.completes: list = []
         self.heartbeats: list = []
         self.summaries: list = []
+        self.recaps: list = []      # (query, body) —— PUT /v1/runner/recap
         self.lines_store: dict = {}
         self.deleted: set = set()
         self.lines_page: int = 10**9      # 默认一页装完；分页测试显式改小

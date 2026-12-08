@@ -29,13 +29,15 @@ _TEST_KEY = "sk-test-runner-key"
 class FakeClient:
     """假 Worker client：只要 lines / context / complete_ok / complete_fail。"""
 
-    def __init__(self, rows=None, err=None, ctx=None, ctx_err=None):
+    def __init__(self, rows=None, err=None, ctx=None, ctx_err=None, recap_err=None):
         self.rows = rows or []
         self.err = err
         self.ctx = ctx
         self.ctx_err = ctx_err
+        self.recap_err = recap_err
         self.oks: list = []
         self.fails: list = []
+        self.recaps: list = []          # (hash, session_id, doc) —— PUT /v1/runner/recap
         self.lines_calls = 0
         self.context_calls: list = []
 
@@ -56,6 +58,11 @@ class FakeClient:
 
     def complete_fail(self, job, reason):
         self.fails.append(str(reason))
+
+    def put_recap(self, hash, session_id, doc):
+        if self.recap_err:
+            raise self.recap_err
+        self.recaps.append((hash, session_id, doc))
 
 
 def _fake_chat(calls):
@@ -257,6 +264,89 @@ class NoteJobTest(unittest.TestCase):
         jobs = self.home / "jobs"
         self.assertEqual(list(jobs.iterdir()) if jobs.exists() else [], [], "work 删干净")
         self.assertFalse((self.home / ".classlive" / "courses").exists())
+
+    def test_duties_jsonl_and_recap_roundtrip(self):
+        # 2026-12-08：context 的 duties → 旁路文件（先 item 再 decision，keep→saved / ignore→ignored）；
+        # recap_fn 合并 prev_recap 交回 —— 忽略的不算、按开课当天过滤。
+        ctx = {
+            "course": "ECON10770",
+            "terms": {"personal": [], "shared": []}, "materials": [],
+            "duties": [
+                {"id": "aaa111bbb222", "type": "作业截止", "title": "Problem set 6",
+                 "quote": "problem set 6 due next Monday", "quote_kind": "verbatim",
+                 "date": "2026-11-23", "time": "18:00", "inferred": True,
+                 "phrase": "next Monday", "undecided": False, "decision": "keep"},
+                {"id": "ccc333ddd444", "type": "其他", "title": "阅读第 7 章",
+                 "quote": "read chapter 7", "quote_kind": "verbatim",
+                 "date": "", "time": "", "inferred": False, "phrase": "",
+                 "undecided": True, "decision": "ignore"},
+                {"id": "eee555fff666", "type": "考试", "title": "期中",
+                 "quote": "midterm", "quote_kind": "paraphrase",
+                 "date": "2026-12-04", "time": "", "inferred": False,
+                 "phrase": "", "undecided": False, "decision": ""},
+            ],
+            "prev_recap": {"session_id": "s_prev", "date": "2026-11-13",
+                           "recap": {"course": "ECON10770", "date": "2026-11-13",
+                                     "duties": [{"type": "作业截止", "title": "旧作业",
+                                                 "date": "2026-11-27"}]}},
+        }
+        c = FakeClient(rows=fakes.sample_lines(), ctx=ctx)
+        work = self.home / "jobs" / "j1"
+        # 先用真 rmtree 清掉前面用例 hold 吞掉的残留（session_md 撞名会出 _2 变体，
+        # 下面 glob 就会拿错文件）—— 然后才装 hold 防本用例 run_note 的 finally 删目录。
+        shutil.rmtree(work, ignore_errors=True)
+        self._hold_rmtree(work)
+        note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        try:
+            self.assertEqual(len(c.oks), 1, self.logs)
+            self.assertEqual(c.fails, [])
+            # 笔记的「一些事儿」那节：记下的 + 未确认 都在，忽略的不写
+            md = c.oks[0]["md"]
+            self.assertIn("Problem set 6", md)
+            self.assertIn("期中", md)
+            self.assertNotIn("阅读第 7 章", md)
+            # 旁路文件：先 item 再 decision，action 翻成桌面那套
+            import duty as _duty
+            sidecar = _duty.sidecar_path(next(work.joinpath("sessions").glob("*.md")))
+            items = _duty.load(sidecar)
+            by_id = {i["id"]: i for i in items}
+            self.assertEqual(by_id["aaa111bbb222"]["action"], "saved")
+            self.assertEqual(by_id["ccc333ddd444"]["action"], "ignored")
+            self.assertEqual(by_id["eee555fff666"]["action"], "pending")
+            raw_lines = sidecar.read_text(encoding="utf-8").splitlines()
+            kinds = [__import__("json").loads(x).get("kind") for x in raw_lines if x.strip()]
+            self.assertEqual(kinds, ["item", "decision", "item", "decision", "item"],
+                             "先 item 再 decision；未决定的不写 decision")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        # 回顾交回：course / 合并后的 duties（这节记下的 + 上节传下的；忽略的不算）
+        self.assertEqual(len(c.recaps), 1)
+        rh, rs, recap = c.recaps[0]
+        self.assertEqual((rh, rs), ("0123456789abcdef", "s_1"))
+        self.assertEqual(recap["course"], "ECON10770")
+        self.assertEqual([d["title"] for d in recap["duties"]],
+                         ["Problem set 6", "期中", "旧作业"])
+        self.assertTrue(self.calls, "回顾那次模型调用走 llm_client（假桩）")
+
+    def test_recap_put_failure_only_logs(self):
+        # 回顾交回失败（老 Worker / 网络）→ 只记日志，笔记照交
+        ctx = {"course": "ECON10770", "terms": {"personal": [], "shared": []},
+               "materials": [], "duties": [], "prev_recap": None}
+        c = FakeClient(rows=fakes.sample_lines(), ctx=ctx,
+                       recap_err=RuntimeError("legacy worker: 404"))
+        note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1)
+        self.assertEqual(c.fails, [])
+        self.assertTrue(any("回顾交回失败" in str(x) for x in self.logs), self.logs)
+
+    def test_raw_level_recap_skeleton_no_model(self):
+        # 纯转录档：回顾照交（骨架：points 空、stars 走 Jev 兜底），但一个模型请求都不发
+        c = FakeClient(rows=fakes.sample_lines())
+        note_job.run_note(c, self._job(level="raw"), home=self.home,
+                          log=self.logs.append)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(len(c.recaps), 1)
+        self.assertEqual(c.recaps[0][2]["points"], [])
 
     def test_context_unsafe_course_skips_materials(self):
         # 课名带 .. → 课件不落盘（不许跑出 courses/）；术语课名不安全也只记日志

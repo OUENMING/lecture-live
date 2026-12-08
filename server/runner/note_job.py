@@ -100,7 +100,7 @@ def _try_import_main(log):
 
 
 def _fallback_pipeline(session_path: Path, *, home: Path, key, raw: bool, log,
-                        glossary_path: str | None = None):
+                        glossary_path: str | None = None, recap_fn=None):
     """`scripts/rebuild_note.py` 的 in-process 版（main 不可用时）。
 
     只抄它的**必要骨架**（构造 mode="no" 的 writer → 接管成已跑完的一节 → close()），
@@ -122,6 +122,7 @@ def _fallback_pipeline(session_path: Path, *, home: Path, key, raw: bool, log,
                           glossary_path=str(glossary_path or _REPO_ROOT / "glossary.txt"),
                           polish=False,
                           keypoints_fn=(None if raw else keypoints.pick),
+                          recap_fn=recap_fn,
                           desk=True, desk_home=home)
     w.enabled = True
     w.mode = "yes"
@@ -144,12 +145,12 @@ def _fallback_pipeline(session_path: Path, *, home: Path, key, raw: bool, log,
 
 
 def _run_pipeline(session_path: Path, *, home: Path, key, raw: bool, log,
-                  glossary_path: str | None = None) -> dict:
+                  glossary_path: str | None = None, recap_fn=None) -> dict:
     main = _try_import_main(log)
     if main is not None:
         out = main.rebuild_note_for(session_path, vault=None, polish=False,
                                     log=log, desk_home=home, raw=raw,
-                                    glossary_path=glossary_path)
+                                    glossary_path=glossary_path, recap_fn=recap_fn)
         if not out.get("ok"):
             raise RuntimeError(str(out.get("error") or "close() 没写出笔记"))
         md = Path(out["note"])
@@ -160,7 +161,7 @@ def _run_pipeline(session_path: Path, *, home: Path, key, raw: bool, log,
         return {"md": md, "html": html, "stats": stats,
                 "msg": str(out.get("msg") or "")}
     return _fallback_pipeline(session_path, home=home, key=key, raw=raw, log=log,
-                               glossary_path=glossary_path)
+                               glossary_path=glossary_path, recap_fn=recap_fn)
 
 
 def _write_context_glossary(work: Path, ctx: dict, course: str, log) -> None:
@@ -235,6 +236,101 @@ def _write_context_materials(home: Path, ctx: dict, course: str, log) -> None:
         _say(log, f"课件 {n}/{len(mats)} 份 → courses/{course}/materials/")
 
 
+# ---- 课前回顾 + 一些事儿（2026-12-08，docs/PLAN-web-recap-duties-20261208.md）------------
+
+def _session_day(started_at: str, tz: str):
+    """开课当天（按 job 的 tz）—— 与 summary_job 同一个定义点（一些事儿的日期锚）。"""
+    try:
+        from server.runner import summary_job            # noqa: PLC0415
+        return summary_job._day_for(started_at, tz)
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _write_duty_jsonl(ctx: dict | None, md_session, log):
+    """context 的 duties → `<work>/sessions/<同名>.duty.jsonl`（桌面旁路文件的事件格式）。
+
+    先 item 再 decision（`duty.load` 的回放顺序）；action 翻成桌面那套
+    （keep→saved / ignore→ignored）、`decision_source` 标 `web`。没条目 / 拿不到 context
+    → 不写文件（笔记照旧没有「一些事儿」那一节的新条目，`obsidian_writer` 走老路）。
+    """
+    import duty as _duty                                # noqa: PLC0415
+    items = ctx.get("duties") if isinstance(ctx, dict) else None
+    if not isinstance(items, list) or not items:
+        return None
+    p = _duty.sidecar_path(md_session)
+    if p is None:
+        return None
+    keys = ("id", "t", "quote", "zh", "src", "source", "changed", "type", "title",
+            "date", "time", "inferred", "phrase", "undecided", "quote_kind")
+    n = 0
+    for d in items:
+        if not isinstance(d, dict) or not d.get("id"):
+            continue
+        rec = {"kind": "item"}
+        rec.update({k: d[k] for k in keys if k in d})
+        _duty.append(p, rec)
+        n += 1
+        dec = str(d.get("decision") or "")
+        if dec in ("keep", "ignore"):
+            _duty.append(p, {"kind": "decision", "id": str(d.get("id")),
+                             "action": "saved" if dec == "keep" else "ignored",
+                             "at": "", "title": str(d.get("title") or ""),
+                             "date": str(d.get("date") or ""),
+                             "time": str(d.get("time") or ""),
+                             "type": str(d.get("type") or ""),
+                             "inferred": bool(d.get("inferred")),
+                             "decision_source": "web"})
+    if n:
+        _say(log, f"一些事儿 {n} 条 → 旁路文件")
+    return p if n else None
+
+
+def _recap_fn_for(*, key, raw: bool, day, ctx: dict | None, log, capture: list):
+    """`rebuild_note_for` 的 recap_fn —— 照 `main._recap_for` 的做法，只换两样：
+
+    · prev 从 context 的 `prev_recap` 来（VPS 不落 `~/.classlive/courses/`，隔离家那份
+      交完就删）；这节课的条目就是 writer 回放旁路文件给的 `payload["duties"]`。
+    · chat 走 `llm_client.chat_json`（计费头由 `install_bill_to` 设的进程默认值覆盖）；
+      raw 档不调模型（`build` 的兜底档：Jev 重点句里挑没数字的）。
+    生成的数据由 `capture` 接住 → `run_note` 拿去 `client.put_recap`。
+    """
+    import recap as _recap                              # noqa: PLC0415
+    prev = ((ctx or {}).get("prev_recap") or {})
+    prev_data = prev.get("recap") if isinstance(prev, dict) else None
+    prev_data = prev_data if isinstance(prev_data, dict) else {}
+
+    def recap_fn(payload: dict) -> dict:
+        try:
+            data = payload if isinstance(payload, dict) else {}
+            duties = _recap.merge_duties(
+                (prev_data or {}).get("duties"),
+                _recap.duties_from_items(data.get("duties"), day=day),
+                day=day)               # ⭐ 按开课当天过滤：过去的条目不再传给下一节
+            chat = None
+            if not raw and key:
+                def _chat(system, user, max_tokens):
+                    import llm_client                   # noqa: PLC0415
+                    return llm_client.chat_json(key, "deepseek-flash", system, user,
+                                                 max_tokens=max_tokens,
+                                                 temperature=0.3, timeout=120.0)
+                chat = _chat
+            out = _recap.build(
+                course=data.get("course") or "", date=data.get("date") or "",
+                session=data.get("session") or "",
+                chapters=(data.get("chapters") or {}).get("chapters") or [],
+                keypoints=data.get("keypoints") or [],
+                lost=[x for x in (data.get("lost") or [])],
+                duties=duties, tail=data.get("tail") or "", chat=chat)
+            if out:
+                capture.append(out)
+            return out
+        except Exception as e:                          # noqa: BLE001
+            _say(log, f"⚠ 回顾没生成（笔记照写）：{type(e).__name__}: {str(e)[:80]}")
+            return {}
+    return recap_fn
+
+
 def run_note(client, job: dict, *, home: Path, log=None) -> None:
     """跑完一条笔记任务并交回。永不抛；`_cancel` 置位时停手不交。"""
     home = Path(home)
@@ -306,6 +402,12 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
             lines, course=course, started_at=started_at, tz=tz,
             out_dir=work / "sessions")
         _say(log, f"[{jid}] 会话底稿 → {md_session.name}")
+        # 一些事儿（2026-12-08）：context 的条目写旁路文件，笔记的「一些事儿」那节照桌面出。
+        _write_duty_jsonl(ctx, md_session, log)
+        # 课前回顾（同日）：数据在内存里接住，出完笔记交回 Worker（下节开课网页就能弹）。
+        recap_capture: list = []
+        recap_fn = _recap_fn_for(key=key, raw=raw, day=_session_day(started_at, tz),
+                                 ctx=ctx, log=log, capture=recap_capture)
         marks = inp.get("marks") if isinstance(inp.get("marks"), list) else []
         if marks:
             got = session_md.write_marks(md_session, lines, marks, started_at=started_at, tz=tz)
@@ -313,7 +415,8 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
         _check_cancel(job)
 
         out = _run_pipeline(md_session, home=work, key=key, raw=raw, log=log,
-                            glossary_path=str(work / "glossary.txt"))
+                            glossary_path=str(work / "glossary.txt"),
+                            recap_fn=recap_fn)
         _check_cancel(job)
         md = out["md"].read_text(encoding="utf-8", errors="replace")
         html = out["html"].read_text(encoding="utf-8", errors="replace")
@@ -327,6 +430,14 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
         client.complete_ok(job, md, html, meta)
         _say(log, f"[{jid}] 完成：md {len(md)} 字 · html {len(html)} 字"
                   f"（复习层 {meta['review_ok']}/{meta['review_total']}）")
+        if recap_capture:
+            # 交回顾失败只记日志：笔记已经交了，回顾是下一节的加分项，不许倒过来挡任务。
+            try:
+                client.put_recap(hash16, session_id, recap_capture[0])
+                _say(log, f"[{jid}] 回顾已交回")
+            except Exception as e:                      # noqa: BLE001
+                _say(log, f"[{jid}] 回顾交回失败（不挡笔记）："
+                          f"{type(e).__name__}: {str(e)[:80]}")
     except _Cancelled:
         _say(log, f"[{jid}] 租约丢了 / 被叫停：停手不交")
         return

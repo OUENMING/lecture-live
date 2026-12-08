@@ -189,3 +189,13 @@ class RunnerClient:
         if status >= 400:
             raise WorkerError((status, f"http_{status}"))
         return None
+
+    def put_recap(self, hash: str, session_id: str, doc: dict) -> None:
+        """交回本节回顾（契约 §3，2026-12-08）：≤ 64 KiB；404 / 410 / 超限抛 WorkerError
+        （调用方只记日志不拦任务）。"""
+        status, _ = self._request(
+            "PUT", "/v1/runner/recap",
+            params={"hash": hash, "session_id": session_id}, body=doc)
+        if status >= 400:
+            raise WorkerError((status, f"http_{status}"))
+        return None

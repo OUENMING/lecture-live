@@ -7,7 +7,7 @@
 import { SESSION_ID_RE } from "./web-session-core.js";
 import { courseKeyOf } from "./web-terms-core.js";
 import { personalTerms, sharedMerged } from "./web-terms.js";
-import { listCourseMaterials } from "./web-materials.js";
+import { listSessionMaterials, sessionState } from "./web-materials.js";
 
 const COMPLETE_MAX = 8 * 1024 * 1024;   // 契约 §4.3：产物合计 8 MiB 上限
 const SUMMARY_MAX = 1024 * 1024;        // 契约 §3：summary.json ≤ 1 MiB
@@ -251,9 +251,10 @@ async function contextRoute(env, url) {
   const shared = (merged?.terms || [])
     .map((t) => String(t?.term ?? "").trim())
     .filter(Boolean);   // personal/shared 的去重与 300 条上限在 runner 那头做（写 glossary 时）
-  // 课件：按课名键前缀列 R2（与 PUT /v1/web/materials 同一段代码算前缀）；没绑 R2 = 没上传过
+  // 课件：按会话键前缀列 R2（与 PUT /v1/web/materials 同一段代码拼前缀）；没绑 R2 = 没上传过。
+  // 按会话存（返工 2026-12-08）：课名开课前常是空占位、课后才改名 —— 课件跟 session_id 走，改名不影响。
   const materials = env.WEB_DATA
-    ? (await listCourseMaterials(env, hash, course).catch(() => [])).map((f) => ({ name: f.name, text: f.text }))
+    ? (await listSessionMaterials(env, hash, sid).catch(() => [])).map((f) => ({ name: f.name, text: f.text }))
     : [];
   return json({ course, terms: { personal, shared }, materials });
 }
@@ -277,11 +278,6 @@ async function summaryRoute(request, env, url) {
   await env.WEB_DATA.put(`web/${hash}/sessions/${sid}/summary.json`, text,
     { httpMetadata: { contentType: "application/json" } });
   return new Response(null, { status: 204 });
-}
-
-async function sessionState(env, hash, sid) {
-  const stub = env.WEB_SESSIONS.get(env.WEB_SESSIONS.idFromName(hash));
-  return stub.fetch(new Request(`https://web-sessions/state?session_id=${sid}`));
 }
 
 // 边读边计数（同 web-telemetry.js 的 readCapped）：超了立刻取消，剩下的字节不进内存。

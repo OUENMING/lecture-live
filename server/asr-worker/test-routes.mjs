@@ -562,20 +562,21 @@ test("12 admin routes/get：DO 读失败 -> 502，绝不装成空表（cl_admin 
 
 
 // ---------- 12. 2026-12-05：少花 DeepSeek 直连 —— 订阅通道互为备用 + opencode 大预算等 75 s ----------
-test("12a2 客户端自报上限：等「上限 − 40 s」、封顶 160 s；没报 / 报坏了照旧按版本；小预算不受影响", () => {
+test("12a2 客户端自报上限：留 10%（5–40 s）、封顶 160 s；没报 / 报坏了照旧按版本；小预算不受影响", () => {
   assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "3.15.1", 200), 160_000, "runner 报 200 s → 160 s");
   assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "3.15.1", 600), 160_000, "封顶");
-  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "3.14.0", 150), 110_000, "报 150 → 110（不看版本）");
-  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "", 45), 10_000, "下限 10 s");
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "3.14.0", 150), 135_000, "报 150 → 135（不看版本）");
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "", 45), 40_000, "短上限按比例：45 → 40（至少留 5 s）");
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "", 300), 160_000, "300 → 260 → 封顶 160");
   assert.equal(openCodeHeaderMs({}, { max_tokens: 900 }, "3.15.1", 200), 10_000, "小预算不变");
   assert.equal(openCodeHeaderMs({ OPENCODE_LONG_MAX_MS: "120000" }, { max_tokens: 14000 }, "", 200), 120_000);
   assert.equal(declaredDeadlineS("200"), 200);
   for (const bad of ["", "abc", "20", "99999", "200.5", "-200", null]) assert.equal(declaredDeadlineS(bad), 0, String(bad));
 });
 
-test("12a openCodeHeaderMs：大预算新客户端 110 s / 老客户端 75 s，小预算 10 s，env 可覆盖", () => {
-  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "3.15.1"), 110_000);
-  assert.equal(openCodeHeaderMs({}, { max_tokens: 4000 }, "3.14.1"), 110_000);
+test("12a openCodeHeaderMs：大预算新客户端 135 s / 老客户端 75 s，小预算 10 s，env 可覆盖", () => {
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "3.15.1"), 135_000);
+  assert.equal(openCodeHeaderMs({}, { max_tokens: 4000 }, "3.14.1"), 135_000);
   assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, "3.14.0"), 75_000, "3.14.0 客户端只等 90 s");
   assert.equal(openCodeHeaderMs({}, { max_tokens: 14000 }, ""), 75_000, "版本未知按老的算");
   assert.equal(openCodeHeaderMs({}, { max_tokens: 3999 }, "3.15.1"), 10_000);

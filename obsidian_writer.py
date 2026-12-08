@@ -48,7 +48,7 @@ NOTE_EFFORT = "low"
 #:    实测 14000 预算 31–57 s）；90 s 时 CC 一旦拖满 75 s，退回 DeepSeek 只剩 15 s。150 = 75 + DeepSeek p90 ~55 s + 余量。
 #:    作者 11-30 定：笔记可以写久点（生成完照样自动打开）。
 #: ⭐ 2026-12-08：`CLASSLIVE_NOTE_DEADLINE_S` 可覆盖（60–600，坏值退默认）—— VPS runner 设 200，并通过
-#:    `X-ClassLive-Deadline` 报给 Worker，Worker 就让 opencode 等到 160 s（`handler.js` openCodeHeaderMs）。桌面不设。
+#:    `X-ClassLive-Deadline` 报给 Worker，Worker 就让 opencode 等到 160 s（`handler.js` openCodeHeaderMs；150→135）。桌面不设。
 def _env_seconds(name: str, default: float, lo: float, hi: float) -> float:
     try:
         v = float(os.environ.get(name, "") or default)

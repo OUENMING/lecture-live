@@ -224,8 +224,8 @@ const OPENCODE_HEADER_MS = 10_000;
 const OPENCODE_BODY_MS = 30_000;
 //: ⭐ 2026-12-05（作者定：笔记优先 opencode，给足时间，不行再换 cc）：大预算（≥ CMD_CHAT_LONG_TOKENS）等得久 ——
 //    Go 也是非流式、写完才回头，11-30 实测 14000 预算 p50 约 36 s。
-//    客户端单次上限 `NOTE_DEADLINE_S`：3.14.1 起 150 s → 等 110 s；更老的 90 s → 只等 75 s（再久客户端先断）。
-const OPENCODE_LONG_HEADER_MS = 110_000;
+//    客户端单次上限 `NOTE_DEADLINE_S`：3.14.1 起 150 s → 等 135 s（12-08 作者定，原 110）；更老的 90 s → 只等 75 s（再久客户端先断）。
+const OPENCODE_LONG_HEADER_MS = 135_000;
 const OPENCODE_LONG_HEADER_OLD_MS = 75_000;
 //: 客户端版本 ≥ 3.14.1（单次笔记上限 150 s 的第一版）？版本串取不到 / 形状不合 → 当老客户端（保守）。
 export function client150(ver) {
@@ -235,10 +235,10 @@ export function client150(ver) {
   return a > 3 || (a === 3 && (b > 14 || (b === 14 && c >= 1)));
 }
 //: ⭐ 2026-12-08（作者定：opencode 再给长点，160 s）：客户端在 `X-ClassLive-Deadline` 里**自己报**单次上限（秒），
-//    Worker 等「上限 − OPENCODE_DEADLINE_MARGIN_S」、封顶 OPENCODE_LONG_MAX_MS —— 504 一定比客户端先到，重试才接得上。
-//    现在只有 runner 报 200 s（→ 等 160 s）；桌面 3.14.1+ 不报这个头，仍按版本走 110 s（它们的上限是 150 s，等更久会先断）。
+//    Worker 留出上限的 10%（至少 5 s、至多 40 s）再等、封顶 OPENCODE_LONG_MAX_MS —— 504 一定比客户端先到，重试才接得上。
+//    runner 报 200 s → 160 s；报 150 s → 135 s（与不报头的 3.14.1+ 桌面一致）；碎句合并这类短上限（几十秒）→ 按比例短等。
 const OPENCODE_LONG_MAX_MS = 160_000;
-const OPENCODE_DEADLINE_MARGIN_S = 40;
+const deadlineMarginS = (d) => Math.min(40, Math.max(5, d * 0.1));
 export function declaredDeadlineS(raw) {
   const s = String(raw || "").trim();
   if (!/^\d{1,4}$/.test(s)) return 0;
@@ -250,7 +250,7 @@ export function openCodeHeaderMs(env, body, ver = "", deadlineS = 0) {
   if (!big) return Number(env?.OPENCODE_HEADER_MS) || OPENCODE_HEADER_MS;
   if (deadlineS > 0) {
     const cap = Number(env?.OPENCODE_LONG_MAX_MS) || OPENCODE_LONG_MAX_MS;
-    return Math.max(10_000, Math.min(cap, (deadlineS - OPENCODE_DEADLINE_MARGIN_S) * 1000));
+    return Math.round(Math.min(cap, (deadlineS - deadlineMarginS(deadlineS)) * 1000));
   }
   return client150(ver) ? (Number(env?.OPENCODE_LONG_HEADER_MS) || OPENCODE_LONG_HEADER_MS)
                         : (Number(env?.OPENCODE_LONG_HEADER_OLD_MS) || OPENCODE_LONG_HEADER_OLD_MS);

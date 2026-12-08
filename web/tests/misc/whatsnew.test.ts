@@ -47,7 +47,8 @@ test('弹哪几版：看过的之后的都弹；看过最新的不弹；第一�
 test('老格式（12-02 上午存的是日期）：同一天后发的 1.2.0 照样会弹', () => {
 	const st = fakeStore({ 'cl.pass': 'x', 'cl.whatsnew.seen': '2026-12-02' });
 	const vers = pendingReleases(st).map((r) => r.ver);
-	assert.ok(vers.includes('1.2.0'), String(vers));
+	// 1.2.0 之后又发过版时，1.2.0 会被「最多摊 3 版」挤掉 —— 判据跟着 WEB_RELEASES 算，不写死
+	assert.deepEqual(vers, WEB_RELEASES.filter((r) => cmpVer(r.ver, '1.1.0') > 0).slice(0, 3).map((r) => r.ver));
 	assert.ok(!vers.includes('1.1.0'), '那天上午看过的 1.1.0 不再弹');
 	assert.deepEqual(
 		pendingReleases(fakeStore({ 'cl.pass': 'x', 'cl.whatsnew.seen': '2026-12-01' })).map((r) => r.ver),

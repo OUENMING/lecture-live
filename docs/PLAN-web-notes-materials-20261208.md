@@ -124,3 +124,15 @@
 - worktree 缺被 gitignore 的 `xmas/page/assets`（五张猫图），`scripts/check.py` 的
   `test_xmas.py` 因此挂；照 `link-runtime.sh` 的同款做法补了一条只读软链
   `xmas/page/assets -> ~/lecture-live/xmas/page/assets`，之后 check.py 全绿。
+
+## 实现记录 · 返工：按会话存（2026-12-08 夜）
+
+- 审查结论：课名开课前常常是空占位（「未命名」）、下课后才 PATCH 改名 —— 按课名键会在没填真课名时
+  PUT 回 400、改名后 context 按新课名找不到旧课件；且通用 readJson 的 256 KiB 上限先于
+  20 万字符判（中文 ≈ 3 字节/字，约 8.5 万字就 413）。
+- 返工版：PUT/GET `/v1/web/materials` 一律带 `session_id`（PUT 查账本：不在 404 / 已删 410），
+  键 `web/<hash>/materials/<sid>/<sha256(name)16>.json`；本路由自己的 body 上限 `MATERIALS_BODY_MAX`
+  = 1 MiB（text ≤ 20 万字符照旧）。context 按 sid 列课件，课名怎么改都不影响；`sessionState` 从
+  runner-routes 挪进 web-materials 共用（全仓库一份）。网页侧 `putMaterial` / `listMaterials` /
+  `uploadMaterials` 改传 sessionId，新增 `lib/prep/pending.ts`（纯内存交接区，取走即清空）——
+  首页 prep 完放进去，上课页拿到 session_id 后取出上传；页面接线留给 Claude。

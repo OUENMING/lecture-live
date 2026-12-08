@@ -5,6 +5,9 @@
 // install + 查码），路由匹配 matchArtifactPath 挂在 webMatch；这里只读 R2，不碰别的。
 // hub 调用助手（hubFetch / hubSend / withTimeout）也在这里 —— handler.js 的四个通知点（§2 表）用它。
 import { SESSION_ID_RE } from "./web-session-core.js";
+import { courseKeyOf } from "./web-terms-core.js";
+import { personalTerms, sharedMerged } from "./web-terms.js";
+import { listCourseMaterials } from "./web-materials.js";
 
 const COMPLETE_MAX = 8 * 1024 * 1024;   // 契约 §4.3：产物合计 8 MiB 上限
 const SUMMARY_MAX = 1024 * 1024;        // 契约 §3：summary.json ≤ 1 MiB
@@ -15,6 +18,7 @@ const HUB_STATUS = { bad_body: 400, not_found: 404, lease_mismatch: 409, stale_a
 const RUNNER_METHODS = {
   "/v1/runner/claim": "POST", "/v1/runner/heartbeat": "POST", "/v1/runner/complete": "POST",
   "/v1/runner/lines": "GET", "/v1/runner/live": "GET", "/v1/runner/summary": "PUT",
+  "/v1/runner/context": "GET",
 };
 
 const json = (obj, status = 200) =>
@@ -123,6 +127,7 @@ export async function runnerRoute(request, env, path) {
   if (path === "/v1/runner/complete") return completeRoute(request, env);
   const url = new URL(request.url);
   if (path === "/v1/runner/lines") return linesRoute(env, url);
+  if (path === "/v1/runner/context") return contextRoute(env, url);
   return summaryRoute(request, env, url);
 }
 
@@ -223,6 +228,34 @@ async function linesRoute(env, url) {
   // 还有下一页才带这个头；不带 = 客户端可以停了（没有它就一直翻，会死循环）
   if (page.truncated && page.cursor) headers["x-lines-cursor"] = String(page.cursor);
   return new Response(nd ? `${nd}\n` : "", { status: 200, headers });
+}
+
+// 拉本课上下文（2026-12-08，docs/PLAN-web-notes-materials-20261208.md）：runner 领到笔记任务后调，
+// 拿该课术语（个人 + 共享）与课件文字。课名以**会话账本**为准（课后改名就用新名）；
+// 会话 404 / 410 的语义同 linesRoute。术语 / 课件全 fail-soft：DO 或 R2 读不到就给空数组，
+// 笔记照出（只是没有它们）—— 绝不因加分项挂了拦住任务。
+async function contextRoute(env, url) {
+  const hash = url.searchParams.get("hash") || "";
+  const sid = url.searchParams.get("session_id") || "";
+  if (!HASH_RE.test(hash) || !SESSION_ID_RE.test(sid)) return err("bad_body", 400);
+  if (!env.WEB_SESSIONS) return err("upstream", 503, "web_sessions");
+  const st = await sessionState(env, hash, sid);
+  if (st.status === 404) return err("not_found", 404);
+  if (st.status === 410) return err("session_deleted", 410);
+  if (st.status !== 200) return err("upstream", 502);
+  const m = await st.json();
+  const course = typeof m.course === "string" && m.course ? m.course : "";
+  // terms.personal：WebTerms DO 该课那份；terms.shared：与上课时同口径（sharedMerged = /terms/shared 同一条）
+  const personal = await personalTerms(env, hash, course);
+  const merged = await sharedMerged(env, courseKeyOf(course));
+  const shared = (merged?.terms || [])
+    .map((t) => String(t?.term ?? "").trim())
+    .filter(Boolean);   // personal/shared 的去重与 300 条上限在 runner 那头做（写 glossary 时）
+  // 课件：按课名键前缀列 R2（与 PUT /v1/web/materials 同一段代码算前缀）；没绑 R2 = 没上传过
+  const materials = env.WEB_DATA
+    ? (await listCourseMaterials(env, hash, course).catch(() => [])).map((f) => ({ name: f.name, text: f.text }))
+    : [];
+  return json({ course, terms: { personal, shared }, materials });
 }
 
 // 写实时总结（W24 调）：≤ 1 MiB 的 JSON 原文落 R2。课不在 404、已删 410（防「删了又长回来」）。

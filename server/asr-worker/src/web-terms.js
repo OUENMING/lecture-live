@@ -226,31 +226,9 @@ export async function termsRoute(request, env, ev, path, { hash }) {
     const course = new URL(request.url).searchParams.get("course") || "";
     const key = courseKeyOf(course);
     if (!key) return json({ course_key: null, subject: null, field: null, terms: [] });
-    if (!pool) return json({ error: "upstream", detail: "web_terms_pool" }, 503);
-    const plan = sharedPlan(key);
-    // 一次 fetch 拿全部层的贡献（DO 里逐个前缀 list），分层与截断在本机算 —— 少一次往返。
-    const q = new URLSearchParams();
-    for (const t of plan.tiers) for (const p of t.prefixes) q.append("pre", p);
-    const listed = await (await call(pool, `/list?${q.toString()}`)).json();
-    const entries = Array.isArray(listed?.entries) ? listed.entries : [];
-    const tiers = plan.tiers.map((t) => ({
-      tier: t.tier,
-      minUsers: t.minUsers,
-      max: t.max,
-      contributions: entries
-        .filter((e) => {
-          const sk = String(e?.key ?? "");
-          if (!t.prefixes.some((p) => sk.startsWith(p))) return false;   // 只收本层前缀下的
-          if (t.tier === "seed") return true;                             // seed 键整条精确匹配本课
-          const k = keyOfShare(sk);
-          // 更远的层丢掉本课自己（同课已经在 course 层里，再算一遍会让「门数」虚高）
-          return t.tier === "course" ? k === key : k !== key;
-        })
-        // ⚠️ 2026-12-02（H84）：hash 只取 `share:<课号>:` 后面的那段 —— 整条 key 当 hash 时，
-        // 同一个码上两门同前缀课（或 field 层的多门课）会被数成多个人，minUsers 门槛形同虚设。
-        .map((e) => ({ hash: keyOfShareHash(String(e.key)), text: typeof e.text === "string" ? e.text : "" })),
-    }));
-    return json({ course_key: key, subject: plan.subject, field: plan.field, terms: mergeTiers(tiers) });
+    const merged = await sharedMerged(env, key);
+    if (!merged) return json({ error: "upstream", detail: "web_terms_pool" }, 503);
+    return json({ course_key: key, subject: merged.subject, field: merged.field, terms: merged.terms });
   }
 
   // PUT /v1/web/terms/:course —— 写一门课；空 text = 删掉；share 决定进不进池
@@ -282,6 +260,69 @@ export async function termsRoute(request, env, ev, path, { hash }) {
   }
 
   return new Response("not found", { status: 404 });
+}
+
+/** 课名匹配：精确优先；否则按「去全部空白 + 小写」折叠唯一命中 —— 课后改名只动了大小写 /
+ *  空格时还能找到自己那份术语；两个候选就宁可没有（同 paths.course_dir 的纪律，不拿歧义键）。 */
+function courseKeyHit(courses, course) {
+  if (courses[course]) return courses[course];
+  const fold = (s) => String(s).replace(/\s+/g, "").toLowerCase();
+  const want = fold(course);
+  const hits = Object.keys(courses).filter((k) => fold(k) === want);
+  return hits.length === 1 ? courses[hits[0]] : null;
+}
+
+/** 一枚码该课的个人术语（拆行后）：DO 读不到 / 课名没有 → []。2026-12-08 起 runner 的
+ *  GET /v1/runner/context 也用它 —— 两边同一口径，别处不再手抄「/all 再取该课」。 */
+export async function personalTerms(env, hash, course) {
+  const personal = stubOf(env.WEB_TERMS, hash);
+  if (!personal || !course) return [];
+  try {
+    const body = await (await call(personal, "/all")).json();
+    const courses = body?.courses && typeof body.courses === "object" ? body.courses : {};
+    const hit = courseKeyHit(courses, course);
+    const parsed = parseTermsText(typeof hit?.text === "string" ? hit.text : "");
+    return parsed.lines || [];
+  } catch {
+    console.log(JSON.stringify({ terms: "personal_read_failed", course: String(course).slice(0, 40) }));
+    return [];
+  }
+}
+
+/** 共享池三层合并（W24 口径）：GET /v1/web/terms/shared 与 GET /v1/runner/context 同一条。
+ *  pool 没绑 → null（调用方回 503）；课名不是课号 → null；list 失败 → 空数组（runner 那边 fail-soft）。 */
+export async function sharedMerged(env, courseKey) {
+  const pool = stubOf(env.WEB_TERMS_POOL, POOL_NAME);
+  if (!courseKey || !pool) return null;
+  const plan = sharedPlan(courseKey);
+  // 一次 fetch 拿全部层的贡献（DO 里逐个前缀 list），分层与截断在本机算 —— 少一次往返。
+  const q = new URLSearchParams();
+  for (const t of plan.tiers) for (const p of t.prefixes) q.append("pre", p);
+  let listed;
+  try {
+    listed = await (await call(pool, `/list?${q.toString()}`)).json();
+  } catch {
+    return { subject: plan.subject, field: plan.field, terms: [] };
+  }
+  const entries = Array.isArray(listed?.entries) ? listed.entries : [];
+  const tiers = plan.tiers.map((t) => ({
+    tier: t.tier,
+    minUsers: t.minUsers,
+    max: t.max,
+    contributions: entries
+      .filter((e) => {
+        const sk = String(e?.key ?? "");
+        if (!t.prefixes.some((p) => sk.startsWith(p))) return false;   // 只收本层前缀下的
+        if (t.tier === "seed") return true;                             // seed 键整条精确匹配本课
+        const k = keyOfShare(sk);
+        // 更远的层丢掉本课自己（同课已经在 course 层里，再算一遍会让「门数」虚高）
+        return t.tier === "course" ? k === courseKey : k !== courseKey;
+      })
+      // ⚠️ 2026-12-02（H84）：hash 只取 `share:<课号>:` 后面的那段 —— 整条 key 当 hash 时，
+      // 同一个码上两门同前缀课（或 field 层的多门课）会被数成多个人，minUsers 门槛形同虚设。
+      .map((e) => ({ hash: keyOfShareHash(String(e.key)), text: typeof e.text === "string" ? e.text : "" })),
+  }));
+  return { subject: plan.subject, field: plan.field, terms: mergeTiers(tiers) };
 }
 
 /** 管理看板（只读，`/v1/admin/terms/stats`）：共享池规模。没绑 DO → null（调用方回 503）。 */

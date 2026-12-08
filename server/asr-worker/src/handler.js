@@ -118,6 +118,7 @@ import { UPSTREAMS, defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from
 import { adminTail } from "./admin-tail.js";
 import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, matchTermsPath, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
+import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
 import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, withTimeout } from "./runner-routes.js";
 import { KEY_TTL_S, PROBE_MAX_SESSION_S, REGION_NAMES, STT_RT_MODEL, configuredRegions, collectUsage,
          maxSessionS, mintTempKey, pickRegion, regionKey, webRef, wsUrl } from "./soniox-core.js";
@@ -1515,6 +1516,9 @@ function webMatch(method, path) {
   // 它不碰 WebSessions（个人术语走 WEB_TERMS），所以排在「这个 DO 有没有绑」那道检查之前。
   const t = matchTermsPath(method, path);
   if (t) return { kind: t };
+  // 课件文字（2026-12-08）：PUT 存 / GET 列，鉴权同其它 /v1/web/*，只碰 R2 不碰会话账本。
+  const mat = matchMaterialsPath(method, path);
+  if (mat) return { kind: mat };
   // 测试数据（W20）：遥测事件 + 课堂录音分段，处理函数在 web-telemetry.js。
   // 浏览器读产物（W22，契约 §4）：note / summary，鉴权同其他 /v1/web/*。
   const a = matchArtifactPath(method, path);   // 已是 {kind, id}（terms 返回字符串才要包一层）
@@ -1560,12 +1564,13 @@ async function webRoute(request, env, ctx, ev, path) {
   const hash = await codeHashHex(code, 16);
   const terms = TERMS_KINDS.includes(hit.kind);
   const data = DATA_KINDS.includes(hit.kind);
+  const mats = MATERIALS_KINDS.includes(hit.kind);
   const artifact = hit.kind === "note" || hit.kind === "summary";
   // 测试数据只写 R2（WEB_DATA），不碰会话账本：没绑 WEB_SESSIONS 也照收（它不影响上课，少收才是损失）。
-  if (!terms && !data && !artifact && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
-  if ((data || artifact) && !env.WEB_DATA) return json(503, { error: "upstream", detail: "web_data" });
+  if (!terms && !data && !mats && !artifact && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
+  if ((data || artifact || mats) && !env.WEB_DATA) return json(503, { error: "upstream", detail: "web_data" });
   ev.name = code.split("-")[1];
-  ev.call_class = terms ? "web-terms" : data ? "web-data" : "web-session";
+  ev.call_class = terms ? "web-terms" : data ? "web-data" : mats ? "web-materials" : "web-session";
 
   // 码能不能用（吊销 / 过期 / 网页设备名额 / 当日额度）：复用老路的查码，只是 kind=rt + client=web。
   // ⚠️ 用哪个 kind 判额度**待 Owen 确认**：这里按「网页上课 = 实时转写那档」判（与 /v1/soniox/key 同一把闸）。
@@ -1584,6 +1589,9 @@ async function webRoute(request, env, ctx, ev, path) {
   // 术语上云（W19，契约 CONTRACT-terms.md / 文档 §3.9）：路径匹配在 web-terms.matchTermsPath（"shared" 排前），
   // 存储与规则都在那一族里（个人术语不碰 WebSessions）。
   if (terms) return termsRoute(request, env, ev, path, { hash });
+
+  // 课件文字（2026-12-08）：鉴权 / 查码已过，存取全在 web-materials.js（不碰会话账本）。
+  if (mats) return materialsRoute(request, env, path, { hash });
 
   const stub = env.WEB_SESSIONS.get(env.WEB_SESSIONS.idFromName(hash));
   // ⚠️ 传 `Request` 而不是 (url, init)：DO 的 fetch 签名两种都收，但测试里的假 DO 只接 Request

@@ -251,7 +251,7 @@
 		if (!serverId || asking) return;
 		asking = true;
 		try {
-			await api.endSession(serverId, { ended_at: Date.now(), lines_total: lines.length, level: 'std' });
+			await api.endSession(serverId, { ended_at: Date.now(), lines_total: lines.length, level: 'std', marks: [...marked] });
 			askAgain += 1;
 		} catch {
 			noteError = '没连上服务器，等会儿再点一次';

@@ -1499,7 +1499,7 @@ async function webRoute(request, env, ctx, ev, path) {
     if (body.error) return json(413, { error: body.error });
     const dr = await call("/end", {
       session_id: hit.id, ended_at: body.json?.ended_at,
-      lines_total: body.json?.lines_total, level: body.json?.level,
+      lines_total: body.json?.lines_total, level: body.json?.level, marks: body.json?.marks,
     });
     const jb = await dr.json().catch(() => ({ error: "upstream" }));
     if (jb.error) return json(DO_ERROR_STATUS[jb.error] ?? 502, jb);

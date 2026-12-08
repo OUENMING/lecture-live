@@ -1,7 +1,8 @@
 # session_md —— 网页逐句 → 桌面版 `sessions/*.md`（三方契约格式的**唯一 runner 侧写法）。
 # 管什么：`{seq,t,en,zh,src}` 行 + 课元数据 → 一个 `obsidian_writer._parse` 能原样读回的
 #   会话文件（抬头 `# 课 · 日期 · 实时会话日志` + 每句 `> [!abstract] HH:MM:SS` + EN/ZH 行）。
-# 对外接口：`write_session(lines, *, course, started_at, tz, out_dir) -> Path`。
+# 对外接口：`write_session(lines, *, course, started_at, tz, out_dir) -> Path`；
+#   `write_marks(session_path, lines, marks, *, started_at, tz) -> int`（网页课上标记 → ❓ 旁路文件）。
 # 为什么不手拼：格式是三方共享契约（obsidian_writer 写 / `_parse` 读 / `rebuild_note` 认抬头）；
 #   但桌面没有可指路径的纯写函数（`append` 绑着实例与时钟），所以这里**逐字段借桌面自己的
 #   `_flat` 压行**、逐行照 `append()` 的写法拼块，并用 `_parse` 读回做硬断言（对不上就抛，
@@ -46,6 +47,42 @@ def _wall(started_at: str, tz: str):
         return dt.astimezone(timezone.utc)
 
 
+def _kept(lines: list) -> list:
+    """真正写进会话文件的句子，按 seq 升序 —— `write_session` 与 `write_marks` 的**同一份**列表。
+
+    en/zh 压行后都空的句整句不写：只剩时间戳块 `_parse` 读不回，读回断言会让整份笔记失败
+    （OCR 11-22：一句空句 → 3≠2 → 网页用户整份笔记失败）。"""
+    flat = _ow()._flat
+    return [ln for ln in sorted(lines or [], key=lambda x: int(x.get("seq") or 0))
+            if flat(str(ln.get("en") or "")) or flat(str(ln.get("zh") or ""))]
+
+
+def write_marks(session_path: Path, lines: list, marks, *, started_at: str, tz: str) -> int:
+    """网页课上「没听懂」标记（服务端句号）→ 会话旁边的 `<同名>.lost.jsonl`，返回写了几条。
+
+    格式与桌面 ❓ 按钮逐字段相同（`obsidian_writer.mark_lost`）：`t` = 那句的挂钟时间戳、
+    `n` = 到那句为止已有几句（含它）—— `_lost_items` 用 `n - 1` 封住锚点，所以锚点就是被标的那句，
+    再按桌面同一条规则往前带十几秒上下文。句号不在会话里（空句被滤掉 / 越界）的标记跳过，不编。
+    """
+    import json
+    want = _kept(lines)
+    pos = {int(ln.get("seq") or 0): i for i, ln in enumerate(want)}
+    wall = _wall(started_at, tz)
+    rows = []
+    for s in sorted({m for m in (marks or []) if isinstance(m, int) and not isinstance(m, bool)}):
+        i = pos.get(s)
+        if i is None:
+            continue
+        ts = (wall + timedelta(seconds=int(want[i].get("t") or 0))).strftime("%H:%M:%S")
+        rows.append(json.dumps({"t": ts, "n": i + 1, "kind": "lost", "src": "web", "seq": s},
+                               ensure_ascii=False))
+    if not rows:
+        return 0
+    lost = Path(str(Path(session_path).with_suffix("")) + _ow().LOST_TAIL)
+    lost.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return len(rows)
+
+
 def write_session(lines: list, *, course: str, started_at: str, tz: str,
                   out_dir: Path) -> Path:
     """逐句 → `out_dir/<日期>_<HHMMSS>_<课名>.md`，返回路径。**写后 `_parse` 读回断言**。
@@ -70,10 +107,7 @@ def write_session(lines: list, *, course: str, started_at: str, tz: str,
         n += 1
         path = out / f"{date}_{wall.strftime('%H%M%S')}_{n}_{safe_course(course)}.md"
 
-    # en/zh 压行后都空的句整句不写：只剩时间戳块 `_parse` 读不回，下面断言会让整份笔记失败
-    # （OCR 11-22：一句空句 → 3≠2 → 网页用户整份笔记失败）。写和读回比对用同一份列表。
-    want = [ln for ln in sorted(lines or [], key=lambda x: int(x.get("seq") or 0))
-            if flat(str(ln.get("en") or "")) or flat(str(ln.get("zh") or ""))]
+    want = _kept(lines)
     if not want:
         raise ValueError("逐句全是空句，拒绝生成空会话文件")
     parts = [f"# {course} · {date} · 实时会话日志", ""]

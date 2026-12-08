@@ -321,6 +321,32 @@ test("S7 end：第一次 202 queued，重复调用同一 job_id dedupe=true，�
   assert.equal(st.note.state, "queued");
 });
 
+test("S7b end 带标记：记进账本（去重升序、只留正整数）；不是数组 400；只要字幕后补要笔记时标记照收", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const open = async () => (await (await h.send(h.web("/v1/web/session", { code, body: { course: "X" } }))).json()).session_id;
+  const end = (sid, body) => h.send(h.web(`/v1/web/session/${sid}/end`, { code, body }));
+  const state = async (sid) => (await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "GET" }))).json();
+
+  const a = await open();
+  assert.equal((await state(a)).marks.length, 0, "没下课没标记 -> 空数组");
+  assert.equal((await end(a, { lines_total: 2, marks: "49" })).status, 400);
+  assert.equal((await end(a, { lines_total: 2, marks: [153, 49, 49, 0, -1, 2.5] })).status, 202);
+  assert.deepEqual((await state(a)).marks, [49, 153]);
+  assert.equal((await end(a, { lines_total: 2, marks: [7] })).status, 200);
+  assert.deepEqual((await state(a)).marks, [49, 153], "dedupe 不改已记的标记");
+
+  const b = await open();
+  assert.equal((await end(b, { lines_total: 2, level: "none", marks: [3] })).status, 200);
+  assert.deepEqual((await state(b)).marks, [3]);
+  assert.equal((await end(b, { lines_total: 2, level: "std", marks: [3, 9] })).status, 202);
+  assert.deepEqual((await state(b)).marks, [3, 9], "课后页补要笔记：带上的标记照收");
+
+  const c = await open();
+  assert.equal((await end(c, { lines_total: 2 })).status, 202);
+  assert.deepEqual((await state(c)).marks, [], "老网页不带 marks：空数组");
+});
+
 test("S8 列表：只列自己那枚码的会话；跨码隔离（A 读不到 B -> 404）；分页 next_before", async () => {
   const h = harness();
   const a = await h.addCode("amy");

@@ -112,6 +112,23 @@ class NoteJobTest(unittest.TestCase):
         jobs = self.home / "jobs"
         self.assertEqual(list(jobs.iterdir()) if jobs.exists() else [], [])
 
+    def test_marks_reach_note(self):
+        # 2026-12-08：网页课上标记（input.marks，服务端句号）要进笔记的 ❓ 那一节，不再写「0 处标记」
+        c = FakeClient(rows=fakes.sample_lines())
+        job = self._job()
+        job["input"]["marks"] = [1]
+        note_job.run_note(c, job, home=self.home, log=self.logs.append)
+        self.assertEqual(c.fails, [])
+        md = c.oks[0]["md"]
+        self.assertIn("❓ 1 处标记", md)
+        self.assertIn("需求的价格弹性。", md.split("❓ 1 处标记", 1)[1])
+        self.assertTrue(any("课上标记 1/1" in str(x) for x in self.logs), self.logs)
+
+    def test_no_marks_zero(self):
+        c = FakeClient(rows=fakes.sample_lines())
+        note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertIn("❓ 0 处标记", c.oks[0]["md"])
+
     def test_bill_to_cleared_after_job(self):
         # OCR 11-22：上一条任务的计费头不许留给下一条（hash 非法时会记到上一个用户名下）
         c = FakeClient(rows=fakes.sample_lines())

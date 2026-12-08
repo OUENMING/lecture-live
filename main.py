@@ -510,6 +510,25 @@ def _session_course_date(sess, text: str) -> tuple:
     return "", ""
 
 
+def _rebuild_lost_explain(course: str):
+    """补笔记那条路的 ❓ 讲解（同收尾的 `_lost_explain_for`；2026-12-08 网页课上标记靠它进笔记）。
+    fail-soft：没 key / 出错 → `[]`，`_lost_items` 照常列出那几句、只是没有 💡 讲解。"""
+    def fn(blocks):
+        try:
+            import polish
+            from cloud_translator import load_api_key
+            from translator import course_term_list, course_title
+            key = load_api_key(None)
+            if not key:
+                return []
+            gl = str(pathlib.Path(__file__).with_name("glossary.txt"))
+            return polish.explain_lost(blocks, key, "deepseek-flash",
+                                       course_term_list(gl, course), course_title(gl, course))
+        except Exception:                                     # noqa: BLE001
+            return []
+    return fn
+
+
 def rebuild_note_for(session_path, *, vault=None, polish=False, log=None, desk_home=None,
                      raw=False) -> dict:
     """给一节课补一份 Obsidian 笔记（**in-process 版**的 `scripts/rebuild_note.py`）。
@@ -561,6 +580,7 @@ def rebuild_note_for(session_path, *, vault=None, polish=False, log=None, desk_h
                                    "glossary.txt")),
                                polish=polish,
                                keypoints_fn=(None if raw else _kp.pick),
+                               lost_explain_fn=(None if raw else _rebuild_lost_explain(course)),
                                desk=True, desk_home=desk_home)
         # 接管成「已跑完的一节」——同脚本：不新建会话文件，指到既有那份上。
         w.enabled = True

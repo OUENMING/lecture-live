@@ -65,6 +65,8 @@ async function freshInput(env, res) {
       const m = await st.json();
       if (typeof m.course === "string" && m.course) job.input.course = m.course;
       if (!job.input.started_at && m.created_at) job.input.started_at = m.created_at;
+      // 课上「没听懂」标记（服务端句号，2026-12-08）：只在账本里有时才带，老 runner 不认也无害
+      if (Array.isArray(m.marks) && m.marks.length) job.input.marks = m.marks;
     } else {
       await st.body?.cancel?.();
     }

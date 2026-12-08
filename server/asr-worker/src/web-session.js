@@ -12,7 +12,7 @@
 // 规则全在 web-session-core.js（幂等 / confirmed_seq / seq_too_far / 批大小 / 状态机），这里只做 I/O。
 // ⚠️ 30 天生命周期配在桶上（`wrangler r2 bucket lifecycle add …`），代码里不删 —— 未部署。
 import {
-  SessionLedger, endDecision, jobUpdate, newSession, newId, renameCourse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
+  SessionLedger, endDecision, jobUpdate, newSession, newId, normalizeMarks, renameCourse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
 } from "./web-session-core.js";
 
 // ⚠️ **动态** import 而不是静态：本文件的测试（test-web-session.mjs）要直接 new 这个类、喂内存 storage
@@ -122,7 +122,7 @@ export class WebSessions extends DurableObjectBase {
 
   #r2q = new Map();   // R2 键 → 正在写的那个 promise（同键串行）
 
-  async #end({ session_id, ended_at, lines_total, level, idle }) {
+  async #end({ session_id, ended_at, lines_total, level, idle, marks: rawMarks }) {
     const meta = await this.storage.get(`meta:${session_id}`);
     if (!meta) return this.#gone();
     const job = await this.storage.get(`job:${session_id}`);
@@ -137,6 +137,10 @@ export class WebSessions extends DurableObjectBase {
     }
     const d = endDecision(meta, job, { lines_total, level });
     if (d.error) return json({ error: d.error }, d.error === "session_deleted" ? 410 : 400);
+    const mk = normalizeMarks(rawMarks);
+    if (mk.error) return json({ error: mk.error }, 400);
+    // 只在建任务 / 只收尾这两条路记标记（dedupe 时任务已在排，不改）；没带就保留账本里原来的
+    const withMarks = (m) => (mk.marks === null ? m : { ...m, marks: mk.marks });
     // 一节课只对应一条任务：job:<session_id> 写一次，之后重复 /end 走 dedupe（不产生第二份笔记）。
     if (d.dedupe) {
       return json({ job_id: job.job_id, status: job.status, dedupe: true, conflict: d.conflict }, 200);
@@ -144,7 +148,8 @@ export class WebSessions extends DurableObjectBase {
     const ended = ended_at || new Date().toISOString();
     if (d.skip) {
       // 不要笔记：只标已下课（重复 none 不改第一次的下课时间）
-      if (meta.state === "live") await this.storage.put(`meta:${session_id}`, { ...meta, state: "ended", ended_at: ended, note_skipped: true });
+      if (meta.state === "live") await this.storage.put(`meta:${session_id}`, withMarks({ ...meta, state: "ended", ended_at: ended, note_skipped: true }));
+      else if (mk.marks !== null) await this.storage.put(`meta:${session_id}`, withMarks(meta));
       return json({ job_id: "", status: "skipped", dedupe: false }, 200);
     }
     const task = {
@@ -156,7 +161,7 @@ export class WebSessions extends DurableObjectBase {
     // 先选了不要、后来在课后页补要：下课时间沿用第一次的；live 表那时已删，课名 / 时区随回包交给 hub 入队
     const endedAt = meta.state === "ended" && meta.ended_at ? meta.ended_at : ended;
     const { note_skipped: _skipped, ...rest } = meta;
-    await this.storage.put(`meta:${session_id}`, { ...rest, state: "ended", ended_at: endedAt, job_id: task.job_id });
+    await this.storage.put(`meta:${session_id}`, withMarks({ ...rest, state: "ended", ended_at: endedAt, job_id: task.job_id }));
     return json({
       job_id: task.job_id, status: task.status, dedupe: false,
       fallback: { course: meta.course, tz: meta.tz, started_at: meta.created_at, ended_at: endedAt },
@@ -188,6 +193,7 @@ export class WebSessions extends DurableObjectBase {
       // queued / running 时 note_md 为 null（前端要显示「排队中」，M6）；笔记本身由 runner 写，W12 不做。
       note: job ? { job_id: job.job_id, state: job.status, attempt: job.attempts || 0 } : null,
       note_skipped: !job && !!meta.note_skipped,
+      marks: Array.isArray(meta.marks) ? meta.marks : [],
     });
   }
 

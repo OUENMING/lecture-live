@@ -132,12 +132,19 @@ export async function putLines(
 /** 下课 → 笔记任务。重复调用回同一个 `job_id`（`dedupe=true`），不会出第二份笔记。 */
 export async function endSession(
 	id: string,
-	info: { ended_at: number; lines_total: number; level?: 'std' | 'none' },
+	info: { ended_at: number; lines_total: number; level?: 'std' | 'none'; marks?: number[] },
 	opts: WebSessionOptions = {}
 ): Promise<EndResult> {
+	// marks = 课上「没听懂」标记的服务端句号（2026-12-08）：服务端记进账本，runner 出笔记时写进 ❓ 那一节。没有就不带。
+	const marks = (info.marks ?? []).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
 	const res = await request<Partial<EndResult>>(
 		`${SEG(id)}/end`,
-		{ ended_at: iso(info.ended_at), lines_total: info.lines_total, level: info.level ?? 'std' },
+		{
+			ended_at: iso(info.ended_at),
+			lines_total: info.lines_total,
+			level: info.level ?? 'std',
+			...(marks.length ? { marks } : {})
+		},
 		base(opts)
 	);
 	return { job_id: res.job_id ?? '', status: res.status ?? 'queued', dedupe: res.dedupe ?? false };

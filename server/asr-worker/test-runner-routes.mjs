@@ -480,6 +480,24 @@ test("R7 课后改名：通知点⑤更新排队任务；通知丢了 claim 也�
   }
 });
 
+test("R7b 课上标记：claim 的 input.marks 取自账本；没标记就不带这个键", async () => {
+  for (const marks of [[49, 153], undefined]) {
+    const h = harness();
+    const code = await h.addCode();
+    const sid = await h.open(code, "FE");
+    await h.send(h.web(`/v1/web/session/${sid}/lines`, { code, method: "PUT", body: { lines: [L(1), L(2)] } }));
+    await h.settle();
+    const body = marks ? { lines_total: 2, marks } : { lines_total: 2 };
+    assert.equal((await h.send(h.web(`/v1/web/session/${sid}/end`, { code, body }))).status, 202);
+    await h.settle();
+    const claim = await h.send(h.run("/v1/runner/claim", { method: "POST", body: { runner: "vps", kinds: ["note"] } }));
+    assert.equal(claim.status, 200);
+    const input = (await claim.json()).input;
+    if (marks) assert.deepEqual(input.marks, marks);
+    else assert.equal("marks" in input, false);
+  }
+});
+
 test("R8 时区：网页只在 X-ClassLive-TZ 头里给时区，任务要带上（不能退成 UTC）", async () => {
   const h = harness();
   const code = await h.addCode();

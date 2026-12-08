@@ -112,6 +112,17 @@ test('下课：POST …/end，带 ended_at ISO 与 lines_total，level 默认 st
 	assert.equal(res.dedupe, false);
 });
 
+test('endSession 带标记：只留正整数、封 500 条；空数组不带 marks 字段', async () => {
+	const { calls, fetch } = fakeFetch(() => json(202, { job_id: 'j_8a01d3f2c9e5', status: 'queued', dedupe: false }));
+	const many = Array.from({ length: 600 }, (_, i) => i + 1);
+	await endSession(SID, { ended_at: 0, lines_total: 9, marks: [49, 0, -3, 1.5, 153] }, { fetch });
+	await endSession(SID, { ended_at: 0, lines_total: 9, marks: many }, { fetch });
+	await endSession(SID, { ended_at: 0, lines_total: 9, marks: [] }, { fetch });
+	assert.deepEqual((calls[0].body as { marks: number[] }).marks, [49, 153]);
+	assert.equal((calls[1].body as { marks: number[] }).marks.length, 500);
+	assert.equal('marks' in (calls[2].body as object), false);
+});
+
 test('GET：不带 body、方法对；列表带 query 且 limit 封 50', async () => {
 	const { calls, fetch } = fakeFetch((n) =>
 		n === 1

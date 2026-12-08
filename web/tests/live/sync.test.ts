@@ -102,7 +102,7 @@ function fakeApi(script: ApiScript = {}) {
 			return { confirmed_seq: lines[lines.length - 1].seq };
 		},
 		async endSession(id, info) {
-			ends.push({ at: 0, id, lines_total: info.lines_total, level: info.level });
+			ends.push({ at: 0, id, lines_total: info.lines_total, level: info.level, marks: info.marks });
 			const mode = script.end?.[ei++] ?? 'ok';
 			if (mode === 'ended') throw apiErr('server', 'session_ended', 409);
 			if (mode === 'gone') throw apiErr('gone', 'session_deleted', 410);
@@ -404,6 +404,23 @@ test('下课选了「只要字幕」：endSession 带 level none；默认（不�
 		await sync.end(opts);
 		assert.equal(ends[0]?.level, level);
 		assert.equal(sync.state().message, say);
+		sync.stop();
+	}
+});
+
+test('下课把课上标记（服务端句号）随 endSession 交出去；没给就是 undefined', async () => {
+	for (const [opts, want] of [
+		[{ marks: [49, 153] }, [49, 153]],
+		[{ note: false, marks: [7] }, [7]],
+		[undefined, undefined]
+	] as const) {
+		const store = memoryStore({ now: () => 0 });
+		await store.append(line(1));
+		const clk = fakeClock();
+		const { api, ends } = fakeApi();
+		const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api, clock: clk.clock });
+		await sync.end(opts as { note?: boolean; marks?: number[] } | undefined);
+		assert.deepEqual(ends[0]?.marks, want);
 		sync.stop();
 	}
 });

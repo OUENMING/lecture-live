@@ -188,6 +188,10 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
             lines, course=course, started_at=started_at, tz=tz,
             out_dir=work / "sessions")
         _say(log, f"[{jid}] 会话底稿 → {md_session.name}")
+        marks = inp.get("marks") if isinstance(inp.get("marks"), list) else []
+        if marks:
+            got = session_md.write_marks(md_session, lines, marks, started_at=started_at, tz=tz)
+            _say(log, f"[{jid}] 课上标记 {got}/{len(marks)} 条 → ❓ 旁路文件")
         _check_cancel(job)
 
         out = _run_pipeline(md_session, home=work, key=key, raw=raw, log=log)

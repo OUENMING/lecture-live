@@ -25,6 +25,49 @@ class SessionMdTest(unittest.TestCase):
             {"seq": 3, "t": 650, "en": "多行\n\n文本 line", "zh": "中文 带 换行\n的句子", "src": "asr"},
         ]
 
+    def _marks_lines(self):
+        # 每 4 s 一句、seq 1..8；seq 5 是空句（不写进会话）
+        rows = [{"seq": i, "t": 4 * i, "en": f"Sentence number {i}.", "zh": f"第 {i} 句。", "src": "asr"}
+                for i in range(1, 9)]
+        rows[4] = {"seq": 5, "t": 20, "en": "", "zh": "", "src": "asr"}
+        return rows
+
+    def test_write_marks_anchor_is_marked_sentence(self):
+        # 2026-12-08：网页课上标记（服务端句号）→ ❓ 旁路文件；锚点必须正好是被标的那句
+        import json
+        import obsidian_writer as ow
+        rows = self._marks_lines()
+        p = session_md.write_session(rows, course="FE", started_at="2026-12-08T08:03:37Z",
+                                     tz="Asia/Shanghai", out_dir=self.out / "marks")
+        n = session_md.write_marks(p, rows, [7, 3, 3, 5, 99, True], started_at="2026-12-08T08:03:37Z",
+                                   tz="Asia/Shanghai")
+        self.assertEqual(n, 2)                          # 3、7；5 是空句、99 越界、True 不是句号
+        lost = Path(str(p.with_suffix("")) + ow.LOST_TAIL)
+        got = [json.loads(x) for x in lost.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([g["seq"] for g in got], [3, 7])
+        self.assertEqual(got[0]["t"], "16:03:49")       # 08:03:37Z = 北京 16:03:37，t=12
+        self.assertEqual(got[1]["n"], 6)                # seq 5 被滤掉 → seq 7 是第 6 句
+        # 桌面读法原样读回：锚点（每块最后一句）就是被标的那句
+        w = ow.ObsidianWriter.__new__(ow.ObsidianWriter)
+        w.session_path = p
+        w._lost_explain_fn = None
+        entries = ow.ObsidianWriter._parse(p.read_text(encoding="utf-8"))
+        blocks = w._lost_items(entries, explain=False)
+        self.assertEqual(len(blocks), 2)
+        self.assertTrue(blocks[0].rstrip().endswith("第 3 句。"), blocks[0])
+        self.assertTrue(blocks[1].rstrip().endswith("第 7 句。"), blocks[1])
+
+    def test_write_marks_none_no_file(self):
+        import obsidian_writer as ow
+        rows = self._marks_lines()
+        p = session_md.write_session(rows, course="FE", started_at="2026-12-08T08:03:37Z",
+                                     tz="Asia/Shanghai", out_dir=self.out / "nomarks")
+        self.assertEqual(session_md.write_marks(p, rows, [], started_at="2026-12-08T08:03:37Z",
+                                                tz="Asia/Shanghai"), 0)
+        self.assertEqual(session_md.write_marks(p, rows, [99], started_at="2026-12-08T08:03:37Z",
+                                                tz="Asia/Shanghai"), 0)
+        self.assertFalse(Path(str(p.with_suffix("")) + ow.LOST_TAIL).exists())
+
     def test_course_with_middle_dot(self):
         # 「·」原样进抬头会把 `_COURSE_DATE` 切错 → 整条任务失败（Claude 11-20 审查发现）
         p = session_md.write_session(

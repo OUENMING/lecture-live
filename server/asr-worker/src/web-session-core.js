@@ -134,6 +134,16 @@ export function endDecision(meta, job, { lines_total, level } = {}) {
   return { dedupe: false };
 }
 
+// 课上「没听懂」标记（2026-12-08）：网页下课时带服务端句号，runner 出笔记时写进 ❓ 那一节。
+// undefined / null = 没带（不改账本里已有的）；不是数组 -> bad_body；元素只留 1..1e6 的整数，去重升序，封 MAX_MARKS 条。
+export const MAX_MARKS = 500;
+export function normalizeMarks(raw) {
+  if (raw === undefined || raw === null) return { marks: null };
+  if (!Array.isArray(raw)) return { error: "bad_body" };
+  const ok = [...new Set(raw.filter((x) => Number.isInteger(x) && x >= 1 && x <= 1e6))].sort((a, b) => a - b);
+  return { marks: ok.slice(0, MAX_MARKS) };
+}
+
 // 任务状态同步（W22，契约 CONTRACT-runner-20261120.md §2）：全局 RunnerHub 在 complete / 变 failed 时
 // 回写每码账本。只改列出的这几个字段，别的一个都不动（queued_at / lines_total 不许被覆盖）；
 // job_id 不符（这枚码下没有这条任务）-> 409。不做 I/O，返回新 job 或 {error}。

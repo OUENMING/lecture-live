@@ -48,3 +48,27 @@
 
 1. 没课名时不弹回顾（推荐）还是弹「最近一节」？
 2. 「记下」只给 .ics（推荐，国内能用）还是同时给 Google 日历链接？
+
+## 实现记录（pi，2026-12-08，后端与纯逻辑这条线）
+
+每步一个 commit，判据命令全绿（test_xmas 的「五张猫图」失败是**环境性**的：猫图 PNG 被本地
+`.git/info/exclude` 排除、这个 worktree 里没有，stash 后在 HEAD 同样失败，与本分支无关）。
+
+| 步 | commit | 改了什么 / 新测试 |
+|---|---|---|
+| 1 | `summary_job.py` + `tests/test_summary_job.py` | `_emit` 收 `kind=="deadline"` → `duty.candidate(p, day=开课当天(按 live 表的 tz))`；过了的加 `id`（`sha1(quote)` 前 12 位）存内存（先到先占）、`_doc` 加 `duties`（没有 = `[]`）；新条目置 dirty，下个 tick 就写回。测试：`TestDuties`（`_day_for` 按 tz / 跨日 / 坏 tz；没时间指向不认；id 与字段形状；同 quote 去重不重置 dirty；`_doc` 顺序与空列表） |
+| 2 | Worker `src/web-recap.js`（新）+ `runner-routes.js` + DO `web-session.js` 加内部路由 `/recap` + `web-session-core.js` 加 `looseCourseKey` | `PUT /v1/runner/recap`（≤64 KiB、查账本 404/410、写 `recap.json`）；`GET /v1/runner/context` 多回 `duties`（summary 条目 + `duties.json` 决定合成 `decision`）与 `prev_recap`（`findRecap`：同码同课名、排除本节、最近一节有 `recap.json` 的；DO 只列元数据、Worker 挨个 get，≤50 节封顶）。测试：`test-runner-recap.mjs` R1–R5（全链路真 DO + 内存 R2） |
+| 3 | Worker `src/web-recap.js`（match + 两条路由）+ `handler.js` 接进 webMatch / webRoute | `PUT /v1/web/session/:id/duties {id, action}`（id 必须在本节 summary 的 duties 里，否则 404；按 id 合并写 `duties.json`，后写覆盖）与 `GET /v1/web/recap?course=`（找法同 prev_recap 但不排除任何一节；没有 `404 not_ready`）；鉴权走现有 webRoute 那一族（没码 401 / 桌面 client 403 / 错 Origin 403 都钉了）。测试：`test-web-duties.mjs` W1–W3（W3 = `DELETE /v1/web/data` 后 duties / recap / summary 对象一个不剩、路由 404/410） |
+| 4 | `main.py` + `tests/test_wrapup.py` | `rebuild_note_for` 加关键字参数 `recap_fn=None`，透传给 `ObsidianWriter`；不给 = 今天的行为，桌面调用点一个字没动。新用例 `t_rebuild_note_for_recap_fn`（默认 None / 给了原样透传） |
+| 5 | runner `note_job.py` + `client.py` + `tests/fakes.py` | context 的 duties 写 `<work>/sessions/<同名>.duty.jsonl`（`duty.append` 事件格式：先 item 再 decision；`keep→saved` / `ignore→ignored`、`decision_source:"web"`）；`_recap_fn_for` 照 `main._recap_for`：`merge_duties(prev_recap.duties, duties_from_items(payload["duties"]), day=开课当天)`、`recap.build(chat=llm_client.chat_json，计费头走 install_bill_to 的进程默认值)`、raw 档不调模型；数据内存接住 → 出完笔记 `client.put_recap`（失败只记日志）。`client.put_recap` 新签名。测试：`test_note_job.py` 三条（旁路文件行序与 action 翻译、回顾合并交回、put 失败不挡笔记）+ `test_client.py` `test_put_recap` |
+| 6 | `web/src/lib/duties/ics.ts`、`gcal.ts`、`recap/card.ts`、`api/web-duties.ts` | `icsFor`（没时间全天 / 有时间浮动本地 +1 小时、23:30 跨天进位、转义、75 **字节**折行逐字符迭代不切字、没日期 → null）；`googleCalendarUrl` 同口径；`card()` 与 Python 同一批样例（上限 / stars 无数字 / upcoming 表驱动 / carry 只管没日期的）；`putDutyDecision` / `getRecap` 经 `http.request`，404 not_ready → null。测试：`tests/duties/`、`tests/recap/`、`tests/api/web-duties.test.ts` 共 27 条 |
+| 7 | 本文件 + `docs/CONTRACT-runner-20261120.md` | 契约 §3（context / recap 两行补全）、§4（两条网页路由 + DELETE 前缀注）、§5（`duties` 字段形状与来历） |
+
+偏离 / 顺手改的地方：
+- `summary_job._day_for` 的注解 `-> "date"` 触了 ruff F821，顺手改成真 import（进了第 4 步的 commit）。
+- runner 的 recap_fn 用 writer 回放的 `payload["duties"]`（= `duty.load(旁路文件)`），不再自己读第二遍 —— 与 `main._recap_for` 用 `duty_board.items()` 同源。
+- `_fallback_pipeline`（Linux 上 main 不可用的那条）也接了 recap_fn —— 与 `_run_pipeline` 同一条管道，不接会静默少回顾。
+- context 拿不到（老 Worker）时 recap_fn 照建（prev/duties 当空）：笔记照出、回顾骨架照交，不因加分项缺了整支关掉。
+- test_note_job 有个前置用例的 hold 会吞掉它自己 finally 的清理，jobs/j1 留旧会话 md、session_md 撞名出 `_2` 变体 —— 新用例在装 hold 前先用真 rmtree 清残留（不是本任务的坑，借道记录）。
+
+「要 Owen 定」那两条（没课名弹不弹、Google 链接给不给）后端都兼容：`GET /v1/web/recap` 没课名 / 没找到都回 404，界面侧怎么定都不用再动服务端。

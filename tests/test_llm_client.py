@@ -12,6 +12,7 @@ import json
 import pathlib
 import sys
 import time
+import os
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -374,6 +375,30 @@ class T(unittest.TestCase):
         self.assertEqual(a["headers"].get("X-ClassLive-Call"), "atom")
         self.assertNotIn("X-ClassLive-Call", b["headers"], "直连 DeepSeek 不许带")
         self.assertNotIn("X-ClassLive-Call", c["headers"], "没传类就不带（Worker 走 legacy 兜底）")
+
+    def test_deadline_header_only_when_given_and_passcode(self):
+        """⭐ 2026-12-08：显式给了单次上限才报 `X-ClassLive-Deadline`（Worker 按它决定 opencode 等多久）；
+        直连 DeepSeek 不报、没给不报。"""
+        import final_asr
+        orig = final_asr.install_id
+        final_asr.install_id = lambda **kw: "ab" * 16
+        try:
+            h = llm_client.headers("cl-ying-0123456789abcdef", "note", 200.0)
+            self.assertEqual(h.get("X-ClassLive-Deadline"), "200")
+            self.assertNotIn("X-ClassLive-Deadline", llm_client.headers("cl-ying-0123456789abcdef", "note"))
+            self.assertNotIn("X-ClassLive-Deadline", llm_client.headers("sk-x", "note", 200.0))
+        finally:
+            final_asr.install_id = orig
+
+    def test_note_deadline_env_override(self):
+        import obsidian_writer as ow
+        f = ow._env_seconds
+        for raw, want in (("200", 200.0), ("", 150.0), ("abc", 150.0), ("5", 150.0), ("9999", 150.0)):
+            os.environ["CLASSLIVE_T_SECONDS"] = raw
+            try:
+                self.assertEqual(f("CLASSLIVE_T_SECONDS", 150.0, 60.0, 600.0), want, raw)
+            finally:
+                os.environ.pop("CLASSLIVE_T_SECONDS", None)
 
     def test_native_key_never_sends_install_id(self):
         self.assertEqual(llm_client.headers("sk-abc"), {"Authorization": "Bearer sk-abc"})

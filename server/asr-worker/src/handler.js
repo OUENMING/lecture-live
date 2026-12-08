@@ -234,9 +234,24 @@ export function client150(ver) {
   const [a, b, c] = m.slice(1).map(Number);
   return a > 3 || (a === 3 && (b > 14 || (b === 14 && c >= 1)));
 }
-export function openCodeHeaderMs(env, body, ver = "") {
+//: ⭐ 2026-12-08（作者定：opencode 再给长点，160 s）：客户端在 `X-ClassLive-Deadline` 里**自己报**单次上限（秒），
+//    Worker 等「上限 − OPENCODE_DEADLINE_MARGIN_S」、封顶 OPENCODE_LONG_MAX_MS —— 504 一定比客户端先到，重试才接得上。
+//    现在只有 runner 报 200 s（→ 等 160 s）；桌面 3.14.1+ 不报这个头，仍按版本走 110 s（它们的上限是 150 s，等更久会先断）。
+const OPENCODE_LONG_MAX_MS = 160_000;
+const OPENCODE_DEADLINE_MARGIN_S = 40;
+export function declaredDeadlineS(raw) {
+  const s = String(raw || "").trim();
+  if (!/^\d{1,4}$/.test(s)) return 0;
+  const n = Number(s);
+  return n >= 30 && n <= 1800 ? n : 0;
+}
+export function openCodeHeaderMs(env, body, ver = "", deadlineS = 0) {
   const big = (Number(body?.max_tokens) || 0) >= (Number(env?.CMD_CHAT_LONG_TOKENS) || CMD_CHAT_LONG_TOKENS);
   if (!big) return Number(env?.OPENCODE_HEADER_MS) || OPENCODE_HEADER_MS;
+  if (deadlineS > 0) {
+    const cap = Number(env?.OPENCODE_LONG_MAX_MS) || OPENCODE_LONG_MAX_MS;
+    return Math.max(10_000, Math.min(cap, (deadlineS - OPENCODE_DEADLINE_MARGIN_S) * 1000));
+  }
   return client150(ver) ? (Number(env?.OPENCODE_LONG_HEADER_MS) || OPENCODE_LONG_HEADER_MS)
                         : (Number(env?.OPENCODE_LONG_HEADER_OLD_MS) || OPENCODE_LONG_HEADER_OLD_MS);
 }
@@ -408,14 +423,14 @@ async function fetchCmdChat(env, body) {
   Number(env.CMD_CHAT_BODY_MS) || CMD_CHAT_BODY_MS);
 }
 
-async function fetchOpenCode(env, body, session, ver = "") {
+async function fetchOpenCode(env, body, session, ver = "", deadlineS = 0) {
   return fetchTwoPhase(OPENCODE_URL, {
     authorization: `Bearer ${env.OPENCODE_GO_KEY}`,
     "content-type": "application/json",
     "user-agent": CMD_CHAT_UA,
     "x-opencode-session": session,
   }, openCodeBody(env, body),
-  openCodeHeaderMs(env, body, ver),
+  openCodeHeaderMs(env, body, ver, deadlineS),
   Number(env.OPENCODE_BODY_MS) || OPENCODE_BODY_MS);
 }
 
@@ -483,8 +498,8 @@ async function attemptLongChat({ body, prefix, state, send }) {
 const cmdChatAttempt = (env, body) =>
   attemptLongChat({ body, prefix: "cmd", state: cmdState, send: () => fetchCmdChat(env, body) });
 
-const openCodeAttempt = (env, body, session, ver = "") =>
-  attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver) });
+const openCodeAttempt = (env, body, session, ver = "", deadlineS = 0) =>
+  attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver, deadlineS) });
 
 // 只放行客户端真用的模型（`main.py --cloud-model` / `keyentry` 的默认值），别让码变成任意模型的代付。
 const LLM_MODELS = new Set(["deepseek-flash", "deepseek-chat"]);
@@ -787,7 +802,8 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   // session 只要「同一安装同一调用类稳定」，install 缺失 / 形状不合 → anon。
   const tryOc = async () => {
     const a = await openCodeAttempt(env, body,
-      await openCodeSession(request.headers.get("x-classlive-install") || "", callClass), ev.ver);
+      await openCodeSession(request.headers.get("x-classlive-install") || "", callClass), ev.ver,
+      declaredDeadlineS(request.headers.get("x-classlive-deadline")));
     oc = a.tag;
     chain.push(a.tag);
     return a.r;

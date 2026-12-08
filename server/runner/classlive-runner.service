@@ -19,6 +19,9 @@ EnvironmentFile=/etc/classlive/runner.env
 Environment=RUNNER_BASE=https://asr.bldcam.page
 Environment=RUNNER_HOME=/var/lib/classlive-runner
 Environment=RUNNER_NAME=vps-note-runner
+# 2026-12-08：单次笔记调用等 200 s（报给 Worker → opencode 等 160 s）；整段复习层 900 s（单块 3 次 × 160 s 排得开）
+Environment=CLASSLIVE_NOTE_DEADLINE_S=200
+Environment=CLASSLIVE_REVIEW_BUDGET_S=900
 Restart=always
 RestartSec=5
 # 日志走 stdout → journald（`journalctl -u classlive-runner -f`）

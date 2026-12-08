@@ -30,7 +30,7 @@ def base_for(key: str | None) -> str:
     return BASE
 
 
-def headers(key: str, call_class: str = "") -> dict:
+def headers(key: str, call_class: str = "", deadline: float | None = None) -> dict:
     """请求头。通行码另外带安装号、客户端版本、**本机时区**与**调用类**
     （Worker 按安装号数设备、按版本统计分布、按时区显示「他常在几点上课」、按调用类选上游）
     —— 直连 DeepSeek 时**都不带**（别把安装号发给第三方）。
@@ -51,6 +51,10 @@ def headers(key: str, call_class: str = "") -> dict:
             h["X-ClassLive-Tz"] = tz
         if call_class:
             h["X-ClassLive-Call"] = str(call_class)[:20]
+        # ⭐ 2026-12-08：调用方显式给了单次上限才报（课后笔记那几条）。Worker 按它决定 opencode 等多久，
+        #    保证 504 比这边的墙钟先到；不报 = 按版本的老口径。
+        if deadline:
+            h["X-ClassLive-Deadline"] = str(int(deadline))
     return h
 
 
@@ -143,7 +147,7 @@ def chat_json(key: str, model: str, system: str, user: str, *, max_tokens,
             payload["thinking"] = {"type": "disabled"}
         url = f"{base_for(key)}/chat/completions"
         status, body = _post_deadline(
-            url, headers=headers(key, call_class), payload=payload, timeout=timeout,
+            url, headers=headers(key, call_class, deadline), payload=payload, timeout=timeout,
             deadline=CALL_DEADLINE_S if deadline is None else deadline)
         resp = httpx.Response(status, content=body,
                               request=httpx.Request("POST", url))

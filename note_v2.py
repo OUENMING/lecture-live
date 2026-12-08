@@ -41,7 +41,17 @@ REVIEW_WORKERS = 5
 #: ⭐ 3.10.6：复习层**整段**的硬预算。到点还没回来的块丢掉，笔记照写（标部分生成）。
 #:    原来没有总预算，单块 300 秒 × 3 次 = 最坏 15 分钟 —— 下课卡住的主要来源之一。
 #: ⭐ 2026-11-30：300 → 600（同 `NOTE_DEADLINE_S` 90 → 150）：单次能等更久，整段也得放宽，否则后一波块会被砍成「部分生成」。
-REVIEW_TOTAL_BUDGET_S = 600.0
+#: ⭐ 2026-12-08：`CLASSLIVE_REVIEW_BUDGET_S` 可覆盖（120–1800，坏值退默认）—— runner 单次等 200 s 时设 900，
+#:    否则后一波块排不上（单块 3 次 × 160 s）。桌面不设。
+def _review_budget() -> float:
+    try:
+        v = float(os.environ.get("CLASSLIVE_REVIEW_BUDGET_S", "") or 600.0)
+    except ValueError:
+        return 600.0
+    return v if 120.0 <= v <= 1800.0 else 600.0
+
+
+REVIEW_TOTAL_BUDGET_S = _review_budget()
 
 
 class _DaemonExecutor(ThreadPoolExecutor):

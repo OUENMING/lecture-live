@@ -28,6 +28,13 @@ import sys
 import tempfile
 import time
 
+if __name__ == "__main__":
+    # ⚠️ 2026-12-08：直接 `python tests/test_wrapup.py` 跑会在**真** `~/.classlive/telemetry/` 留会话文件
+    #    （子进程走真 HOME；同一天两次被代理这样跑漏写）。只许经 `scripts/check.py`（它设隔离 HOME 与
+    #    `CLASSLIVE_INSTALL_STATE_DIR`）跑；没这个变量 = 没隔离 → 拒跑。
+    if not os.environ.get("CLASSLIVE_INSTALL_STATE_DIR"):
+        sys.exit("拒跑：没隔离 HOME。用 `ClassLive.app/Contents/MacOS/python scripts/check.py` 跑（会写真 ~/.classlive/）")
+
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 import _rootstate  # noqa: E402,F401  仓库根个人状态文件改落临时目录（必须在项目模块之前）

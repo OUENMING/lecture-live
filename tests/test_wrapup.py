@@ -1289,6 +1289,52 @@ def t_rebuild_note_for_glossary_path():
             ow.ObsidianWriter, ow.resolve_vault = saved_w, saved_v
 
 
+@case("⭐ `rebuild_note_for(recap_fn=…)`：不给 = None（今天的行为）；给了就一学子透传（2026-12-08）")
+def t_rebuild_note_for_recap_fn():
+    """网页 runner 把课前回顾的出口接回自己手里 —— 钉住：默认值不变（桌面一个字不变）、
+    给了就透传给 `ObsidianWriter(recap_fn=…)`，不包不拆。"""
+    with tempfile.TemporaryDirectory() as d:
+        d = pathlib.Path(d)
+        sess = d / "2026-12-08_160000_ECON10770.md"
+        sess.write_text("# ECON10770 · 2026-12-08 · 实时会话日志\n\n"
+                        "> [!abstract] 10:00:00\n> hello\n\n", encoding="utf-8")
+        note = d / "vault" / "Lectures" / "2026-12-08_ECON10770.md"
+        note.parent.mkdir(parents=True)
+        got: dict = {}
+
+        class _FakeW:
+            def __init__(self, **kw):
+                got["kw"] = kw
+                self.vault_path = None
+
+            def close(self):
+                note.write_text("note", encoding="utf-8")
+                self.vault_path = note
+                return "ok"
+
+            @staticmethod
+            def _parse(text):
+                return [ln for ln in text.splitlines() if ln.startswith("> [!abstract]")]
+
+        def _fake_recap(payload):
+            return {"course": "ECON10770", "points": []}
+
+        saved_w, saved_v = ow.ObsidianWriter, ow.resolve_vault
+        ow.ObsidianWriter = _FakeW
+        ow.resolve_vault = lambda cli=None, **k: str(d / "vault")
+        try:
+            r = main.rebuild_note_for(sess)
+            assert r["ok"], r
+            # ⚠️ 默认值不变：不传 = None（今天的行为，一个回顾都不生成）
+            assert got["kw"]["recap_fn"] is None, got["kw"]
+            r2 = main.rebuild_note_for(sess, recap_fn=_fake_recap)
+            assert r2["ok"], r2
+            # ⚠️ 给了就透传：函数原样进 writer（不包不拆）
+            assert got["kw"]["recap_fn"] is _fake_recap, got["kw"]
+        finally:
+            ow.ObsidianWriter, ow.resolve_vault = saved_w, saved_v
+
+
 @case("⭐ 没设库 -> 照样补，落桌面「烤菠萝的笔记库/<课号>/」（3.10）")
 def t_rebuild_note_for_no_vault():
     with tempfile.TemporaryDirectory() as d:

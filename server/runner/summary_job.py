@@ -15,7 +15,7 @@ import os
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _REPO not in sys.path:
@@ -83,7 +83,7 @@ def _chat_for(hash16: str):
     return chat
 
 
-def _day_for(started_at, tz) -> "date":
+def _day_for(started_at, tz) -> date:
     """开课当天（按这节课的 tz；认不出就 UTC 今天）—— `duty.candidate` 换算日期的锚。"""
     try:
         ts = datetime.fromisoformat(str(started_at or "").replace("Z", "+00:00"))

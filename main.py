@@ -530,7 +530,7 @@ def _rebuild_lost_explain(course: str):
 
 
 def rebuild_note_for(session_path, *, vault=None, polish=False, log=None, desk_home=None,
-                     raw=False, glossary_path: str | None = None) -> dict:
+                     raw=False, glossary_path: str | None = None, recap_fn=None) -> dict:
     """给一节课补一份 Obsidian 笔记（**in-process 版**的 `scripts/rebuild_note.py`）。
     返回 `{ok, note, error, msg}`。**永不抛**。
 
@@ -538,6 +538,10 @@ def rebuild_note_for(session_path, *, vault=None, polish=False, log=None, desk_h
     给了就用它定位公共表与 `glossary/<课号>.txt`（`translator.course_terms_path` 的口径），
     runner 拿这个口子把术语表指到**每任务的工作目录**——VPS 上不再读写仓库根的
     `glossary/`（网页用户课名撞上会跨用户串数据，见 docs/PLAN-web-notes-materials-20261208.md）。
+
+    `recap_fn`（2026-12-08）：课前回顾的出口，不给 = 今天的行为（`None`，一个回顾都不生成）。
+    给了就透传给 `ObsidianWriter(recap_fn=…)` —— 网页 runner 用这个口子把回顾数据接回自己手里
+    （`recap.build` 那次模型调用的出口也由它注入；桌面调用点不改，一个字不变）。
 
     ⚠️ 为什么要它：收尾被打断（合盖 / 被杀）时笔记那一步可能整个没跑 ——
        `sessions/` 里有逐句日志，但**没人会去手动跑那个脚本**。这条给
@@ -586,6 +590,7 @@ def rebuild_note_for(session_path, *, vault=None, polish=False, log=None, desk_h
                                polish=polish,
                                keypoints_fn=(None if raw else _kp.pick),
                                lost_explain_fn=(None if raw else _rebuild_lost_explain(course)),
+                               recap_fn=recap_fn,
                                desk=True, desk_home=desk_home)
         # 接管成「已跑完的一节」——同脚本：不新建会话文件，指到既有那份上。
         w.enabled = True

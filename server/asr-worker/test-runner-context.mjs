@@ -106,15 +106,15 @@ test("C1 个人术语 + 课件文字都回；课名以账本为准（改名后�
   const code = await h.addCode();
   const sid = await h.open(code, "ECON10770");
   await h.send(h.web("/v1/web/terms/ECON10770", { code, method: "PUT", body: { text: "price elasticity\nmarginal cost", share: false } }));
-  await h.send(h.web("/v1/web/materials", { code, method: "PUT", body: { course: "ECON10770", name: "wk1.pdf", text: "chapter 1" } }));
-  // 课后改名（W18）：context 必须用账本里的新课名 —— 术语 / 课件都按新名找
+  await h.send(h.web("/v1/web/materials", { code, method: "PUT", body: { session_id: sid, name: "wk1.pdf", text: "chapter 1" } }));
+  // 课后改名（W18）：课件按 session_id 存 —— 课名怎么改，context 都拿得到这份课件
   await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "PATCH", body: { course: "econ 10770" } }));
 
   const { status, body } = await h.context(code, sid);
   assert.equal(status, 200);
   assert.equal(body.course, "econ 10770", "课名以会话账本为准（大小写随改名）");
   assert.deepEqual(body.terms.personal, ["price elasticity", "marginal cost"], "个人术语拆行回");
-  assert.deepEqual(body.materials, [{ name: "wk1.pdf", text: "chapter 1" }], "课件正文回给 runner");
+  assert.deepEqual(body.materials, [{ name: "wk1.pdf", text: "chapter 1" }], "课件正文回给 runner（改名后照在）");
 });
 
 test("C2 共享池与上课时同口径：≥2 码写过的词进 shared；自由文字课名不进池", async () => {
@@ -136,7 +136,7 @@ test("C3 术语 DO / 共享池没绑：personal / shared 都给空数组，照�
   const h = harness();
   const code = await h.addCode();
   const sid = await h.open(code, "ECON10770");
-  await h.send(h.web("/v1/web/materials", { code, method: "PUT", body: { course: "ECON10770", name: "wk1.pdf", text: "t" } }));
+  await h.send(h.web("/v1/web/materials", { code, method: "PUT", body: { session_id: sid, name: "wk1.pdf", text: "t" } }));
   delete h.env.WEB_TERMS;
   delete h.env.WEB_TERMS_POOL;
 

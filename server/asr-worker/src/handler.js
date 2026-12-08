@@ -119,6 +119,7 @@ import { adminTail } from "./admin-tail.js";
 import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, matchTermsPath, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
+import { RECAP_KINDS, matchRecapPath, webRecapRoute } from "./web-recap.js";
 import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, withTimeout } from "./runner-routes.js";
 import { KEY_TTL_S, PROBE_MAX_SESSION_S, REGION_NAMES, STT_RT_MODEL, configuredRegions, collectUsage,
          maxSessionS, mintTempKey, pickRegion, regionKey, webRef, wsUrl } from "./soniox-core.js";
@@ -1523,6 +1524,9 @@ function webMatch(method, path) {
   // 浏览器读产物（W22，契约 §4）：note / summary，鉴权同其他 /v1/web/*。
   const a = matchArtifactPath(method, path);   // 已是 {kind, id}（terms 返回字符串才要包一层）
   if (a) return a;
+  // 课前回顾 + 一些事儿（2026-12-08）：duties 决定 / 同课上一节回顾，鉴权同其它 /v1/web/*。
+  const rc = matchRecapPath(method, path);
+  if (rc) return rc;
   return matchDataPath(method, path) || matchSessionPath(method, path);
 }
 
@@ -1565,12 +1569,14 @@ async function webRoute(request, env, ctx, ev, path) {
   const terms = TERMS_KINDS.includes(hit.kind);
   const data = DATA_KINDS.includes(hit.kind);
   const mats = MATERIALS_KINDS.includes(hit.kind);
+  const recap = RECAP_KINDS.includes(hit.kind);
   const artifact = hit.kind === "note" || hit.kind === "summary";
   // 测试数据只写 R2（WEB_DATA），不碰会话账本：没绑 WEB_SESSIONS 也照收（它不影响上课，少收才是损失）。
-  if (!terms && !data && !mats && !artifact && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
-  if ((data || artifact || mats) && !env.WEB_DATA) return json(503, { error: "upstream", detail: "web_data" });
+  if (!terms && !data && !mats && !artifact && !recap && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
+  if ((data || artifact || mats || recap) && !env.WEB_DATA) return json(503, { error: "upstream", detail: "web_data" });
   ev.name = code.split("-")[1];
-  ev.call_class = terms ? "web-terms" : data ? "web-data" : mats ? "web-materials" : "web-session";
+  ev.call_class = terms ? "web-terms" : data ? "web-data" : mats ? "web-materials"
+    : recap ? "web-recap" : "web-session";
 
   // 码能不能用（吊销 / 过期 / 网页设备名额 / 当日额度）：复用老路的查码，只是 kind=rt + client=web。
   // ⚠️ 用哪个 kind 判额度**待 Owen 确认**：这里按「网页上课 = 实时转写那档」判（与 /v1/soniox/key 同一把闸）。
@@ -1582,6 +1588,9 @@ async function webRoute(request, env, ctx, ev, path) {
 
   // 浏览器读产物（W22）：鉴权与查码已过，这里只读 R2（未出 -> 404 not_ready）。
   if (artifact) return artifactRoute(env, hash, hit, new URL(request.url).searchParams);
+
+  // 课前回顾 + 一些事儿（2026-12-08）：duties.json 合并写 / 同课最近一节 recap.json。
+  if (recap) return webRecapRoute(request, env, hit, { hash });
 
   // 测试数据（W20）：判完码就直接落 R2（不碰会话账本、不需要 WEB_SESSIONS 绑定）。
   if (data) return dataRoute(request, env, hit, ev.name);

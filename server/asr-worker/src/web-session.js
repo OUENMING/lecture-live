@@ -305,6 +305,7 @@ export class WebSessions extends DurableObjectBase {
       // 键 neg:<sid>:<course>；sid 固定 14 字（s_ + 12 hex），课名含冒号也不受影响（位置切分）
       (negatives[k.slice(4, 18)] ??= []).push(k.slice(19));
     }
+    for (const sid of Object.keys(negatives)) negatives[sid].sort();   // 显式排：不赌 storage list 的键序
     return json({ sigs: out, negatives });
   }
 

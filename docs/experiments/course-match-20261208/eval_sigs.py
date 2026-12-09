@@ -1,25 +1,24 @@
-"""P0 评估：比两种签名 —— ① 命中共享池词表，按 idf 降序截前 80（存储口径），idf 加权 Jaccard；
-② 不靠词表：本节 1–3 词内容短语按「本节频率 × 在其他节里少见」打分取前 80（tf≥2、去停用词，
-权重 = 归一得分，加权 Jaccard）。对每节算「最像的节 / 最像的课」，扫 (T_act, M) 找高档零错且覆盖
-最大（平手取 M 大再 T_act 大），T_ask = T_act（中档 = 够强但缺口不足；候选漏的节如实报）。只读语料。"""
+"""P0 评估（留一口径）：测第 t 节时，池里去掉 t 自己那份术语——池含被测节自己的术语等于看了答案。
+两种池都报：含 / 不含五门课术语表（后者 = 网页用户现状，门槛按它定数）。
+签名 = 命中池词表的术语按留一 idf 降序截前 80；相似度 = idf 加权 Jaccard；
+每门课得分 = 与该课各节相似度的最大值。输出：最像同课 / 前 3 候选含真课 /
+T_ASK 权衡表（存候选的覆盖 vs 前 3 含真课）/ 只猜一门的 (T_GUESS, M_GUESS) 猜中率扫描。
+只读语料，确定性无随机。复跑：python3 docs/experiments/course-match-20261208/eval_sigs.py"""
 import math, re
 from collections import Counter
 import data
 
-STOP = set(('a an and are as at be been being by for from had has have he her hers his i in is it its '
-            'of on one or our ours she so that the their theirs them they this those these to was we '
-            'what when where which who will with you your about into over than then there').split())
 W = re.compile(r"[a-z0-9']+")
 POOL = data.pool_docs()
 T = data.tests()
 TEXTS = {t['id']: ' '.join(x for _, x in t['lines']).lower() for t in T}
-N_P = len(POOL)
-_dfp = Counter()
-for d in POOL:
-    _dfp.update(d['terms'])
-IDF = {w: math.log(1 + N_P / c) for w, c in _dfp.items()}
-VOCAB = sorted(_dfp)
+VOCAB = sorted(set().union(*[d['terms'] for d in POOL]))
 _rx = {}
+
+# 门槛（按「不含术语表」池定数；两种池的表现都报，选定理由见 PLAN「P0 结果」）：
+#   T_ASK=0.14 存候选；T_GUESS=0.22 + M_GUESS=0.02 只猜一门（猜中率 ≥ 0.90 里覆盖最大）。
+T_ASK, T_ASK_OPTS = 0.14, (0.14, 0.18, 0.20)
+T_GUESS, M_GUESS = 0.22, 0.02
 
 
 def hits(text):
@@ -36,43 +35,7 @@ def hits(text):
     return out
 
 
-def ngrams(words):
-    """内容词游程的 1/2/3-gram：跳停用词 / 纯数字 / <2 字符；1-gram 另要求 ≥3 字符。"""
-    out, run = [], []
-    for w in words:
-        if w in STOP or len(w) < 2 or w.isdigit():
-            run = []
-            continue
-        run.append(w)
-        if len(run) >= 3:
-            out.append(' '.join(run[-3:]))
-        if len(run) >= 2:
-            out.append(' '.join(run[-2:]))
-        if len(w) >= 3:
-            out.append(w)
-    return out
-
-
-_ngl = {t['id']: ngrams(W.findall(TEXTS[t['id']])) for t in T}
-NG = {k: set(v) for k, v in _ngl.items()}
-N_O = len(T) - 1
-
-
-def sig_pool(t):
-    """命中术语按 idf 降序截前 80（平手按字典序）——对齐「签名 ≤ 80 条」的存储口径。"""
-    hit = hits(TEXTS[t['id']])
-    top = sorted(hit, key=lambda w: (-IDF[w], w))[:80]
-    return {w: IDF[w] for w in top}
-
-
-def sig_phrases(t):
-    cnt = Counter(_ngl[t['id']])
-    cands = [(p, tf) for p, tf in cnt.items() if tf >= 2]
-    df = {p: sum(1 for o in T if o['id'] != t['id'] and p in NG[o['id']]) for p, _ in cands}
-    scored = sorted(((tf * math.log(1 + N_O / (1 + df[p])), p) for p, tf in cands), key=lambda x: (-x[0], x[1]))
-    top = scored[:80]
-    mx = top[0][0] if top else 1
-    return {p: s / mx for s, p in top}
+HIT = {t['id']: hits(TEXTS[t['id']]) for t in T}
 
 
 def wjac(a, b):
@@ -81,54 +44,77 @@ def wjac(a, b):
     return sum(min(a[w], b[w]) for w in inter) / den if den else 0
 
 
-def run(name, sigs, sim):
+def loo(noglo):
+    """留一：每节一档——它的池（term→idf，去掉自己那份；noglo 再去掉五门课术语表）
+    与全部节在这一池下的签名。产品里 decide 正是这么用：比这节时池里不该有它自己的术语。"""
     rows = []
-    top1_ok = top1_n = 0
     for t in T:
-        per, best = {}, (-1, None)
+        P = [d for d in POOL if d['id'] != t['id'] and not (noglo and d['id'].startswith('gloss:'))]
+        df = Counter()
+        for d in P:
+            df.update(d['terms'])
+        idf = {w: math.log(1 + len(P) / c) for w, c in df.items()}
+        sigs = {}
+        for u in T:
+            sigs[u['id']] = {w: idf[w] for w in sorted((x for x in HIT[u['id']] if x in idf),
+                                                      key=lambda w: (-idf[w], w))[:80]}
+        per = {}
         for u in T:
             if u['id'] == t['id']:
                 continue
-            s = sim(sigs[t['id']], sigs[u['id']])
-            if s > best[0]:
-                best = (s, u['course'])
+            s = wjac(sigs[t['id']], sigs[u['id']])
             per[u['course']] = max(per.get(u['course'], 0), s)
-        rank = sorted(per.items(), key=lambda x: -x[1])
-        has_others = t['course'] in per
-        ok = best[1] == t['course']
-        top1_n += has_others
-        top1_ok += ok and has_others
-        rows.append({'id': t['id'][:18], 'who': t['who'], 'course': t['course'], 'has': has_others,
-                     'ok': ok, 's1': rank[0][1], 's2': rank[1][1] if len(rank) > 1 else 0, 'top3': [c for c, _ in rank[:3]]})
-    print(f"\n== {name}：最像的节同课 {top1_ok}/{top1_n} 可比（共 {len(T)} 节）")
-    # 扫 (T_act, M)：高档零错、覆盖最大；平手取 M 大（先稳缺口）再 T_act 大。
-    grid = {}
-    for ta in range(1, 81):
-        for m in range(0, 81):
-            TA, M = ta / 100, m / 100
-            hi = [r for r in rows if r['s1'] >= TA and r['s1'] - r['s2'] >= M]
-            grid[(TA, M)] = (len(hi), sum(1 for r in hi if not r['ok']))
-    n_hi, M, TA = max((n, M, TA) for (TA, M), (n, e) in grid.items() if e == 0)
-    ms = [m for (ta, m), (n, e) in grid.items() if ta == TA and e == 0]
-    tas = [t for (t, m), (n, e) in grid.items() if m == M and e == 0]
-    print(f"零错邻域：T_act={TA:.2f} 时 M 可取 [{min(ms):.2f},{max(ms):.2f}]；M={M:.2f} 时 T_act 可取 [{min(tas):.2f},{max(tas):.2f}]")
-    # T_ask = T_act：中档 = 够强但缺口不足（不设死区、覆盖最大）；候选前 3 含真课的比例如实报，不硬压零。
-    T_ASK = TA
-    mid = [r for r in rows if r['s1'] >= T_ASK and not (r['s1'] >= TA and r['s1'] - r['s2'] >= M)]
-    n_mid = len(mid)
-    miss = [r for r in mid if r['has'] and r['course'] not in r['top3']]
-    lo = len(T) - n_hi - n_mid
-    print(f"T_act={TA:.2f} M={M:.2f} → 高档 {n_hi} 节（零错）；T_ask={T_ASK:.2f} → 中档 {n_mid} 节"
-          f"（候选含真课 {n_mid - len(miss)}，漏 {len(miss)}）；低档 {lo} 节")
+        rk = sorted(per.items(), key=lambda kv: (-kv[1], kv[0]))
+        rows.append({'id': t['id'], 'course': t['course'], 'pool': idf, 'sig': sigs[t['id']],
+                     'has': t['course'] in per, 'ok': bool(rk and rk[0][0] == t['course']),
+                     's1': rk[0][1] if rk else 0.0, 's2': rk[1][1] if len(rk) > 1 else 0.0,
+                     'top3': [c for c, _ in rk[:3]]})
+    return rows
+
+
+def tier_of(r):
+    return 'guess' if r['s1'] >= T_GUESS and r['s1'] - r['s2'] >= M_GUESS else 'ask' if r['s1'] >= T_ASK else 'none'
+
+
+def report(name, rows):
+    comp = [r for r in rows if r['has']]
+    n = len(comp)
+    print(f"\n== 留一 · {name}（可比 {n} / 共 {len(rows)} 节）==")
+    print(f"最像同课 {sum(r['ok'] for r in comp)}/{n}；前 3 候选含真课 {sum(r['course'] in r['top3'] for r in comp)}/{n}")
+    for r in rows:
+        if not r['has']:
+            print(f"  不可比（新课单节）{r['id'][:22]}：最像 {r['top3'][0] if r['top3'] else '—'} s1={r['s1']:.3f}"
+                  "——分数分不出「新课但像老课」")
+    print("T_ASK 权衡（存了候选的节里前 3 含真课 vs 覆盖）：")
+    for ta in T_ASK_OPTS:
+        cov = [r for r in comp if r['s1'] >= ta]
+        hit = sum(r['course'] in r['top3'] for r in cov)
+        print(f"  T_ASK={ta:.2f} → 存候选 {len(cov)}/{n}，前 3 含真课 {hit}/{len(cov)}"
+              + (f" = {hit / len(cov):.3f}" if cov else ""))
+    grid = []
+    for tg in range(10, 31):
+        for mg in range(0, 11):
+            g = [r for r in comp if r['s1'] >= tg / 100 and r['s1'] - r['s2'] >= mg / 100]
+            if g:
+                grid.append((len(g), sum(r['ok'] for r in g), tg / 100, mg / 100))
+    ok90 = sorted((x for x in grid if x[1] / x[0] >= 0.9), key=lambda x: (-x[0], x[3]))
+    print("只猜一门扫描（猜中率 ≥ 0.90，覆盖最大的前 3 组 (T_GUESS, M_GUESS)）：")
+    for cov, hit, tg, mg in ok90[:3]:
+        print(f"  ({tg:.2f}, {mg:.2f}) → 猜 {cov}/{n}，猜中 {hit}/{cov} = {hit / cov:.3f}")
+    g = [r for r in comp if r['s1'] >= T_GUESS and r['s1'] - r['s2'] >= M_GUESS]
+    miss = [r for r in g if not r['ok']]
+    print(f"选定 ({T_GUESS:.2f}, {M_GUESS:.2f}) → 猜 {len(g)}/{n}，猜中 {len(g) - len(miss)}/{len(g)}"
+          + (f" = {(len(g) - len(miss)) / len(g):.3f}" if g else ""))
     for r in miss:
-        print(f"  漏 {r['who'][:1]} {r['id']:18s} {r['course']} top3={','.join(r['top3'])}")
+        print(f"  猜错 {r['id'][:22]} {r['course']} → {r['top3'][0]} s1={r['s1']:.3f} s2={r['s2']:.3f}")
+    for r in comp:
+        if r['s1'] >= T_ASK and r['course'] not in r['top3']:
+            print(f"  ask 漏（前 3 没真课）{r['id'][:22]} {r['course']} s1={r['s1']:.3f} top3={','.join(r['top3'])}")
     for r in sorted(rows, key=lambda r: -r['s1']):
-        tag = '高' if r['s1'] >= TA and r['s1'] - r['s2'] >= M else '中' if r['s1'] >= T_ASK else '低'
-        print(f"  {tag} {r['who'][:1]} {r['id']:18s} {r['course']:9s} s1={r['s1']:.3f} s2={r['s2']:.3f} {'OK' if r['ok'] else 'X '}"
-              f" top3={','.join(r['top3'])}")
-    return rows, (TA, M, T_ASK)
+        print(f"  {tier_of(r):5s} {r['id'][:22]:22s} {r['course']:9s} s1={r['s1']:.3f} s2={r['s2']:.3f} "
+              f"{'OK' if r['ok'] else 'X '} top3={','.join(r['top3'])}")
 
 
 if __name__ == '__main__':
-    rows1, th1 = run('签名① 池词表命中', {t['id']: sig_pool(t) for t in T}, wjac)
-    rows2, th2 = run('签名② tf×罕见度短语', {t['id']: sig_phrases(t) for t in T}, wjac)
+    report('池含五门课术语表', loo(False))
+    report('池不含术语表（网页用户现状，门槛按此定数）', loo(True))

@@ -286,6 +286,8 @@ export class WebSessions extends DurableObjectBase {
 
   // GET /v1/web/sigs：有签名的节按开课时间倒序，最多 SIG_LIST_LIMIT 节；
   // course 取自账本，签名原样回（页面拿去逐节算相似度 + 三档判定）。
+  // 2026-12-09：否定表随这包一起回（本码全部）—— 否定对本来就在同一个 DO 里，不单独开 GET；
+  // 浏览器只拿本节那一组，别节的留着没坏处（每节 ≤ NEG_MAX_PER_SESSION 对，毫秒级）。
   async #sigs() {
     const withSig = new Set([...(await this.storage.list({ prefix: "sig:" })).keys()].map((k) => k.slice(4)));
     const metas = [...(await this.storage.list({ prefix: "meta:" })).values()]
@@ -298,7 +300,12 @@ export class WebSessions extends DurableObjectBase {
       const sig = (await this.storage.get(`sig:${m.session_id}`))?.sig ?? {};
       out.push({ session_id: m.session_id, course: m.course, sig });
     }
-    return json({ sigs: out });
+    const negatives = {};
+    for (const k of (await this.storage.list({ prefix: "neg:" })).keys()) {
+      // 键 neg:<sid>:<course>；sid 固定 14 字（s_ + 12 hex），课名含冒号也不受影响（位置切分）
+      (negatives[k.slice(4, 18)] ??= []).push(k.slice(19));
+    }
+    return json({ sigs: out, negatives });
   }
 
   // PUT /v1/web/session/:id/course-meta：只改给出的字段，合并进已有那一份（设过的不会被后面的省略抹掉）。

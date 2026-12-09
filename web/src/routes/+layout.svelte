@@ -1,5 +1,7 @@
 <script lang="ts">
 	import './layout.css';
+	// 没有苹方的电脑（Windows 等）落到这里；按 unicode-range 只下用到的切片，Mac 不下载
+	import '@fontsource-variable/noto-sans-sc';
 	import { onNavigate } from '$app/navigation';
 	import type { LayoutProps } from './$types';
 	import XmasIntro from '#lib/ui/XmasIntro.svelte';

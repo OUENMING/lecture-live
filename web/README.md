@@ -2,6 +2,7 @@
 
 免安装入门版：打开网址 → 允许麦克风 → 输通行码 → 双语字幕 → 下课出笔记。Zoom 全屏网课用桌面版（Document PiP 上不了 macOS 全屏 Space）。
 方向与闸门：`docs/PLAN-web-cloud-20261114.md`；任务单：`docs/TASKS-web-cloud-20261114.md` P5。
+改任何看得见的东西（颜色、字、形状、文案、动效）之前读 `DESIGN.md`（放映厅，2026-12-08 定）；数值只在 `src/lib/ui/tokens.css`。
 
 ```sh
 npm install

@@ -1,18 +1,22 @@
 <script lang="ts">
 	// 正在长的那句话：已经显示过的部分不动，新冒出来的字从模糊里浮出来。
-	// 只比较前后两次文本的公共前缀；识别回改（前缀变了）时，从改动处开始算新字。
+	// 识别回改 / 草稿译文重译（前面的词变了）：只让变了的那几个词淡入，前后不变的词不动、不闪
+	// （分段规则见 lib/ui/grow.ts；2026-12-09 照桌面 text_diff 改，原来是从改动处往后整段重新模糊）。
+	import { growRuns } from './grow.ts';
+
 	let { text }: { text: string } = $props();
 
 	let prev = '';
-	const parts = $derived.by(() => {
-		let i = 0;
-		while (i < prev.length && i < text.length && prev[i] === text[i]) i++;
+	const runs = $derived.by(() => {
+		const r = growRuns(prev, text);
 		prev = text;
-		return [text.slice(0, i), text.slice(i)] as const;
+		return r;
 	});
 </script>
 
-{parts[0]}{#key text.length}<span class="new">{parts[1]}</span>{/key}
+{#each runs as run, i (i)}{#if run.kind === 'same'}{run.text}{:else if run.kind === 'new'}{#key text.length}<span
+				class="new">{run.text}</span
+			>{/key}{:else}{#key text}<span class="changed">{run.text}</span>{/key}{/if}{/each}
 
 <style>
 	.new {
@@ -24,8 +28,18 @@
 			filter: blur(4px);
 		}
 	}
+	/* 改字只淡、不模糊：模糊会让整个词的亮度先塌再起，比直接换还扎眼（桌面同口径：α 0→1，0.2 s） */
+	.changed {
+		animation: swap var(--move) var(--ease) both;
+	}
+	@keyframes swap {
+		from {
+			opacity: 0;
+		}
+	}
 	@media (prefers-reduced-motion: reduce) {
-		.new {
+		.new,
+		.changed {
 			animation: none;
 		}
 	}

@@ -154,7 +154,7 @@
 		font-size: var(--fs-s);
 		height: 38px;
 		padding: 0 16px;
-		border-radius: var(--radius-s);
+		border-radius: var(--radius-pill);
 		border: 1px solid var(--glass-line);
 		background: var(--glass-hover);
 		color: var(--on-glass);

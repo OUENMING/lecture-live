@@ -11,6 +11,7 @@
 	import PipCaptions from '#lib/ui/PipCaptions.svelte';
 	import EndDialog, { defaultNote } from '#lib/ui/EndDialog.svelte';
 	import MicMenu from '#lib/ui/MicMenu.svelte';
+	import LevelBars from '#lib/ui/LevelBars.svelte';
 	import { demo, startDemo, type CapRow } from '#lib/demo/player.svelte.ts';
 	import { connectLive, type EndReason, type LiveHandle } from '#lib/live/connect.ts';
 	import { ApiError } from '#lib/api/index.ts';
@@ -20,8 +21,12 @@
 	import { createBackAsk } from '#lib/live/back-ask.ts';
 	import { downloadMarkdown } from '#lib/after/export.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
-	import { api, type LiveSummary } from '#lib/api/index.ts';
+	import { api, type LiveSummary, type SummaryDuty } from '#lib/api/index.ts';
 	import { pollEvery } from '#lib/summary/poll.ts';
+	import { getRecap, putDutyDecision, type DutyAction } from '#lib/api/web-duties.ts';
+	import { card as recapCard, type RecapCard } from '#lib/recap/card.ts';
+	import { confidentCourse, scheduleMatches } from '#lib/course/schedule.ts';
+	import { dutyWhen } from '#lib/duties/when.ts';
 
 	type Phase = 'live' | 'demo' | 'listening' | 'nomic' | 'reconnect';
 	const SCALES = [1.15, 1.35, 1.6, 1.9, 2.25];
@@ -126,7 +131,7 @@
 		silent: '没听到声音',
 		reconnecting: '重连中',
 		ended: '已下课',
-		error: '出错了'
+		error: '连接断了'
 	};
 	const statusText = $derived(
 		phase === 'live'
@@ -166,11 +171,11 @@
 	const MODES: { id: Mode; label: string }[] = [
 		{ id: 'both', label: '双语' },
 		{ id: 'zh', label: '中文' },
-		{ id: 'en', label: 'English' }
+		{ id: 'en', label: '英文' }
 	];
 	let mode = $state<Mode>('both');
 	let rail = $state(true);
-	/** 窄窗口（和课件并排时）工具条只留状态 / 小窗 / 下课，其余收进「更多」 */
+	/** 「更多」面板开着（麦克风 / 说话人 / 字号 / 底色 / 全屏 / 侧栏） */
 	let more = $state(false);
 	function segKey(e: KeyboardEvent) {
 		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -258,6 +263,82 @@
 		return () => p.stop();
 	});
 	const chapters = $derived(summary?.chapters ?? []);
+
+	// 一些事儿（老师说到的截止 / 考试 / 作业）：课上只亮一个计数，不弹、不闪；点开才处理，不理也行，
+	// 课后页再问一次（docs/design/redesign-20261208/RESEARCH-reminders-20261209.md：打断放到粗断点 = 下课）。
+	// 决定写服务端 duties.json；本机按服务端会话号记一份，刷新 / 课后页不再问已经点过的。
+	let dutyOpen = $state(false);
+	let dutyErr = $state('');
+	let dutyDone = $state<Record<string, DutyAction>>({});
+	const dutyKey = (sid: string) => `cl.duty.${sid}`;
+	$effect(() => {
+		const id = serverId;
+		if (!id) return;
+		try {
+			const raw = JSON.parse(localStorage.getItem(dutyKey(id)) ?? '{}');
+			dutyDone = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+		} catch {
+			dutyDone = {};
+		}
+	});
+	const duties = $derived((summary?.duties ?? []).filter((d) => !dutyDone[d.id]));
+	/** 全处理完了，浮层自己收起（不用 effect 去改 dutyOpen） */
+	const dutyShow = $derived(dutyOpen && duties.length > 0);
+	async function decideDuty(d: SummaryDuty, action: DutyAction) {
+		const id = serverId;
+		if (!id) return;
+		dutyDone = { ...dutyDone, [d.id]: action };
+		// 处理完最后一条就收起；之后新来的只亮计数，不会自己弹开
+		if (duties.length === 0) dutyOpen = false;
+		try {
+			await putDutyDecision(id, d.id, action);
+			dutyErr = '';
+			try {
+				localStorage.setItem(dutyKey(id), JSON.stringify(dutyDone));
+			} catch {
+				/* 本机记不住也行：服务端已经存了 */
+			}
+		} catch {
+			const rest = { ...dutyDone };
+			delete rest[d.id];
+			dutyDone = rest;
+			dutyErr = '没存上，网络好了再点一次';
+			dutyOpen = true; // 刚点的那条回来了，浮层留着让人看见为什么
+		}
+	}
+
+	// 课前回顾：有课名按课名找上一节；没课名按上课时间猜（同星期几、同时段、这门课已上过 ≥2 节），
+	// 猜不出就不显示 —— 猜错比不猜更伤（RESEARCH-reminders-20261209 #7）。只在字幕出来前占舞台，
+	// 第一句出来就让位（整块换成字幕，不做淡出，免得和字幕的 FLIP 叠在一起），之后在侧栏「实时总结」顶上能再打开。
+	let recap = $state<{ card: RecapCard; date: string; guessed: boolean } | null>(null);
+	let recapNo = $state(false);
+	let recapShown = $state<Record<number, boolean>>({});
+	let recapTried = false;
+	$effect(() => {
+		if ((phase !== 'live' && !devSrv) || recapTried) return;
+		recapTried = true;
+		void loadRecap();
+	});
+	async function loadRecap() {
+		try {
+			let name = courseRaw;
+			let guessed = false;
+			if (!name) {
+				const { sessions } = await api.listSessions({ limit: 50 });
+				const past = sessions.map((x) => ({ course: x.course, started_at: Date.parse(x.created_at) }));
+				name = confidentCourse(scheduleMatches(past, Date.now())) ?? '';
+				guessed = true;
+			}
+			if (!name) return;
+			const hit = await getRecap(name);
+			if (!hit) return;
+			const c = recapCard(hit.recap, { day: new Date().toLocaleDateString('sv-SE') });
+			if (!c.points.length && !c.duties.length && !c.open.length) return;
+			recap = { card: { ...c, course: name }, date: hit.date || c.date, guessed };
+		} catch {
+			/* 回顾是加分项：拿不到就不显示，字幕不受影响 */
+		}
+	}
 	/** 「刚刚更新 / 3 分钟前更新」—— 跟着每秒的计时一起重算 */
 	const sumAge = $derived.by(() => {
 		void elapsed;
@@ -271,7 +352,7 @@
 			: syncView?.phase === 'offline'
 				? '服务器暂时连不上：字幕已存本机，连上后自动补传'
 				: syncView?.phase === 'error'
-					? '同步到服务器出错了：字幕已存本机，下课会自动下载一份'
+					? '同步到服务器失败：字幕已存本机，下课会自动下载一份'
 					: ''
 	);
 	const rowTime = (seq: number) => (arrived.has(seq) ? fmt(arrived.get(seq) ?? 0) : null);
@@ -308,8 +389,9 @@
 		idle = false;
 		clearTimeout(idleTimer);
 		idleTimer = setTimeout(() => {
-			// 有东西聚焦在工具条里（键盘用户）就不藏
-			if (!document.querySelector('.bar :focus-visible')) idle = true;
+			// 有东西聚焦在工具条里（键盘用户）、浮层开着、或状态不对（断线 / 没声音，要让人看见）就不藏
+			if (more || dutyShow || !statusOk || document.querySelector('.dock-in :focus-visible')) return;
+			idle = true;
 		}, 2500);
 	}
 
@@ -501,6 +583,7 @@
 		else if (e.key === '-') setScale(scaleIdx - 1);
 		else if (e.key === 'm' || e.key === 'M') markLatest();
 		else if ((e.key === 'p' || e.key === 'P') && pipSupported) void togglePip();
+		else if (e.key === 'Escape' && (more || dutyOpen)) more = dutyOpen = false;
 		else if (e.key === 'Escape' && !following) stream?.follow();
 		else return;
 		e.preventDefault();
@@ -657,9 +740,54 @@
 </script>
 
 <svelte:head><title>{course} · ClassLive</title></svelte:head>
+
+{#snippet recapBody(big: boolean)}
+	{#if recap}
+		<header class="rc-head">
+			<p class="rc-title">
+				{recap.guessed ? `像是「${recap.card.course}」的下一节` : `「${recap.card.course}」上一节`}{#if big && recap.date}<span class="d">{recap.date}</span>{/if}
+			</p>
+			<button class="pill-btn" type="button" onclick={() => (recapNo = true)}>{recap.guessed ? '不是这门' : '收起'}</button>
+		</header>
+		{#if recap.card.points.length}
+			<p class="rc-hint">先想想这几个是什么，再点开对一下</p>
+			<ul class="rc-points">
+				{#each recap.card.points.slice(0, big ? 3 : 6) as pt, i (i)}
+					<li>
+						<button
+							type="button"
+							class="rc-pt"
+							aria-expanded={!!recapShown[i]}
+							onclick={() => (recapShown = { ...recapShown, [i]: !recapShown[i] })}>{pt.name}</button
+						>
+						{#if recapShown[i] && pt.explain}<p class="rc-ex">{pt.explain}</p>{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if recap.card.duties.length}
+			<p class="rc-sub">快到了</p>
+			<ul class="rc-list">
+				{#each recap.card.duties as x, i (i)}
+					<li>{x.title}{#if x.when}<span class="d">{x.when}</span>{/if}</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if recap.card.open.length}
+			<p class="rc-sub">上节没弄懂</p>
+			<ul class="rc-list">
+				{#each recap.card.open as x, i (i)}<li>{x}</li>{/each}
+			</ul>
+		{/if}
+	{/if}
+{/snippet}
 <svelte:window
 	onkeydown={onKey}
-	onpointerdown={userActive}
+	onpointerdown={(e) => {
+		userActive();
+		// 「更多」/「一些事儿」开着时点外面就收起
+		if ((more || dutyOpen) && !(e.target as HTMLElement | null)?.closest?.('.dock-in')) more = dutyOpen = false;
+	}}
 	onbeforeunload={(e) => {
 		// 上课中关标签页 / 刷新：浏览器弹一句确认。字幕已逐句存好，拦的是「不小心关掉、这节课就断了」
 		// 点了顶上「网页有新版本 → 刷新」的不拦：那是有意的，刷新后会接回这节课（UpdateBar 置的标记）
@@ -678,116 +806,145 @@
 	onfocusin={wake}
 	role="presentation"
 >
-	<header class="bar" class:more-open={more}>
-		<div class="state">
-			<span class="dot" class:on={statusOk} class:warn={!statusOk}></span>
-			<span class="status">{statusText}</span>
-			<span class="course" title={course}>{course}</span>
-			<span class="clock">{clock}</span>
-		</div>
-
-		<div class="tools" role="toolbar" aria-label="上课控制">
-			<div
-				class="seg opt"
-				role="radiogroup"
-				aria-label="显示哪种字幕"
-				tabindex="-1"
-				style:--i={MODES.findIndex((m) => m.id === mode)}
-				onkeydown={segKey}
-			>
-				<span class="seg-thumb" aria-hidden="true"></span>
-				{#each MODES as m (m.id)}
-					<button
-						type="button"
-						role="radio"
-						data-mode={m.id}
-						aria-checked={mode === m.id}
-						tabindex={mode === m.id ? 0 : -1}
-						onclick={() => setMode(m.id)}>{m.label}</button
-					>
-				{/each}
-			</div>
-			{#if phase === 'live' && live}
-				<MicMenu onpick={pickMic} current={micCur} />
-				<span class="tipped opt">
-					<button
-						class="tool"
-						type="button"
-						onclick={toggleDiarize}
-						aria-pressed={diarize}
-						aria-label="区分说话人"
-						aria-describedby="diar-tip"
-					>
-						<svg viewBox="0 0 16 16" aria-hidden="true"
-							><circle cx="5.5" cy="5.5" r="2.2" /><path d="M1.8 13.5a3.7 3.7 0 0 1 7.4 0" /><circle cx="11" cy="6" r="1.8" /><path
-								d="M10.4 10.1a3.1 3.1 0 0 1 3.8 3.4"
-							/></svg
-						>
-					</button>
-					<span class="tip" id="diar-tip" role="tooltip">
-						<b>区分说话人 · {diarize ? '开着' : '关着'}</b>
-						<span>开了会在换人说话时标出 A / B。</span>
-						<span>可能会随机生成一些词语，平时建议关闭，按需开启。</span>
-						<span>点一下就切，识别会重连一下（约 1 秒）。</span>
-					</span>
-				</span>
-			{/if}
-			{#if pipSupported}
-				<button class="tool wide" type="button" onclick={togglePip} aria-pressed={!!pipWin}>
-					<svg viewBox="0 0 16 16" aria-hidden="true"
-						><rect x="1.5" y="3" width="13" height="10" rx="2" /><rect x="8" y="8" width="5" height="3.5" rx="1" class="fill" /></svg
-					>
-					<span>{pipWin ? '收回小窗' : '置顶小窗'}</span>
-				</button>
-			{/if}
-			<div class="group opt">
-				<button class="tool" type="button" onclick={() => setScale(scaleIdx - 1)} disabled={scaleIdx === 0} aria-label="字小一点" title="字小一点（−）">
-					<span class="a sm">A</span>
-				</button>
+	<!-- 控制条在底部正中（开课胶囊原地变成它，view-transition-name: dock）：电平条 + 计时 | 字幕 | 小窗 | 更多 | 下课。
+	     不常用的（麦克风、说话人、字号、底色、全屏、侧栏）收进「更多」，从控制条上方弹出 -->
+	<div class="dock-wrap">
+		<div class="dock-in">
+			{#if duties.length}
+				<div class="duty">
 				<button
-					class="tool"
+					class="duty-chip"
 					type="button"
-					onclick={() => setScale(scaleIdx + 1)}
-					disabled={scaleIdx === SCALES.length - 1}
-					aria-label="字大一点"
-					title="字大一点（+）"
+					onclick={() => {
+						dutyOpen = !dutyShow;
+						more = false;
+					}}
+					aria-expanded={dutyShow}
+					aria-controls="duty-panel"
+					title="老师说到的截止和安排"
 				>
-					<span class="a">A</span>
+					一些事儿<span class="n">{duties.length}</span>
+				</button>
+			{#if dutyShow}
+				<div class="more-panel duty-panel" id="duty-panel" role="group" aria-label="一些事儿">
+					<p class="mp-course">老师说到的截止和安排。是听出来的，记下前看一眼原话</p>
+					<ul class="duty-list">
+						{#each duties as d (d.id)}
+							{@const when = dutyWhen(d)}
+							<li>
+								<p class="d-title">{#if d.type}<span class="d-type">{d.type}</span>{/if}{d.title || d.quote}</p>
+								{#if when}<p class="d-when">{when}</p>{/if}
+								{#if d.quote && d.title}<p class="d-quote" lang="en">{d.quote}</p>{/if}
+								<span class="d-act">
+									<button class="pill-btn" type="button" onclick={() => void decideDuty(d, 'ignore')}>忽略</button>
+									<button class="pill-btn keep" type="button" onclick={() => void decideDuty(d, 'keep')}>记下</button>
+								</span>
+							</li>
+						{/each}
+					</ul>
+					{#if dutyErr}<p class="d-err" role="status">{dutyErr}</p>{/if}
+				</div>
+			{/if}
+				</div>
+			{/if}
+			{#if more}
+				<div class="more-panel" id="more-panel" role="group" aria-label="更多设置">
+					<p class="mp-course" title={course}>{course}</p>
+					{#if phase === 'live' && live}
+						<div class="mp-row">
+							<span>麦克风</span>
+							<MicMenu onpick={pickMic} current={micCur} compact={false} />
+						</div>
+						<div class="mp-row">
+							<span>区分说话人<small>换人说话时标出 A / B。偶尔会多出几个词，平时建议关；切换时识别重连约 1 秒。</small></span>
+							<button class="pill-btn" type="button" role="switch" aria-checked={diarize} onclick={toggleDiarize}>{diarize ? '开着' : '关着'}</button>
+						</div>
+					{/if}
+					<div class="mp-row">
+						<span>字号</span>
+						<span class="group">
+							<button class="tool" type="button" onclick={() => setScale(scaleIdx - 1)} disabled={scaleIdx === 0} aria-label="字小一点" title="字小一点（−）">
+								<span class="a sm">A</span>
+							</button>
+							<button
+								class="tool"
+								type="button"
+								onclick={() => setScale(scaleIdx + 1)}
+								disabled={scaleIdx === SCALES.length - 1}
+								aria-label="字大一点"
+								title="字大一点（+）"
+							>
+								<span class="a">A</span>
+							</button>
+						</span>
+					</div>
+					<div class="mp-row">
+						<span>字幕底色</span>
+						<button class="pill-btn" type="button" onclick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '深色' : '亮色'}</button>
+					</div>
+					<div class="mp-row">
+						<span>全屏<small>快捷键 F</small></span>
+						<button class="pill-btn" type="button" role="switch" aria-checked={full} onclick={toggleFull}>{full ? '开着' : '关着'}</button>
+					</div>
+					<div class="mp-row rail-row">
+						<span>侧栏<small>实时总结和没听懂</small></span>
+						<button class="pill-btn" type="button" role="switch" aria-checked={rail} onclick={toggleRail}>{rail ? '开着' : '关着'}</button>
+					</div>
+				</div>
+			{/if}
+
+			<div class="bar dock" role="toolbar" aria-label="上课控制">
+				<span class="meter" class:warn={!statusOk} title={statusText}>
+					<LevelBars level={phase === 'live' && sess ? sess.level : null} />
+					{#if !statusOk}<span class="status">{statusText}</span>{/if}
+					<span class="clock">{clock}</span>
+					<span class="sr" role="status">{statusText}</span>
+				</span>
+				<span class="sep" aria-hidden="true"></span>
+				<div
+					class="seg"
+					role="radiogroup"
+					aria-label="显示哪种字幕"
+					tabindex="-1"
+					style:--i={MODES.findIndex((m) => m.id === mode)}
+					onkeydown={segKey}
+				>
+					<span class="seg-thumb" aria-hidden="true"></span>
+					{#each MODES as m (m.id)}
+						<button
+							type="button"
+							role="radio"
+							data-mode={m.id}
+							aria-checked={mode === m.id}
+							tabindex={mode === m.id ? 0 : -1}
+							onclick={() => setMode(m.id)}>{m.label}</button
+						>
+					{/each}
+				</div>
+				<span class="sep" aria-hidden="true"></span>
+				{#if pipSupported}
+					<button class="tool wide" type="button" onclick={togglePip} aria-pressed={!!pipWin} title="置顶小窗（P）">
+						<span>{pipWin ? '收回小窗' : '置顶小窗'}</span>
+					</button>
+				{/if}
+				<button
+					class="tool wide"
+					type="button"
+					onclick={() => {
+						more = !more;
+						dutyOpen = false;
+					}}
+					aria-expanded={more}
+					aria-controls="more-panel"
+				>
+					<span>更多</span>
+				</button>
+				<button class="end" type="button" onclick={() => void endClass()}>
+					{ending ? '正在收尾…' : '下课'}
 				</button>
 			</div>
-			<button
-				class="tool opt"
-				type="button"
-				onclick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-				aria-label={theme === 'dark' ? '换成亮色' : '换成深色'}
-				title={theme === 'dark' ? '换成亮色' : '换成深色'}
-			>
-				{#if theme === 'dark'}
-					<svg viewBox="0 0 16 16" aria-hidden="true"
-						><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" /></svg
-					>
-				{:else}
-					<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z" /></svg>
-				{/if}
-			</button>
-			<button class="tool opt" type="button" onclick={toggleFull} aria-pressed={full} aria-label={full ? '退出全屏' : '全屏'} title={full ? '退出全屏（F）' : '全屏（F）'}>
-				{#if full}
-					<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4" /></svg>
-				{:else}
-					<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" /></svg>
-				{/if}
-			</button>
-			<button class="tool opt rail-btn" type="button" onclick={toggleRail} aria-pressed={rail} aria-label={rail ? '收起侧栏' : '展开侧栏'} title={rail ? '收起侧栏' : '展开侧栏'}>
-				<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg>
-			</button>
-			<button class="tool more-btn" type="button" onclick={() => (more = !more)} aria-expanded={more} aria-label="更多设置" title="更多设置">
-				<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="0.6" /><circle cx="8" cy="8" r="0.6" /><circle cx="12.5" cy="8" r="0.6" /></svg>
-			</button>
-			<button class="end" type="button" onclick={() => void endClass()}>
-				{ending ? '正在收尾…' : '下课'}
-			</button>
 		</div>
-	</header>
+	</div>
 
 	<!-- 下课问要不要笔记：挂在 .stage 外面（.stage > * 的 margin / max-width 会把居中的弹窗顶到左上） -->
 	{#if endAsk}
@@ -797,7 +954,7 @@
 	<main class="stage">
 		{#if phase === 'live' && (liveError || (sess?.status === 'error' && rows.length === 0))}
 			<div class="empty">
-				<p class="big">{liveError ? '这节课没开成' : '出错了'}</p>
+				<p class="big">{liveError ? '这节课没开成' : '这节课断了'}</p>
 				<p class="small">{liveError || sess?.message}</p>
 				<button class="soft" type="button" onclick={() => goto('/')}>回开课页（可换通行码）</button>
 			</div>
@@ -822,6 +979,9 @@
 				{:else}
 					<p class="big">正在准备识别核心…</p>
 					<p class="small">第一次要下载约 13 MB，之后浏览器会记住。</p>
+				{/if}
+				{#if recap && !recapNo}
+					<section class="recap" aria-label="上节回顾">{@render recapBody(true)}</section>
 				{/if}
 			</div>
 		{:else if phase === 'demo' || phase === 'live'}
@@ -866,6 +1026,10 @@
 				{#if phase === 'listening'}
 					<p class="big">正在听，等老师开口…</p>
 					<p class="small">说完一句稍等一下。</p>
+					<!-- 设计稿预览（?state=listening&srv=…，只在 dev）：课前回顾长什么样 -->
+					{#if recap && !recapNo}
+						<section class="recap" aria-label="上节回顾">{@render recapBody(true)}</section>
+					{/if}
 				{:else if phase === 'nomic'}
 					<p class="big">6 秒没听到声音</p>
 					<p class="small">检查麦克风有没有选对、被静音。</p>
@@ -912,6 +1076,12 @@
 			</div>
 
 			<div class="summary" id="rail-sum" role="tabpanel" aria-labelledby="tab-sum" hidden={railTab !== 'sum'}>
+				{#if recap && !recapNo && (rows.length > 0 || src.draftEn)}
+					<details class="recap-mini">
+						<summary>上节回顾{#if recap.date}<span class="d">{recap.date}</span>{/if}</summary>
+						{@render recapBody(false)}
+					</details>
+				{/if}
 				{#if !sumOn}
 					<p class="hint">示例回放没有实时总结。真上课时，这里每讲完一个话题就多一章：标题、这一章讲了什么、要点。</p>
 				{:else if chapters.length === 0}
@@ -975,22 +1145,16 @@
 		position: relative;
 		height: 100dvh;
 		overflow: hidden;
-		background:
-			radial-gradient(120% 70% at 50% 115%, var(--room-glow), transparent 60%),
-			var(--glass-ground);
+		background: var(--glass-ground);
 		color: var(--on-glass);
 		font-family: var(--cl-font);
 		-webkit-font-smoothing: antialiased;
-		--room-glow: oklch(0.28 0.012 60);
 		/* 整屏字幕的基准字号随屏幕宽度走：1440 宽约 19px，2560 宽约 25px，再乘 A−/A+ 的倍数 */
 		--cap-base: clamp(16px, 0.55vw + 11px, 26px);
 		--z: calc(var(--cap-base) * var(--cap-scale));
 		transition:
 			background-color var(--move) var(--ease),
 			color var(--move) var(--ease);
-	}
-	.room[data-cap='light'] {
-		--room-glow: oklch(0.93 0.008 80);
 	}
 	.room.idle {
 		cursor: none;
@@ -1002,81 +1166,383 @@
 		background: oklch(0.2 0.01 60 / 0.14);
 	}
 
-	/* 工具条浮在字幕上方，不占字幕的高度 */
-	.bar {
+	/* 控制条：底部正中的一条胶囊，浮在字幕上面；人不动 2.5 秒就淡出，动一下回来 */
+	.dock-wrap {
 		position: absolute;
-		inset: 0 0 auto;
-		z-index: 1;
+		left: 0;
+		right: 0;
+		bottom: clamp(16px, 3.2vh, 32px);
+		z-index: 2;
 		display: flex;
-		flex-wrap: wrap;
+		justify-content: center;
+		padding: 0 16px;
+		pointer-events: none;
+		transition: right var(--move) var(--ease);
+	}
+	.with-rail .dock-wrap {
+		right: var(--rail-w);
+	}
+	/* 隐去的是控制条本身；「一些事儿」有没处理的就留在原位、变淡（像播放器的锁：有事就常驻） */
+	.idle .dock {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+	.idle .dock,
+	.idle .dock * {
+		pointer-events: none;
+	}
+	.idle .duty-chip {
+		opacity: 0.55;
+	}
+	.room {
+		--dock-shadow: 0 12px 40px oklch(0 0 0 / 0.35);
+	}
+	.room[data-cap='light'] {
+		--dock-shadow: 0 10px 30px oklch(0.3 0.01 60 / 0.12);
+	}
+	.dock-in {
+		position: relative;
+		max-width: 100%;
+		pointer-events: auto;
+	}
+	.dock {
+		view-transition-name: dock;
+		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 10px 16px;
-		padding: 14px clamp(16px, 3vw, 32px) 28px;
-		background: linear-gradient(to bottom, var(--glass-ground) 40%, transparent);
+		gap: 4px;
+		height: 56px;
+		box-sizing: border-box;
+		padding: 0 7px 0 18px;
+		border-radius: var(--radius-pill);
+		border: 1px solid var(--glass-line);
+		background: color-mix(in oklch, var(--glass-ground), var(--on-glass) 5%);
+		box-shadow: var(--dock-shadow);
+		font-size: var(--fs-s);
+		white-space: nowrap;
 		transition:
 			opacity var(--move) var(--ease),
 			transform var(--move) var(--ease);
 	}
-	.idle .bar {
-		opacity: 0;
-		transform: translateY(-6px);
-		pointer-events: none;
-	}
-	.state {
-		display: flex;
+	.meter {
+		display: inline-flex;
 		align-items: center;
 		gap: 10px;
-		min-width: 0;
-		flex: 1 1 260px;
-		font-size: var(--fs-s);
+		padding-right: 4px;
+		color: var(--on-glass);
 	}
-	.dot {
-		flex: none;
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: var(--on-glass-3);
-	}
-	.dot.on {
-		background: var(--on-glass);
-		animation: breathe 2.4s var(--ease) infinite;
-	}
-	.dot.warn {
-		background: transparent;
-		box-shadow: inset 0 0 0 1.5px var(--on-glass);
-	}
-	@keyframes breathe {
-		50% {
-			opacity: 0.4;
-		}
+	.meter.warn :global(.bars) {
+		color: var(--on-glass-3);
 	}
 	.status {
-		flex: none;
-		color: var(--on-glass-2);
-	}
-	.course {
-		min-width: 0;
-		padding-left: 10px;
-		border-left: 1px solid var(--glass-line);
+		color: var(--on-glass);
 		font-weight: 600;
+	}
+	.clock {
+		color: var(--on-glass-2);
+		font-variant-numeric: tabular-nums;
+	}
+	.sr {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.sep {
+		flex: none;
+		width: 1px;
+		height: 22px;
+		margin: 0 6px;
+		background: var(--glass-line);
+	}
+
+	/* 「更多」：从控制条右上方弹出的一张卡，一行一项 */
+	.more-panel {
+		position: absolute;
+		right: 0;
+		bottom: calc(100% + 10px);
+		width: min(340px, calc(100vw - 32px));
+		box-sizing: border-box;
+		display: grid;
+		padding: 8px 16px;
+		border-radius: var(--radius-m, 16px);
+		border: 1px solid var(--glass-line);
+		background: color-mix(in oklch, var(--glass-ground), var(--on-glass) 6%);
+		box-shadow: var(--dock-shadow);
+		font-size: var(--fs-s);
+		transform-origin: 100% 100%;
+		animation: panel-in var(--spring-open-dur) var(--spring-open) both;
+	}
+	@keyframes panel-in {
+		from {
+			opacity: 0;
+			transform: translateY(8px) scale(0.97);
+		}
+	}
+
+	/* 一些事儿：控制条左边一颗小胶囊，只报数。出现时慢慢淡入，不位移、不闪（外围提示，不抢字幕的眼睛） */
+	/* 胶囊和它的浮层一起挂在控制条左边：浮层从胶囊正上方长出来 */
+	.duty {
+		position: absolute;
+		right: calc(100% + 10px);
+		bottom: 8px;
+	}
+	.duty-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		height: 40px;
+		padding: 0 8px 0 16px;
+		border: 1px solid var(--glass-line);
+		border-radius: var(--radius-pill);
+		background: color-mix(in oklch, var(--glass-ground), var(--on-glass) 5%);
+		box-shadow: var(--dock-shadow);
+		color: var(--on-glass);
+		font-size: var(--fs-s);
+		white-space: nowrap;
+		cursor: pointer;
+		animation: chip-in 400ms ease-out both;
+		transition:
+			opacity var(--move) var(--ease),
+			background-color var(--fast) var(--ease);
+	}
+	.duty-chip:hover,
+	.duty-chip[aria-expanded='true'] {
+		background: color-mix(in oklch, var(--glass-ground), var(--on-glass) 10%);
+		opacity: 1;
+	}
+	.duty-chip:focus-visible {
+		outline: 2px solid var(--on-glass);
+		outline-offset: 2px;
+	}
+	.duty-chip .n {
+		min-width: 24px;
+		height: 24px;
+		border-radius: var(--radius-pill);
+		background: var(--glass-raise);
+		font-size: var(--fs-xs);
+		line-height: 24px;
+		text-align: center;
+		font-variant-numeric: tabular-nums;
+	}
+	@keyframes chip-in {
+		from {
+			opacity: 0;
+		}
+	}
+	.duty-panel {
+		right: auto;
+		left: 0;
+		width: min(380px, calc(100vw - 32px));
+		max-height: min(60vh, 520px);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		transform-origin: 0 100%;
+	}
+	.duty-list {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.duty-list li {
+		display: grid;
+		gap: 4px;
+		padding: 12px 0;
+		border-top: 1px solid var(--glass-line);
+	}
+	.d-title {
+		margin: 0;
+		color: var(--on-glass);
+		line-height: 1.5;
+	}
+	.d-type {
+		margin-right: 8px;
+		color: var(--on-glass-2);
+		font-size: var(--fs-xs);
+	}
+	.d-when,
+	.d-quote,
+	.d-err {
+		margin: 0;
+		color: var(--on-glass-2);
+		font-size: var(--fs-xs);
+		line-height: 1.5;
+	}
+	.d-quote {
+		color: var(--on-glass-3);
+	}
+	.d-err {
+		padding: 8px 0 4px;
+		color: var(--on-glass);
+	}
+	.d-act {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-top: 6px;
+	}
+	.pill-btn.keep {
+		border-color: transparent;
+		background: var(--on-glass);
+		color: var(--glass-ground);
+	}
+	.pill-btn.keep:hover {
+		background: var(--on-glass-2);
+		color: var(--glass-ground);
+	}
+
+	/* 课前回顾：字幕出来前占舞台顶上（状态那行留在底部、第一句字幕出现的位置不变） */
+	.recap {
+		order: -1;
+		margin-bottom: auto;
+		max-width: 34em;
+		padding-top: 4px;
+		font-size: var(--fs-s);
+		color: var(--on-glass);
+	}
+	.rc-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+	}
+	.rc-title {
+		margin: 0;
+		font-size: var(--fs-m);
+		font-weight: 600;
+		line-height: 1.4;
+	}
+	.rc-title .d,
+	.rc-list .d,
+	.recap-mini summary .d {
+		margin-left: 10px;
+		color: var(--on-glass-3);
+		font-size: var(--fs-xs);
+		font-weight: 400;
+		font-variant-numeric: tabular-nums;
+	}
+	.rc-hint,
+	.rc-sub {
+		margin: 16px 0 6px;
+		color: var(--on-glass-3);
+		font-size: var(--fs-xs);
+	}
+	.rc-points,
+	.rc-list {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 4px;
+	}
+	.rc-pt {
+		padding: 6px 0;
+		border: 0;
+		background: none;
+		color: var(--on-glass);
+		font: inherit;
+		text-align: left;
+		text-decoration: underline dotted var(--on-glass-3);
+		text-underline-offset: 4px;
+		cursor: pointer;
+	}
+	.rc-pt[aria-expanded='true'] {
+		text-decoration: none;
+	}
+	.rc-pt:focus-visible {
+		outline: 2px solid var(--on-glass);
+		outline-offset: 2px;
+		border-radius: 4px;
+	}
+	.rc-ex {
+		margin: 0 0 6px;
+		color: var(--on-glass-2);
+		font-size: var(--fs-xs);
+		line-height: 1.6;
+	}
+	.rc-list li {
+		color: var(--on-glass-2);
+		line-height: 1.5;
+	}
+	.recap-mini {
+		flex: none;
+		margin: 0 0 12px;
+		padding: 0 0 12px;
+		border-bottom: 1px solid var(--glass-line);
+		font-size: var(--fs-s);
+	}
+	.recap-mini summary {
+		color: var(--on-glass-2);
+		cursor: pointer;
+	}
+	.recap-mini .rc-head {
+		margin-top: 10px;
+	}
+	.recap-mini .rc-title {
+		font-size: var(--fs-s);
+	}
+	.mp-course {
+		margin: 6px 0 4px;
+		color: var(--on-glass-2);
+		font-size: var(--fs-xs);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.clock {
-		flex: none;
-		color: var(--on-glass-3);
-		font-variant-numeric: tabular-nums;
-	}
-
-	.tools {
+	.mp-row {
 		display: flex;
 		align-items: center;
-		gap: 4px;
-		flex: none;
-		margin-left: auto;
+		justify-content: space-between;
+		gap: 16px;
+		min-height: 48px;
+		padding: 6px 0;
+		border-top: 1px solid var(--glass-line);
+		color: var(--on-glass);
 	}
+	.mp-row > span:first-child {
+		display: grid;
+		gap: 3px;
+	}
+	.mp-row small {
+		color: var(--on-glass-2);
+		font-size: var(--fs-xs);
+		line-height: 1.5;
+	}
+	.pill-btn {
+		flex: none;
+		min-width: 56px;
+		height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--glass-line);
+		border-radius: var(--radius-pill);
+		background: transparent;
+		color: var(--on-glass-2);
+		font-size: var(--fs-xs);
+		cursor: pointer;
+		transition:
+			background-color var(--fast) var(--ease),
+			color var(--fast) var(--ease);
+	}
+	.pill-btn:hover,
+	.pill-btn[aria-checked='true'] {
+		background: var(--glass-hover);
+		color: var(--on-glass);
+	}
+	/* 「更多」里的换麦克风：按钮缩到一行高，菜单靠右往上开（默认靠左会伸出面板） */
+	.mp-row :global(.mic .soft) {
+		height: 32px;
+		font-size: var(--fs-xs);
+	}
+	.mp-row :global(.mic:has(.soft) .menu) {
+		left: auto;
+		right: 0;
+	}
+	.pill-btn:focus-visible {
+		outline: 2px solid var(--on-glass);
+		outline-offset: 2px;
+	}
+
 	.group {
 		display: flex;
 	}
@@ -1093,7 +1559,7 @@
 		gap: 7px;
 		padding: 0 8px;
 		border: 0;
-		border-radius: var(--radius-s);
+		border-radius: var(--radius-pill);
 		background: transparent;
 		color: var(--on-glass-2);
 		font-size: var(--fs-s);
@@ -1104,7 +1570,8 @@
 			transform var(--fast) var(--ease);
 	}
 	.tool.wide {
-		padding: 0 12px;
+		height: 42px;
+		padding: 0 14px;
 	}
 	.tool:hover:not(:disabled) {
 		background: var(--glass-hover);
@@ -1137,10 +1604,6 @@
 		stroke-linecap: round;
 		stroke-linejoin: round;
 	}
-	svg .fill {
-		fill: currentColor;
-		stroke: none;
-	}
 	.a {
 		font: 600 var(--fs-m) / 1 var(--cl-font);
 	}
@@ -1148,11 +1611,11 @@
 		font-size: var(--fs-xs);
 	}
 	.end {
-		margin-left: 8px;
-		height: 34px;
-		padding: 0 16px;
+		margin-left: 6px;
+		height: 42px;
+		padding: 0 22px;
 		border: 0;
-		border-radius: var(--radius-s);
+		border-radius: var(--radius-pill);
 		background: var(--on-glass);
 		color: var(--glass-ground);
 		font-size: var(--fs-s);
@@ -1176,7 +1639,7 @@
 		inset: 0;
 		transition: right var(--move) var(--ease);
 		box-sizing: border-box;
-		padding: clamp(72px, 10vh, 120px) clamp(20px, 7vw, 140px) clamp(28px, 9vh, 96px);
+		padding: clamp(40px, 6vh, 72px) clamp(20px, 7vw, 140px) clamp(104px, 15vh, 144px);
 	}
 	.stage > :global(*) {
 		max-width: min(1320px, calc(var(--z) * 34));
@@ -1192,7 +1655,6 @@
 		position: relative;
 		display: grid;
 		grid-template-columns: repeat(3, 1fr);
-		margin-right: 6px;
 		padding: 3px;
 		border-radius: var(--radius-pill);
 		box-shadow: inset 0 0 0 1px var(--glass-line);
@@ -1200,12 +1662,12 @@
 	.seg button {
 		position: relative;
 		z-index: 1;
-		height: 28px;
-		padding: 0 12px;
+		height: 34px;
+		padding: 0 14px;
 		border: 0;
 		background: none;
 		color: var(--on-glass-2);
-		font-size: var(--fs-xs);
+		font-size: var(--fs-s);
 		cursor: pointer;
 		transition: color var(--fast) var(--ease);
 	}
@@ -1241,7 +1703,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 28px;
-		padding: 76px 22px 22px;
+		padding: 32px 22px 22px;
 		border-left: 1px solid var(--glass-line);
 		background: var(--rail-bg);
 		font-size: var(--fs-s);
@@ -1473,15 +1935,6 @@
 		font-weight: 600;
 		max-width: min(90vw, 640px);
 	}
-	/* 提醒不用颜色：空心圆点 + 字重 */
-	.banner::before {
-		content: '';
-		flex: none;
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		box-shadow: inset 0 0 0 1.5px currentColor;
-	}
 	.saved {
 		flex: none;
 		margin: -12px 0 0;
@@ -1517,118 +1970,61 @@
 		height: 38px;
 		padding: 0 16px;
 		border: 1px solid var(--glass-line);
-		border-radius: var(--radius-s);
+		border-radius: var(--radius-pill);
 		background: var(--glass-hover);
 		font-size: var(--fs-s);
 		cursor: pointer;
 	}
-	.more-btn {
-		display: none;
-	}
-	/* 悬停 / 键盘聚焦时的说明卡（原生 title 要等一秒多、还写不下三行）：同工具条的毛玻璃 */
-	.tipped {
-		position: relative;
-		display: inline-flex;
-	}
-	.tip {
-		position: absolute;
-		top: calc(100% + 10px);
-		left: 50%;
-		z-index: 30;
-		width: max-content;
-		max-width: 264px;
-		padding: 10px 12px;
-		border: 1px solid var(--glass-line);
-		border-radius: var(--radius-s);
-		background: color-mix(in oklch, var(--glass-ground) 96%, transparent);
-		-webkit-backdrop-filter: var(--glass-blur);
-		backdrop-filter: var(--glass-blur);
-		box-shadow: var(--glass-shadow);
-		color: var(--on-glass-2);
-		font-size: var(--fs-xs);
-		line-height: 1.6;
-		text-align: left;
-		pointer-events: none;
-		opacity: 0;
-		visibility: hidden;
-		transform: translate(-50%, -3px);
-		transition:
-			opacity var(--fast) var(--ease),
-			transform var(--fast) var(--ease),
-			visibility 0s linear var(--fast);
-	}
-	.tip b {
-		display: block;
-		margin-bottom: 4px;
-		color: var(--on-glass);
-		font-weight: 600;
-	}
-	.tip span {
-		display: block;
-	}
-	.tipped:hover .tip,
-	.tipped:has(:focus-visible) .tip {
-		opacity: 1;
-		visibility: visible;
-		transform: translate(-50%, 0);
-		transition-delay: 120ms, 120ms, 0s;
-	}
-
-	@media (max-width: 1100px) {
-		.tool.wide span {
-			display: none;
-		}
-	}
 	@media (max-width: 860px) {
-		.with-rail .stage {
+		.with-rail .stage,
+		.with-rail .dock-wrap {
 			right: 0;
 		}
 		.rail,
-		.rail-btn {
+		.rail-row {
+			display: none;
+		}
+	}
+	/* 窄窗口（和课件并排时）：控制条铺满底部，计时和分隔线让位 */
+	@media (max-width: 620px) {
+		.dock-wrap {
+			padding: 0 10px;
+		}
+		/* 控制条铺满了：胶囊挪到屏幕右上角（那里是淡出去的旧字幕，不挡最新一句）；浮层往下开 */
+		.duty {
+			position: fixed;
+			top: max(12px, env(safe-area-inset-top));
+			right: 12px;
+			bottom: auto;
+		}
+		.duty .duty-panel {
+			top: calc(100% + 10px);
+			bottom: auto;
+			left: auto;
+			right: 0;
+			transform-origin: 100% 0;
+		}
+		.room:has(.duty) .recap {
+			padding-top: 48px;
+		}
+		.clock,
+		.sep {
 			display: none;
 		}
 		.seg button {
 			padding: 0 9px;
 		}
-	}
-	/* 窄窗口：一行放得下状态 / 小窗 / 下课；其余点「更多」才出来，出来时工具条换行 */
-	@media (max-width: 720px) {
-		.bar {
-			padding-bottom: 18px;
+		.tool.wide {
+			padding: 0 10px;
 		}
-		.state {
-			flex-basis: 0;
-		}
-		.course,
-		.clock {
-			display: none;
-		}
-		.opt {
-			display: none;
-		}
-		.rail-btn {
-			display: none !important;
-		}
-		.more-open .opt:not(.rail-btn) {
-			display: flex;
-		}
-		.more-btn {
-			display: inline-flex;
-		}
-		.more-open .tools {
-			flex-wrap: wrap;
-			justify-content: flex-end;
-		}
-		.stage {
-			padding-top: 64px;
+		.end {
+			padding: 0 16px;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.dot.on {
+		.more-panel,
+		.duty-chip {
 			animation: none;
-		}
-		.tip {
-			transition: none;
 		}
 	}
 </style>

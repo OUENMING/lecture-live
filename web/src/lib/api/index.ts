@@ -39,6 +39,7 @@ export {
 	getNote,
 	type ArtifactOptions,
 	type LiveSummary,
+	type SummaryDuty,
 	type SummaryChapter
 } from './web-artifacts';
 import { getSummary, getNote } from './web-artifacts';

@@ -1,0 +1,399 @@
+<script lang="ts">
+	// 开课台（存了通行码的人打开首页看到的）：左边是上节停在哪（要点先自测、点开看解释）+ 开课胶囊，
+	// 右边是接下来的事儿和最近的笔记。数据只读：listSessions + getRecap；拿不到就各自显示空态 / 出错，不挡开课。
+	// 规则（猜课、小字、过滤）全在 desk.ts，这里只排版。版式照 docs/design/redesign-20261208/a3-desk.png。
+	import { onMount, untrack, type Snippet } from 'svelte';
+	import { api } from '#lib/api/index.ts';
+	import { getRecap, type RecapData } from '#lib/api/web-duties.ts';
+	import { card as recapCard } from '#lib/recap/card.ts';
+	import {
+		dayLabel,
+		deskDuties,
+		guessCourse,
+		recapCourse,
+		recapLabel,
+		recentNotes,
+		type DeskSession,
+		type Guess
+	} from './desk.ts';
+
+	let {
+		course = '',
+		onguess,
+		children
+	}: { course?: string; onguess?: (g: Guess | null) => void; children: Snippet } = $props();
+
+	let guess = $state<Guess | null>(null);
+
+	let sessions = $state<DeskSession[] | null>(null);
+	let listErr = $state(false);
+	const today = new Date().toLocaleDateString('sv-SE');
+
+	onMount(() => {
+		api
+			.listSessions({ limit: 50 })
+			.then((r) => {
+				sessions = r.sessions;
+				guess = guessCourse(r.sessions, Date.now());
+				onguess?.(guess);
+			})
+			.catch(() => {
+				listErr = true;
+				sessions = [];
+			});
+	});
+
+	// 只有敲的是上过的课名才换回顾（边敲边换会一直闪）；敲了新课名就留着猜到的那门
+	const known = $derived(new Map((sessions ?? []).map((s) => [s.course.trim().toLowerCase(), s.course.trim()])));
+	const chosen = $derived(known.get(course.trim().toLowerCase()) ?? '');
+	const target = $derived(sessions ? recapCourse(chosen, guess, sessions) : null);
+	const sure = $derived(!!chosen || (!!guess && target === guess.course));
+
+	// 每门课只拿一次：undefined = 还没要，'loading' = 在拿，'none' = 这门还没有回顾
+	type Hit = { data: RecapData; date: string } | 'loading' | 'none' | 'error';
+	let hits = $state<Record<string, Hit>>({});
+	$effect(() => {
+		const c = target;
+		if (!c || untrack(() => hits[c])) return;
+		hits[c] = 'loading';
+		getRecap(c)
+			.then((h) => (hits[c] = h ? { data: h.recap, date: h.date } : 'none'))
+			.catch(() => (hits[c] = 'error'));
+	});
+	const hit = $derived(target ? hits[target] : undefined);
+	const loading = $derived(sessions === null || hit === 'loading' || (!!target && hit === undefined));
+	const got = $derived(hit && typeof hit === 'object' ? hit : null);
+
+	const rc = $derived(got ? recapCard(got.data, { day: today }) : null);
+	// title：后端加上之前没有（owen-60 12-09 在加）；没有就拿课名当大标题
+	const title = $derived(got ? String(got.data.title ?? '').trim() : '');
+	const when = $derived(got ? dayLabel(Date.parse(got.date || got.data.date || '')) : '');
+	const duties = $derived(got ? deskDuties(got.data.duties, today) : []);
+	const notes = $derived(recentNotes(sessions ?? []));
+	let shown = $state<Record<number, boolean>>({});
+</script>
+
+<div class="desk">
+	<section class="main" aria-label="上一节">
+		{#if loading}
+			<div class="sk" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3 s"></i></div>
+		{:else if hit === 'error' || (listErr && !target)}
+			<p class="lab">没拿到上一节的回顾，网络好了刷新一下。笔记都还在，开课不受影响。</p>
+		{:else if target && rc && (rc.points.length || rc.open.length || title)}
+			<p class="lab">{recapLabel(title ? target : '', when, sure)}</p>
+			<h1 class="last">{title || target}</h1>
+			{#if rc.points.length}
+				<ul class="pts">
+					{#each rc.points.slice(0, 3) as pt, i (pt.name)}
+						<li>
+							<button type="button" class="pt" aria-expanded={!!shown[i]} disabled={!pt.explain} onclick={() => (shown[i] = !shown[i])}
+								>{pt.name}</button
+							>
+							{#if shown[i] && pt.explain}<p class="ex">{pt.explain}</p>{/if}
+						</li>
+					{/each}
+				</ul>
+				<p class="tip">先想想每个是什么意思，再点开对答案。</p>
+			{/if}
+			{#if rc.open.length}
+				<p class="open">你标了 {rc.open.length} 处没听懂：{rc.open.join('；')}</p>
+			{/if}
+		{:else}
+			<h1 class="last quiet">下课后，这里放上一节的要点</h1>
+		{/if}
+		<div class="go">{@render children()}</div>
+	</section>
+
+	<aside class="side">
+		<h2>接下来的事儿</h2>
+		{#if loading}
+			<div class="sk side-sk" aria-hidden="true"><i></i><i></i></div>
+		{:else if hit === 'error'}
+			<p class="empty">没拿到，网络好了刷新一下。</p>
+		{:else if duties.length}
+			<ul class="duties">
+				{#each duties as d (d.title)}
+					<li>
+						<span class="d" class:none={!d.num}>{#if d.num}<b class="num">{d.num}</b>{/if}{d.sub}</span>
+						<p class="h">{d.title}</p>
+						{#if when}<p class="s">{when}课上说的</p>{/if}
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="empty">老师在课上说到截止、考试、换教室，会记在这里。</p>
+		{/if}
+
+		<h2 class="h-notes">最近的笔记<a href="/after">我的课</a></h2>
+		{#if sessions === null}
+			<div class="sk side-sk" aria-hidden="true"><i></i><i></i><i></i></div>
+		{:else if listErr}
+			<p class="empty">没拿到笔记列表，网络好了刷新一下。</p>
+		{:else if notes.length}
+			<ul class="notes">
+				{#each notes as n (n.id)}
+					<li>
+						<a href={`/after?session=${encodeURIComponent(n.id)}`}
+							><span class="nm">{n.course}{#if n.title}<span class="nt">{n.title}</span>{/if}</span><span class="dt num">{n.day}</span></a
+						>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="empty">上完第一节课，笔记会出现在这里。</p>
+		{/if}
+	</aside>
+</div>
+
+<style>
+	.desk {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(280px, 400px);
+		gap: 48px clamp(40px, 6vw, 96px);
+		min-height: calc(100dvh - 72px);
+		padding: clamp(24px, 6vh, 72px) clamp(16px, 4vw, 56px) 32px; /* 左右与 SiteHeader 同一个 clamp */
+		box-sizing: border-box;
+	}
+	.main {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.lab {
+		margin: 0;
+		font-size: var(--fs-s);
+		color: var(--t3);
+		font-variant-numeric: tabular-nums;
+	}
+	.last {
+		margin: 12px 0 0;
+		max-width: 14em;
+		font-size: var(--fs-display);
+		font-weight: 700;
+		line-height: var(--lh-tight);
+		letter-spacing: -0.02em;
+		text-wrap: balance;
+	}
+	.last.quiet {
+		margin-top: 0;
+		font-size: var(--fs-xl);
+		font-weight: 500;
+		color: var(--t3);
+	}
+	.pts {
+		display: grid;
+		gap: 4px;
+		margin: 28px 0 0;
+		padding: 0;
+		list-style: none;
+		max-width: 40em;
+	}
+	.pt {
+		padding: 6px 0;
+		border: 0;
+		background: none;
+		color: var(--t1);
+		font: inherit;
+		font-size: var(--fs-l);
+		font-weight: 500;
+		text-align: left;
+		text-decoration: underline;
+		text-decoration-color: var(--line-2);
+		text-underline-offset: 6px;
+		cursor: pointer;
+	}
+	.pt[aria-expanded='true'],
+	.pt:disabled {
+		text-decoration: none;
+		cursor: default;
+	}
+	.pt:focus-visible {
+		outline: 2px solid var(--t2);
+		outline-offset: 3px;
+		border-radius: 4px;
+	}
+	.ex {
+		margin: 2px 0 10px;
+		font-size: var(--fs-m);
+		line-height: var(--lh-body);
+		color: var(--t2);
+		text-wrap: pretty;
+		animation: show var(--move) var(--ease) backwards;
+	}
+	@keyframes show {
+		from {
+			opacity: 0;
+		}
+	}
+	.tip,
+	.open {
+		margin: 14px 0 0;
+		max-width: 40em;
+		font-size: var(--fs-s);
+		line-height: var(--lh-body);
+		color: var(--t3);
+	}
+	.open {
+		margin-top: 20px;
+		font-size: var(--fs-m);
+		color: var(--t2);
+	}
+	.go {
+		margin-top: auto;
+		padding-top: 40px;
+		max-width: 640px;
+	}
+
+	.side h2 {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		margin: 0 0 6px;
+		font-size: var(--fs-s);
+		font-weight: 500;
+		color: var(--t2);
+	}
+	.side .h-notes {
+		margin-top: 40px;
+	}
+	.side h2 a {
+		color: var(--t3);
+		font-weight: 400;
+		text-decoration: none;
+	}
+	.side h2 a:hover {
+		color: var(--t1);
+	}
+	.side ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.duties li {
+		display: grid;
+		grid-template-columns: 56px minmax(0, 1fr);
+		gap: 2px 14px;
+		padding: 14px 0;
+	}
+	.duties li + li {
+		border-top: 1px solid var(--line);
+	}
+	.d {
+		grid-row: span 2;
+		font-size: var(--fs-xs);
+		line-height: 1.5;
+		color: var(--t3);
+	}
+	.d b {
+		display: block;
+		font-size: 24px;
+		font-weight: 500;
+		line-height: 1.2;
+		color: var(--t1);
+	}
+	.d.none {
+		padding-top: 4px;
+	}
+	.h {
+		margin: 0;
+		font-size: var(--fs-m);
+		font-weight: 500;
+	}
+	.s {
+		margin: 0;
+		font-size: var(--fs-s);
+		color: var(--t3);
+	}
+	.notes a {
+		display: flex;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 10px 0;
+		color: var(--t2);
+		text-decoration: none;
+		font-size: var(--fs-m);
+	}
+	.notes a:hover {
+		color: var(--t1);
+	}
+	.notes a:focus-visible {
+		outline: 2px solid var(--t2);
+		outline-offset: 2px;
+		border-radius: 4px;
+	}
+	.nm {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.nt {
+		margin-left: 8px;
+	}
+	.dt {
+		flex: none;
+		color: var(--t3);
+		font-size: var(--fs-s);
+	}
+	.empty {
+		margin: 8px 0 0;
+		font-size: var(--fs-s);
+		line-height: var(--lh-body);
+		color: var(--t3);
+	}
+
+	/* 骨架：和成品同形（小字一行、大标题一行、两行要点） */
+	.sk {
+		display: grid;
+		gap: 14px;
+	}
+	.sk i {
+		display: block;
+		height: 14px;
+		border-radius: 6px;
+		background: var(--bg-3);
+		animation: pulse 1.6s var(--ease) infinite alternate;
+	}
+	.sk .l1 {
+		width: 220px;
+	}
+	.sk .l2 {
+		width: min(520px, 80%);
+		height: calc(var(--fs-display) * 1.1);
+		margin-bottom: 14px;
+	}
+	.sk .l3 {
+		width: min(420px, 70%);
+		height: 20px;
+	}
+	.sk .l3.s {
+		width: min(320px, 55%);
+	}
+	.side-sk {
+		margin-top: 14px;
+	}
+	.side-sk i {
+		height: 18px;
+	}
+	@keyframes pulse {
+		to {
+			opacity: 0.5;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.sk i,
+		.ex {
+			animation: none;
+		}
+	}
+
+	@media (max-width: 900px) {
+		.desk {
+			grid-template-columns: minmax(0, 1fr);
+			min-height: 0;
+		}
+		.go {
+			margin-top: 0;
+		}
+	}
+</style>

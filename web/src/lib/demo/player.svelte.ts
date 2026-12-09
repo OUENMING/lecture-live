@@ -103,13 +103,39 @@ export class DemoPlayer {
 	}
 }
 
+/** 首页轮播的公开课片段：每次打开随机放一门，不给用户选（Owen 2026-12-08）。
+ *  回放文件不进库（static/demo/ 在 .gitignore 里），发版时随静态资源一起传；新增一门 = 加一行 + 放好文件。 */
+export type DemoClip = {
+	url: string;
+	from: number;
+	to: number;
+	subject: string;
+	course: string;
+	who: string;
+	href: string;
+	license: string;
+};
+export const CLIPS: readonly DemoClip[] = [
+	{
+		url: '/demo/replay.json',
+		from: 8,
+		to: 620,
+		subject: '心理学',
+		course: 'MIT 9.13 The Human Brain',
+		who: 'Nancy Kanwisher',
+		href: 'https://ocw.mit.edu/courses/9-13-the-human-brain-spring-2019/',
+		license: 'CC BY-NC-SA 4.0'
+	}
+];
+export const clip: DemoClip = CLIPS[Math.floor(Math.random() * CLIPS.length)];
+
 /** 门面、上课页、说明页共用一个示例播放器：从门面过渡进上课页时，字幕接着往下走，不重来。 */
-export const demo = new DemoPlayer({ from: 8, to: 620, keep: 80 });
+export const demo = new DemoPlayer({ from: clip.from, to: clip.to, keep: 80 });
 let loading: Promise<void> | null = null;
 export function startDemo(lines = 2): Promise<void> {
 	// 失败不缓存（2026-12-02 审查）：一次断网 / 漏发不该让这一页之后的示例永远起不来；调用方多数不 await，这里吞掉
 	loading ??= demo
-		.load('/demo/replay.json')
+		.load(clip.url)
 		.then(() => demo.prime(lines))
 		.catch(() => {
 			loading = null;

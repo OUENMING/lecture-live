@@ -1,15 +1,19 @@
 <script lang="ts">
-	// 开课页 = 门面。主角是那扇正在出字幕的窗（真课回放，不是样机）；点「开始上课」，这扇窗原地放大成上课界面。
+	// 开课页 = 门面（放映厅，web/DESIGN.md）。主角是一句正在出来的中文（真课回放，不是样机）：没定的字暗，定了变亮。
 	// 开课只要一步：课名和术语都可选（Owen 2026-11-19）。没填课名时术语存成「下一节的草稿」，下课在课后页命名时并进那门课。
 	import { onMount } from 'svelte';
+	import { fly } from 'svelte/transition';
+	import { cubicOut } from 'svelte/easing';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import { goto } from '$app/navigation';
-	import DemoSlides from '#lib/demo/DemoSlides.svelte';
-	import Stream from '#lib/ui/Stream.svelte';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import WhatsNew from '#lib/ui/WhatsNew.svelte';
 	import ReleaseNotes from '#lib/ui/ReleaseNotes.svelte';
+	import Desk from '#lib/desk/Desk.svelte';
+	import type { Guess } from '#lib/desk/desk.ts';
 	import { autoXmas } from '#lib/ui/XmasIntro.svelte';
-	import { demo, startDemo } from '#lib/demo/player.svelte.ts';
+	import { clip } from '#lib/demo/player.svelte.ts';
+	import { Showcase } from '#lib/demo/showcase.svelte.ts';
 	import {
 		browserVerdict,
 		recentCourses,
@@ -40,18 +44,49 @@
 	const stored = $derived((void termsRev, termsText(course.trim())));
 	const terms = $derived(typed ?? stored);
 	let share = $state(true);
-	// 门面回放里点一句 = 标成没听懂（和上课页同一个手势，只在这台电脑这次打开有效）
-	let demoMarked = $state.raw<ReadonlySet<number>>(new Set());
-	function toggleDemoMark(row: { id: number }) {
-		const n = new Set(demoMarked);
-		if (n.has(row.id)) n.delete(row.id);
-		else n.add(row.id);
-		demoMarked = n;
+	// 存了通行码的人（回访）首页换成开课台（Owen 12-08）。只在挂载时定一次：中途点「更换」通行码不把整页换掉
+	let back = $state(false);
+	// 开课台按上课时间猜到的课：课名还空着就先填上（猜不准就不填，DESIGN.md「课前回顾」）
+	let guess = $state<Guess | null>(null);
+	function onGuess(g: Guess | null) {
+		guess = g;
+		if (g && !course.trim()) {
+			course = g.course;
+			typed = null;
+		}
 	}
+	// 首页那句字幕：只放完整句子、一句一句来（选句和节奏在 lib/demo/showcase.ts，Owen 12-08）。
+	// 版面高度固定；逐字 / 逐词各是一个元素，新出来的淡入，最后几个先暗一点再亮；换句时旧句上移淡出、新句从下面浮上来。
+	const sc = new Showcase();
+	const tidy = (t: string) => t.replace(/([，。？！；：、])\s+/g, '$1');
+	const reel = $derived.by(() => {
+		const cur = sc.cur;
+		const words: { k: number; t: string; on: boolean }[] = [];
+		let w = 0;
+		for (const [k, t] of (cur?.en ?? '').split(/(\s+)/).entries()) {
+			if (!/\S/.test(t)) {
+				if (w < sc.words) words.push({ k, t, on: true });
+				continue;
+			}
+			if (w++ >= sc.words) break;
+			words.push({ k, t, on: !sc.typing || w < sc.words });
+		}
+		const zh = tidy(cur?.zh ?? '');
+		const shown = Math.min(zh.length, sc.chars);
+		return {
+			id: sc.n,
+			en: words,
+			zh: [...zh.slice(0, shown)].map((c, k) => ({ k, c, on: !sc.typing || k < shown - 3 })),
+			past: sc.past ? { id: sc.n - 1, zh: tidy(sc.past.zh) } : null
+		};
+	});
+	const rise = () => ({ y: prefersReducedMotion.current ? 0 : 18, duration: prefersReducedMotion.current ? 0 : 350, easing: cubicOut });
+	const leave = () => ({ y: prefersReducedMotion.current ? 0 : -18, duration: prefersReducedMotion.current ? 0 : 200, easing: cubicOut });
+
 	let moreOpen = $state(false);
 	const termCount = $derived(parseTerms(terms).length);
 	const moreSummary = $derived(
-		[course.trim(), termCount ? `${termCount} 个术语` : ''].filter(Boolean).join(' · ') || '可选，下课再填也行'
+		[course.trim(), termCount ? `${termCount} 个术语` : ''].filter(Boolean).join('，') || '可以不填，下课再填也行'
 	);
 	// 从课件生成候选术语（第一次点会下载约 13 MB 的 Python 运行时）
 	let prepBusy = $state(false);
@@ -133,7 +168,9 @@
 		courses = recentCourses().slice(0, 3);
 		needPass = !hasPass();
 		share = shareEnabled();
-		startDemo();
+		back = !needPass && verdict === 'ok';
+		delete document.documentElement.dataset.back; // app.html 里先藏起首页字幕，免得回访的人先看见它闪一下
+		if (!back) void sc.start(prefersReducedMotion.current);
 		autoXmas(); // 圣诞季每天第一次打开门面播一遍（同桌面开课面板）
 		// 术语以云端为准：换电脑、清过浏览器也找得回来（通行码就是账号）
 		if (!needPass) {
@@ -144,6 +181,7 @@
 				})
 				.catch(() => {});
 		}
+		return () => sc.stop();
 	});
 
 	async function copyLink() {
@@ -186,101 +224,14 @@
 </script>
 
 <svelte:head>
-	<title>ClassLive · 英文课，实时看中文</title>
+	<title>ClassLive：英文课，实时看中文</title>
 	<meta name="description" content="老师讲英文，屏幕上实时出中英双语字幕，下课出笔记。" />
 </svelte:head>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="page" ondragenter={onDragEnter} ondragover={onDragOver} ondragleave={onDragLeave} ondrop={onDrop}>
-	<SiteHeader />
-	{#if dragging}
-		<div class="drop" aria-hidden="true">
-			<p>松手，从课件里挑术语</p>
-			<span>PDF / PPTX / DOCX</span>
-		</div>
-	{/if}
-
-	<main class="hero">
-		<header class="lead">
-			<h1><span class="ph">英文课，</span><span class="ph">实时看中文。</span></h1>
-			<p class="lede">叽叽喳喳</p>
-			<p class="sub">老师讲英文，屏幕上一句句出中文。整节课自动存好，下课再看。</p>
-		</header>
-
-		<section class="stage" aria-label="示例：一节英文讲座的实时字幕">
-			<!-- 一块「屏幕」：课件在后面照常放，字幕是浮在上面的磨砂窗 —— 和真上课时一样 -->
-			<div class="screen">
-				<DemoSlides t={demo.pos} />
-				<div class="cap">
-					<div class="cap-top">
-						<span class="dot" class:on={demo.playing}></span>
-						<span>实时字幕</span>
-						<span class="cap-hint">点一句，标成没听懂</span>
-					</div>
-					<div class="cap-body">
-						<Stream rows={demo.rows} draftEn={demo.draftEn} draftZh={demo.draftZh} marked={demoMarked} onmark={toggleDemoMark} />
-					</div>
-				</div>
-			</div>
-			<p class="caption">
-				MIT 9.13 The Human Brain · Nancy Kanwisher ·
-				<a href="https://ocw.mit.edu/courses/9-13-the-human-brain-spring-2019/" target="_blank" rel="noopener">MIT OCW</a> · CC BY-NC-SA 4.0
-			</p>
-		</section>
-
-		<aside class="act">
-			<WhatsNew />
-			<div class="notes"><ReleaseNotes /></div>
-			<div class="go-wrap">
-				{#if verdict === 'mobile'}
-					<div class="notice" role="status">
-						<strong>请在电脑上打开</strong>
-						<p>上课要用电脑上的 Chrome 或 Edge。把链接发到电脑上：</p>
-						<button type="button" class="go" onclick={copyLink}>{copied ? '已复制链接' : '复制链接'}</button>
-					</div>
-				{:else}
-					<form class="start" onsubmit={start} novalidate>
-						{#if needPass}
-							<div class="field">
-								<label for="pass">通行码</label>
-								<input
-									id="pass"
-									name="pass"
-									autocomplete="off"
-									spellcheck="false"
-									placeholder="cl- 开头"
-									aria-describedby="pass-hint"
-									bind:value={pass}
-									disabled={verdict !== 'ok'}
-								/>
-								<p class="hint" id="pass-hint">发你链接的朋友会给你。只填这一次。</p>
-							</div>
-						{/if}
-
-						{#if courses.length}
-							<div class="quick" role="group" aria-label="上过的课：点一下带上那门课的术语">
-								{#each courses as c (c)}
-									<button
-										type="button"
-										class="chip"
-										aria-pressed={course.trim() === c}
-										onclick={() => {
-											course = course.trim() === c ? '' : c;
-											typed = null; // 换成那门课存着的术语（chip 说的「带上那门课的术语」）
-										}}>{c}</button
-									>
-								{/each}
-							</div>
-						{/if}
-
-						<button class="go" type="submit" disabled={verdict !== 'ok' || starting}>
-							{starting ? (needPass ? '正在核对通行码…' : '正在进教室…') : '开始上课'}
-						</button>
-						{#if error}<p class="err" role="alert">{error}</p>{/if}
-
-						<details class="more" bind:open={moreOpen}>
-							<summary>课名和术语<span class="sum-note">{moreSummary}</span></summary>
-							<div class="more-body">
+{#snippet startArea()}
+					{#if moreOpen}
+						<div class="more" id="more">
+							{#if needPass}
 								<div class="field">
 									<label for="course">课名</label>
 									<input
@@ -293,550 +244,622 @@
 										bind:value={course}
 										disabled={verdict !== 'ok'}
 									/>
-									<datalist id="course-list">
-										{#each courses as c (c)}<option value={c}></option>{/each}
-									</datalist>
 								</div>
-								<div class="field">
-									<label for="terms">术语</label>
-									<textarea
-										id="terms"
-										rows="4"
-										spellcheck="false"
-										placeholder={TERMS_PLACEHOLDER}
-										value={terms}
-										oninput={(e) => (typed = e.currentTarget.value)}
-										disabled={verdict !== 'ok'}
-									></textarea>
-									<div class="prep">
-										<button type="button" class="link" onclick={() => fileInput?.click()} disabled={prepBusy || verdict !== 'ok'}>
-											{prepBusy ? '正在生成…' : '从课件生成'}
-										</button>
-										<span class="hint">或把课件拖到这页上 · PDF / PPTX / DOCX</span>
-										<input
-											bind:this={fileInput}
-											class="file"
-											type="file"
-											accept=".pdf,.pptx,.docx"
-											multiple
-											onchange={prepFrom}
-											tabindex="-1"
-											aria-hidden="true"
-										/>
-									</div>
-									{#if prepNote}<p class="hint" role="status">{prepNote}</p>{/if}
-									<label class="share">
-										<input
-											type="checkbox"
-											checked={share}
-											onchange={(e) => {
-												share = e.currentTarget.checked;
-												setShareEnabled(share);
-											}}
-										/>
-										<span>和相近课的同学共享术语</span>
-									</label>
-									<p class="hint">术语跟着通行码存在云端，换电脑也在。</p>
-								</div>
+							{/if}
+							<div class="field">
+								<label for="terms">术语<span class="sum">{moreSummary}</span></label>
+								<textarea
+									id="terms"
+									rows="4"
+									spellcheck="false"
+									placeholder={TERMS_PLACEHOLDER}
+									value={terms}
+									oninput={(e) => (typed = e.currentTarget.value)}
+									disabled={verdict !== 'ok'}
+								></textarea>
 							</div>
-						</details>
+							<div class="prep">
+								<button type="button" class="ghost" onclick={() => fileInput?.click()} disabled={prepBusy || verdict !== 'ok'}>
+									{prepBusy ? '正在生成…' : '从课件生成'}
+								</button>
+								<span class="hint">也可以把 PDF、PPTX、DOCX 拖到这页上</span>
+								<input
+									bind:this={fileInput}
+									class="file"
+									type="file"
+									accept=".pdf,.pptx,.docx"
+									multiple
+									onchange={prepFrom}
+									tabindex="-1"
+									aria-hidden="true"
+								/>
+							</div>
+							{#if prepNote}<p class="hint" role="status">{prepNote}</p>{/if}
+							<label class="share">
+								<input
+									type="checkbox"
+									checked={share}
+									onchange={(e) => {
+										share = e.currentTarget.checked;
+										setShareEnabled(share);
+									}}
+								/>
+								<span>和相近课的同学共享术语</span>
+							</label>
+							<p class="hint">术语跟着通行码存在云端，换电脑也在。</p>
+						</div>
+					{/if}
 
-						{#if verdict === 'other'}
-							<p class="err" role="alert">请换电脑上的 Chrome 或 Edge：字幕要浮在课件上，只有它们支持置顶小窗。</p>
+					{#if !needPass && courses.length}
+						<div class="quick" role="group" aria-label="上过的课：点一下带上那门课的术语">
+							{#each courses as c (c)}
+								<button
+									type="button"
+									class="chip"
+									aria-pressed={course.trim() === c}
+									onclick={() => {
+										course = course.trim() === c ? '' : c;
+										typed = null; // 换成那门课存着的术语（chip 说的「带上那门课的术语」）
+									}}>{c}</button
+								>
+							{/each}
+						</div>
+					{/if}
+
+					<form class="start" onsubmit={start} novalidate>
+						{#if needPass}
+							<label class="sr" for="pass">通行码</label>
+							<input
+								id="pass"
+								name="pass"
+								class="num"
+								autocomplete="off"
+								spellcheck="false"
+								placeholder="输入通行码"
+								aria-describedby="pass-hint"
+								bind:value={pass}
+								disabled={verdict !== 'ok'}
+							/>
 						{:else}
-							<p class="hint fine">
-								{#if !needPass}通行码已保存 · <button type="button" class="link" onclick={() => (needPass = true)}>更换</button> · {/if}开课时浏览器会问麦克风权限。字幕存在这台电脑；字幕和课堂录音也同步到服务器，30 天后自动删。
-							</p>
+							<label class="sr" for="course">课名</label>
+							<input
+								id="course"
+								name="course"
+								list="course-list"
+								autocomplete="off"
+								spellcheck="false"
+								placeholder="课名，可以不填"
+								bind:value={course}
+								disabled={verdict !== 'ok'}
+							/>
+							{#if guess && course.trim() === guess.course}<span class="why">{guess.why}</span>{/if}
 						{/if}
+						<datalist id="course-list">
+							{#each courses as c (c)}<option value={c}></option>{/each}
+						</datalist>
+						<button class="go" type="submit" disabled={verdict !== 'ok' || starting}>
+							{starting ? (needPass ? '正在核对…' : '正在进教室…') : '开始上课'}
+						</button>
 					</form>
+					{#if error}<p class="err" role="alert">{error}</p>{/if}
+					{#if verdict === 'other'}
+						<p class="err" role="alert">请换电脑上的 Chrome 或 Edge：字幕要浮在课件上，只有它们支持置顶小窗。</p>
+					{/if}
+
+					<div class="under">
+						{#if needPass}
+							<span id="pass-hint">发你链接的朋友会给你，只填这一次</span>
+						{:else}
+							<span>通行码已保存，<button type="button" class="link" onclick={() => (needPass = true)}>更换</button></span>
+						{/if}
+						<button type="button" class="link" aria-expanded={moreOpen} aria-controls="more" onclick={() => (moreOpen = !moreOpen)}>
+							课名和术语
+						</button>
+					</div>
+					<p class="fine">开课时浏览器会问麦克风权限。字幕存在这台电脑；字幕和课堂录音也同步到服务器，30&nbsp;天后自动删。</p>
+{/snippet}
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="page" ondragenter={onDragEnter} ondragover={onDragOver} ondragleave={onDragLeave} ondrop={onDrop}>
+	<SiteHeader />
+	{#if dragging}
+		<div class="drop" aria-hidden="true">
+			<p>松手，从课件里挑术语</p>
+			<span>PDF、PPTX、DOCX</span>
+		</div>
+	{/if}
+
+	{#if back}
+		<main class="desk-wrap">
+			<Desk {course} onguess={onGuess}>{@render startArea()}</Desk>
+		</main>
+	{:else}
+	<main class="hero">
+		<section class="reel" aria-label="示例：一节英文公开课的实时中文字幕">
+			<div class="reel-in" aria-hidden="true">
+				<div class="stack past">
+					{#if reel.past}
+						{#key reel.past.id}
+							<p in:fly={rise()} out:fly={leave()}>{reel.past.zh}</p>
+						{/key}
+					{/if}
+				</div>
+				<div class="stack en">
+					{#key reel.id}
+						<p in:fly={rise()} out:fly={leave()}>
+							{#each reel.en as w (w.k)}<span class="bit" class:dim={!w.on}>{w.t}</span>{/each}
+						</p>
+					{/key}
+				</div>
+				<div class="stack zh">
+					{#key reel.id}
+						<p in:fly={rise()} out:fly={leave()}>
+							{#each reel.zh as ch (ch.k)}<span class="bit" class:dim={!ch.on}>{ch.c}</span>{/each}{#if sc.typing}<span
+									class="caret"
+								></span>{/if}
+						</p>
+					{/key}
+				</div>
+			</div>
+		</section>
+
+		<div class="foot">
+			<p class="claim"><b>英文课，实时看中文。</b>老师说完一句，中文就出来一句。<br />下课后整节课整理成笔记。</p>
+
+			<div class="act">
+				{#if verdict === 'mobile'}
+					<div class="notice" role="status">
+						<p><b>请在电脑上打开。</b>上课要用电脑上的 Chrome 或 Edge，把链接发到电脑上。</p>
+						<button type="button" class="go" onclick={copyLink}>{copied ? '已复制链接' : '复制链接'}</button>
+					</div>
+				{:else}
+					{@render startArea()}
 				{/if}
 			</div>
-		</aside>
+		</div>
+
+		<p class="credit">
+			这段来自 {clip.course}（{clip.who}），<a href={clip.href} target="_blank" rel="noopener">MIT OpenCourseWare</a>，{clip.license}；译文由 ClassLive 实时生成
+		</p>
 	</main>
+	{/if}
+
+	<section class="log" aria-label="更新记录">
+		<ReleaseNotes />
+	</section>
+	<WhatsNew />
 </div>
 
 <style>
 	.page {
 		min-height: 100dvh;
 		display: grid;
-		grid-template-rows: auto 1fr;
-		background: var(--paper);
-		color: var(--ink);
+		grid-template-rows: auto 1fr auto;
+		background: var(--bg);
+		color: var(--t1);
 		font-family: var(--cl-font);
 	}
 
-	/* 版式：标题一整行压在上面；下面一行，左边是窗（主角），右边是开课。
-	   窗是全页唯一的深色块，开课按钮是第二个，两块墨挨着，眼睛从字幕走到按钮。 */
+	/* 一屏三层：上面是幕布（那句字幕），下面一行左边一句话说清是什么，右边开课胶囊，最底下一行出处。
+	   左右边距与 SiteHeader 同一个 clamp，字幕、说明和 logo 对齐在同一条竖线上。 */
 	.hero {
+		--gutter: clamp(16px, 4vw, 56px);
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
-		grid-template-areas:
-			'lead lead'
-			'stage act';
-		column-gap: clamp(32px, 4vw, 64px);
-		row-gap: clamp(28px, 4vh, 48px);
-		align-content: start;
-		/* 左右边距与 SiteHeader 同一个 clamp：标题、窗和左上角 logo 对齐在同一条线上 */
-		padding: clamp(12px, 3vh, 40px) clamp(16px, 4vw, 56px) clamp(32px, 6vh, 72px);
-		width: 100%;
+		grid-template-rows: minmax(0, 1fr) auto auto;
+		min-height: calc(100dvh - 72px);
+		padding: 0 var(--gutter) 20px;
 		box-sizing: border-box;
 	}
-	.lead {
-		grid-area: lead;
-	}
-	/* 标题只在逗号处折行，不把一个字甩到下一行 */
-	h1 .ph {
-		display: inline-block;
-	}
-	h1 {
-		margin: 0;
-		font-family: var(--cl-serif);
-		font-size: var(--fs-display);
-		font-weight: 600;
-		line-height: var(--lh-tight);
-		letter-spacing: -0.02em;
-		text-wrap: balance;
-	}
-	.lede {
-		margin: 14px 0 0;
-		font-size: var(--fs-s);
-		letter-spacing: 0.3em;
-		color: var(--ink-3);
-	}
-	.sub {
-		margin: 10px 0 0;
-		max-width: 34em;
-		font-size: var(--fs-l);
-		line-height: 1.55;
-		color: var(--ink-2);
-		text-wrap: pretty;
-	}
 
-	/* 字幕窗：用真回放，字号放大到上课时坐在一米外看的样子 */
-	.stage {
-		grid-area: stage;
-		min-width: 0;
-	}
-	/* 屏幕：16:9，课件铺满；上面压一块深色磨砂字幕窗（桌面版悬浮窗的样子） */
-	.screen {
-		position: relative;
-		aspect-ratio: 16 / 9;
-		max-height: min(56vh, 560px);
-		width: 100%;
-		overflow: hidden;
-		border-radius: var(--radius);
-		box-shadow:
-			0 0 0 1px oklch(0.2 0.01 60 / 0.1),
-			0 2px 6px oklch(0.2 0.02 60 / 0.08),
-			0 40px 80px -36px oklch(0.2 0.02 60 / 0.45);
-	}
-	.cap {
-		view-transition-name: stage;
-		position: absolute;
-		left: 4%;
-		right: 4%;
-		bottom: 5%;
-		height: 54%;
-		display: grid;
-		grid-template-rows: auto minmax(0, 1fr);
-		padding: 12px clamp(16px, 2.2vw, 30px) 16px;
-		border-radius: var(--radius);
-		/* 压在浅色课件上：比通用 --glass 更深、几乎无彩度，免得透出来发灰发黄；顶上一道很淡的反光 */
-		background:
-			linear-gradient(180deg, oklch(1 0 0 / 0.055), transparent 38%),
-			oklch(0.16 0.003 60 / 0.86);
-		-webkit-backdrop-filter: blur(24px) saturate(1.2); /* 先 -webkit- 后标准：压缩只留后写的那条（12-01） */
-		backdrop-filter: blur(24px) saturate(1.2);
-		box-shadow:
-			inset 0 1px 0 oklch(1 0 0 / 0.12),
-			inset 0 0 0 1px var(--glass-line),
-			var(--glass-shadow);
-		color: var(--on-glass);
-		-webkit-font-smoothing: antialiased;
-		--cap-scale: 1.12;
-	}
-	.cap-top {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-size: var(--fs-xs);
-		color: var(--on-glass-3);
-	}
-	.cap-hint {
-		margin-left: auto;
-		opacity: 0;
-		transition: opacity var(--fast) var(--ease);
-	}
-	.cap:hover .cap-hint {
-		opacity: 1;
-	}
-	.dot {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		box-shadow: inset 0 0 0 1.5px var(--on-glass-3);
-	}
-	.dot.on {
-		background: var(--on-glass);
-		box-shadow: none;
-		animation: breathe 2.4s var(--ease) infinite;
-	}
-	@keyframes breathe {
-		50% {
-			opacity: 0.35;
-		}
-	}
-	.cap-body {
-		min-height: 0;
-		padding-top: 8px;
-	}
-	.caption {
-		margin: 12px 0 0;
-		font-size: var(--fs-xs);
-		line-height: 1.6;
-		color: var(--ink-3);
-	}
-	.caption a {
-		color: inherit;
-	}
-
-	/* 开课：按钮在最上，可选项折叠在下面 */
-	/* 右栏：上面是更新记录，下面开课表单底边对齐字幕窗（中间留空，表单仍是这一栏的主角） */
-	.act {
-		grid-area: act;
+	/* 幕布：三块高度都是固定的（上一句两行、英文两行、中文三行），字怎么变版面都不动 */
+	.reel {
 		display: flex;
 		flex-direction: column;
-		justify-content: space-between;
-		gap: 40px;
-		padding-bottom: calc(var(--fs-xs) * 1.6 + 12px); /* 底边对齐窗，不算窗下那行说明 */
+		justify-content: center;
+		min-height: 0;
+		overflow: hidden;
+		padding: 24px 0 clamp(32px, 7vh, 96px);
 	}
-	.start {
+	.stack {
 		display: grid;
-		gap: 14px;
 	}
-	.field {
-		display: grid;
-		gap: 6px;
+	/* 换句时新旧两句叠在同一格里交替，不挤动下面 */
+	.stack > p {
+		grid-area: 1 / 1;
+		margin: 0;
 	}
-	label {
-		font-size: var(--fs-s);
+	.past {
+		height: 3em;
+		font-size: var(--fs-l);
+		line-height: 1.5;
 		font-weight: 500;
-		color: var(--ink-2);
+		color: var(--t4);
 	}
-	input,
-	textarea {
-		border-radius: var(--radius-s);
-		border: 1px solid var(--field-line);
-		background: oklch(1 0 0);
-		color: var(--ink);
-		caret-color: var(--ink);
-		transition:
-			border-color var(--fast) var(--ease),
-			box-shadow var(--fast) var(--ease);
+	.past p {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
 	}
-	input {
-		height: 44px;
-		padding: 0 14px;
-		font: var(--fs-m) / 1 var(--cl-font);
+	.en {
+		height: 2.8em;
+		margin-top: clamp(16px, 3vh, 36px);
+		max-width: 46em;
+		font-size: var(--fs-lede);
+		line-height: 1.4;
+		letter-spacing: -0.01em;
+		color: var(--t2);
 	}
-	textarea {
-		padding: 10px 14px;
-		font: var(--fs-s) / 1.6 var(--cl-font);
-		resize: vertical;
-		min-height: 88px;
+	.zh {
+		--zh: calc(var(--fs-hero) * 0.72);
+		height: calc(var(--zh) * 1.18 * 3);
+		margin-top: clamp(14px, 2.4vh, 24px);
+		max-width: 17em;
+		font-size: var(--zh);
+		font-weight: 700;
+		line-height: 1.18;
+		letter-spacing: -0.02em;
 	}
-	input::placeholder,
-	textarea::placeholder {
-		color: var(--ink-3);
+	/* 每个字 / 词：出现时淡入；没定的偏暗，定下来慢慢亮 */
+	.bit {
+		transition: opacity calc(var(--stage) * 1.5) var(--ease);
+		animation: appear var(--stage) var(--ease) backwards;
 	}
-	input:hover:not(:disabled),
-	textarea:hover:not(:disabled) {
-		border-color: var(--field-line-hover);
+	.bit.dim {
+		opacity: 0.35;
 	}
-	input:focus-visible,
-	textarea:focus-visible {
-		outline: none;
-		border-color: var(--ink);
-		box-shadow: 0 0 0 3px var(--focus-ring);
+	@media (prefers-reduced-motion: reduce) {
+		.bit {
+			animation: none;
+			transition: none;
+		}
 	}
-	input:disabled,
-	textarea:disabled {
-		background: var(--paper-2);
-		color: var(--ink-3);
+	@keyframes appear {
+		from {
+			opacity: 0;
+		}
+	}
+	.caret {
+		display: inline-block;
+		width: 0.055em;
+		height: 0.8em;
+		margin-left: 0.08em;
+		vertical-align: -0.05em;
+		background: var(--t1);
 	}
 
-	.go {
-		height: 52px;
-		width: 100%;
+	.foot {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(320px, 520px);
+		align-items: start;
+		gap: 32px clamp(32px, 6vw, 120px);
+	}
+	.claim {
+		margin: 8px 0 0;
+		max-width: 36em;
+		font-size: var(--fs-m);
+		line-height: 1.75;
+		color: var(--t2);
+		text-wrap: pretty;
+	}
+	.claim b {
+		color: var(--t1);
+		font-weight: 500;
+	}
+
+	/* 回访的人：app.html 在第一帧前打上 data-back，首页字幕先藏着，挂载后换成开课台 */
+	:global(:root[data-back]) .hero {
+		visibility: hidden;
+	}
+	/* 胶囊里课名后面那句「你周二 10 点的课」：只在课名就是猜到的那门时出现 */
+	.why {
+		flex: none;
+		align-self: center;
+		padding-right: 6px;
+		font-size: var(--fs-s);
+		color: var(--t3);
+		white-space: nowrap;
+	}
+	@media (max-width: 560px) {
+		.why {
+			display: none; /* 窄屏让给课名，课名本身就是猜到的那门 */
+		}
+	}
+
+	/* 开课胶囊：输入框和按钮是同一个能点的东西，所以整条是胶囊；焦点圈画在整条上 */
+	.start {
+		display: flex;
+		gap: 8px;
+		padding: 6px;
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-pill);
+		background: var(--bg-2);
+		view-transition-name: dock;
+	}
+	.start:focus-within {
+		outline: 2px solid var(--t2);
+		outline-offset: 3px;
+	}
+	/* 焦点圈画在外层胶囊上，见 .start:focus-within */
+	.start input {
+		flex: 1;
+		min-width: 0;
+		padding: 0 18px;
 		border: 0;
-		border-radius: var(--radius-s);
-		background: var(--ink);
-		color: var(--paper);
-		font: 600 var(--fs-m) / 1 var(--cl-font);
-		letter-spacing: 0.04em;
+		outline: 0; /* unslop-anything-ignore focus-removed */
+		background: transparent;
+		color: var(--t1);
+		font: inherit;
+		font-size: var(--fs-m);
+	}
+	.start input::placeholder,
+	.more input::placeholder,
+	.more textarea::placeholder {
+		color: var(--t3);
+	}
+	.go {
+		flex: none;
+		padding: 14px 26px;
+		border: 0;
+		border-radius: var(--radius-pill);
+		background: var(--t1);
+		color: var(--bg);
+		font: inherit;
+		font-size: var(--fs-m);
+		font-weight: 500;
+		white-space: nowrap;
 		cursor: pointer;
-		box-shadow: 0 8px 18px -10px oklch(0.2 0.01 60 / 0.6);
 		transition:
-			transform var(--fast) var(--ease),
-			background-color var(--fast) var(--ease);
+			background-color var(--fast) var(--ease),
+			transform var(--fast) var(--ease);
 	}
 	.go:hover:not(:disabled) {
-		background: var(--ink-press);
+		background: var(--press);
 	}
 	.go:active:not(:disabled) {
-		transform: scale(0.985);
-	}
-	.go:focus-visible {
-		outline: 2px solid var(--ink);
-		outline-offset: 3px;
+		transform: scale(0.97);
 	}
 	.go:disabled {
-		background: oklch(0.2 0.01 60 / 0.22);
-		box-shadow: none;
-		cursor: not-allowed;
+		opacity: 0.5;
+		cursor: default;
 	}
 
-	.more {
-		border-top: 1px solid var(--rule);
-		padding-top: 12px;
-	}
-	.more summary {
+	.under {
 		display: flex;
-		align-items: baseline;
-		gap: 10px;
+		justify-content: space-between;
+		gap: 16px;
+		margin-top: 14px;
+		padding: 0 20px;
 		font-size: var(--fs-s);
-		font-weight: 500;
-		color: var(--ink);
-		cursor: pointer;
-		list-style: none;
-		border-radius: var(--radius-xs);
-	}
-	.more summary::-webkit-details-marker {
-		display: none;
-	}
-	.more summary::after {
-		content: '';
-		width: 6px;
-		height: 6px;
-		margin-left: auto;
-		align-self: center;
-		border-right: 1.5px solid var(--ink-3);
-		border-bottom: 1.5px solid var(--ink-3);
-		transform: rotate(45deg) translateY(-2px);
-		transition: transform var(--move) var(--ease);
-	}
-	.more[open] summary::after {
-		transform: rotate(-135deg) translateY(-2px);
-	}
-	.sum-note {
-		font-weight: 400;
-		color: var(--ink-3);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.more summary:focus-visible {
-		outline: 2px solid var(--ink);
-		outline-offset: 3px;
-	}
-	.more-body {
-		display: grid;
-		gap: 14px;
-		padding-top: 14px;
-	}
-	.chip {
-		height: 28px;
-		padding: 0 12px;
-		border: 1px solid var(--field-line);
-		border-radius: var(--radius-pill);
-		background: none;
-		color: var(--ink-2);
-		font: var(--fs-xs) / 1 var(--cl-font);
-		cursor: pointer;
-		transition:
-			border-color var(--fast) var(--ease),
-			color var(--fast) var(--ease);
-	}
-	.chip[aria-pressed='true'] {
-		border-color: var(--ink);
-		background: var(--ink);
-		color: var(--paper);
-	}
-	.quick {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.chip:hover {
-		border-color: var(--ink);
-		color: var(--ink);
-	}
-	.chip:focus-visible {
-		outline: 2px solid var(--ink);
-		outline-offset: 2px;
-	}
-	.prep {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 4px 10px;
+		color: var(--t3);
 	}
 	.link {
 		padding: 0;
 		border: 0;
+		border-bottom: 1px solid var(--line-2);
 		background: none;
-		font: 500 var(--fs-s) / 1.6 var(--cl-font);
-		color: var(--ink);
-		text-decoration: underline;
-		text-underline-offset: 3px;
+		color: var(--t2);
+		font: inherit;
 		cursor: pointer;
+		transition: color var(--fast) var(--ease);
 	}
-	.link:disabled {
-		color: var(--ink-3);
-		cursor: progress;
+	.link:hover {
+		color: var(--t1);
 	}
-	.link:focus-visible {
-		outline: 2px solid var(--ink);
-		outline-offset: 3px;
-		border-radius: var(--radius-xs);
+	.fine {
+		margin: 10px 0 0;
+		padding: 0 20px;
+		font-size: var(--fs-xs);
+		line-height: 1.6;
+		color: var(--t3);
+	}
+	.err {
+		margin: 12px 0 0;
+		padding: 0 20px;
+		font-size: var(--fs-s);
+		font-weight: 500;
+		color: var(--t1);
+	}
+
+	/* 上过的课：点一下带上那门课的术语 */
+	.quick {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-bottom: 12px;
+		padding: 0 6px;
+	}
+	.chip {
+		padding: 6px 14px;
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-pill);
+		background: none;
+		color: var(--t2);
+		font: inherit;
+		font-size: var(--fs-s);
+		cursor: pointer;
+		transition:
+			background-color var(--fast) var(--ease),
+			color var(--fast) var(--ease);
+	}
+	.chip:hover {
+		color: var(--t1);
+	}
+	.chip[aria-pressed='true'] {
+		background: var(--bg-3);
+		color: var(--t1);
+	}
+
+	/* 课名和术语：成块内容，16px */
+	.more {
+		display: grid;
+		gap: 14px;
+		margin-bottom: 12px;
+		padding: 20px;
+		border-radius: var(--radius);
+		background: var(--bg-2);
+	}
+	.field {
+		display: grid;
+		gap: 8px;
+	}
+	.field label {
+		display: flex;
+		gap: 12px;
+		font-size: var(--fs-s);
+		color: var(--t2);
+	}
+	.sum {
+		margin-left: auto;
+		color: var(--t3);
+	}
+	.more input,
+	.more textarea {
+		box-sizing: border-box;
+		width: 100%;
+		padding: 10px 16px;
+		border: 1px solid var(--line-2);
+		background: var(--bg);
+		color: var(--t1);
+		font: inherit;
+		font-size: var(--fs-m);
+	}
+	.more input {
+		border-radius: var(--radius-pill);
+	}
+	.more textarea {
+		border-radius: var(--radius-s);
+		resize: vertical;
+		line-height: 1.6;
+	}
+	.prep {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+	}
+	.ghost {
+		padding: 8px 16px;
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-pill);
+		background: none;
+		color: var(--t1);
+		font: inherit;
+		font-size: var(--fs-s);
+		cursor: pointer;
+		transition: background-color var(--fast) var(--ease);
+	}
+	.ghost:hover:not(:disabled) {
+		background: var(--hover);
 	}
 	.file {
 		display: none;
 	}
 	.share {
 		display: flex;
-		align-items: flex-start;
+		align-items: center;
 		gap: 8px;
 		font-size: var(--fs-s);
-		font-weight: 400;
-		line-height: 1.6;
-		color: var(--ink-2);
-		cursor: pointer;
+		color: var(--t2);
 	}
 	.share input {
-		margin: 4px 0 0;
-		accent-color: var(--ink);
-	}
-	.hint,
-	.err {
-		margin: 0;
-		font-size: var(--fs-s);
-		line-height: 1.6;
+		accent-color: var(--t1);
 	}
 	.hint {
-		color: var(--ink-3);
-	}
-	.hint .link {
-		font-size: inherit;
-	}
-	.fine {
-		font-size: var(--fs-xs);
-	}
-	.err {
-		color: var(--ink);
-		font-weight: 600;
+		margin: 0;
+		font-size: var(--fs-s);
+		color: var(--t3);
 	}
 
-	/* 拖课件进来：整页蒙一层纸色，中间一句话。不用彩色，用虚线框 */
+	.notice {
+		padding: 20px;
+		border-radius: var(--radius);
+		background: var(--bg-2);
+	}
+	.notice p {
+		margin: 0 0 14px;
+		font-size: var(--fs-m);
+		line-height: 1.7;
+		color: var(--t2);
+	}
+	.notice b {
+		color: var(--t1);
+		font-weight: 500;
+	}
+
+	.credit {
+		margin: 28px 0 0;
+		font-size: var(--fs-xs);
+		color: var(--t3);
+	}
+	.credit a {
+		color: inherit;
+	}
+
+	.log {
+		padding: 56px var(--gutter, clamp(16px, 4vw, 56px)) 72px;
+		border-top: 1px solid var(--line);
+	}
+
+	/* 拖课件进来：整页盖一层，说松手会怎样 */
 	.drop {
 		position: fixed;
 		inset: 12px;
-		z-index: 10;
+		z-index: 40;
 		display: grid;
 		place-content: center;
 		gap: 8px;
 		text-align: center;
+		border: 1px dashed var(--line-2);
 		border-radius: var(--radius);
-		border: 1.5px dashed var(--ink-3);
-		background: oklch(from var(--paper) l c h / 0.94);
+		background: color-mix(in srgb, var(--bg) 92%, transparent);
 		pointer-events: none;
-		animation: rise var(--fast) var(--ease) both;
 	}
 	.drop p {
 		margin: 0;
-		font-size: var(--fs-l);
-		font-weight: 600;
+		font-size: var(--fs-xl);
+		font-weight: 500;
 	}
 	.drop span {
 		font-size: var(--fs-s);
-		color: var(--ink-3);
-	}
-	.notice {
-		display: grid;
-		gap: 10px;
-		padding: 20px;
-		border-radius: var(--radius);
-		background: var(--paper-2);
-	}
-	.notice strong {
-		font-size: var(--fs-m);
-	}
-	.notice p {
-		margin: 0;
-		font-size: var(--fs-s);
-		line-height: 1.65;
-		color: var(--ink-2);
+		color: var(--t3);
 	}
 
-	/* 进场：只有一个时刻 —— 标题和窗一起浮上来，200 ms 内收住 */
-	@media (prefers-reduced-motion: no-preference) {
-		.lead,
-		.stage,
-		.act {
-			animation: rise var(--move) var(--ease) both;
-		}
-		.stage {
-			animation-delay: 60ms;
-		}
-		.act {
-			animation-delay: 100ms;
-		}
-	}
-	@keyframes rise {
-		from {
-			opacity: 0;
-			transform: translate3d(0, 10px, 0);
-		}
+	.sr {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 
 	@media (max-width: 900px) {
-		.hero {
+		.foot {
 			grid-template-columns: minmax(0, 1fr);
-			grid-template-areas:
-				'lead'
-				'act'
-				'stage';
-		}
-		.act {
-			align-self: start;
-			padding-bottom: 0;
-		}
-		/* 窄屏：开课表单先，更新记录放到它下面 */
-		.notes {
-			order: 2;
-		}
-		.screen {
-			max-height: none;
-		}
-		.cap {
-			--cap-scale: 0.95;
 		}
 	}
 	@media (max-width: 520px) {
-		/* 手机竖屏：屏幕改 4:5，课件只露上面一截，字幕窗占下大半 */
-		.screen {
-			aspect-ratio: 4 / 5;
+		.hero {
+			min-height: auto;
 		}
-		.cap {
-			left: 3%;
-			right: 3%;
-			bottom: 3%;
-			height: 66%;
-			--cap-scale: 0.85;
-			padding: 10px 14px 12px;
+		.reel {
+			min-height: 52vh;
 		}
-		.sub {
+		.past {
 			font-size: var(--fs-m);
+		}
+		.claim br {
+			display: none;
+		}
+		.under,
+		.fine,
+		.err {
+			padding: 0 8px;
+		}
+		.go {
+			padding: 12px 20px;
 		}
 	}
 </style>

@@ -73,6 +73,10 @@ def fmt_event(e: dict) -> str | None:
             return f"⏱ 第 {e.get('seg')} 句  （没走在线翻译：缓存 / 本地 / 太短，不计时）"
         return (f"⏱ 第 {e.get('seg')} 句  说完→英文 {sec(e.get('seal_ms'))}  英文→中文 {sec(e.get('zh_ms'))}"
                 f"  共 {sec(e.get('total_ms'))}")
+    if t == "loaf":   # 网页掉帧 ≥200 ms（Chrome 才有；collect.ts 每分钟最多 10 条）
+        who = " ".join(str(e[k]) for k in ("inv", "src", "fn") if e.get(k))
+        return (f"⚠ 卡了 {e.get('dur')} ms（渲染 {e.get('render')} ms，样式布局 {e.get('layout')} ms）"
+                + (f"  最长脚本 {e.get('ms')} ms：{who}" if who else ""))
     if t in QUIET:
         return None
     rest = {k: v for k, v in e.items() if k not in ("type", "t", "n", "rx_at", "session_id", "mono")}
@@ -82,12 +86,16 @@ def fmt_event(e: dict) -> str | None:
 def summarize(events: list) -> str | None:
     zh = [e["total_ms"] for e in events if e.get("type") == "zh" and isinstance(e.get("total_ms"), (int, float))]
     pulse = [e for e in events if e.get("type") == "pulse"]
+    perf = [e for e in events if e.get("type") == "perf" and "frames" in e]
     bits = []
     if len(zh) >= 3:
         bits.append(f"这 {len(zh)} 句共延迟中位 {int(statistics.median(zh))} ms")
     if pulse:
         p = pulse[-1]
         bits.append(f"电平 {p.get('level_avg')} 安静 {p.get('quiet_s')} s ws={p.get('ws_state')} 草稿 {p.get('draft_len')} 字")
+    if perf:
+        f = perf[-1]
+        bits.append(f"上一分钟 ≥100 ms 的卡顿 {f.get('jank')} 帧，最长 {f.get('frame_max')} ms")
     return "· " + " | ".join(bits) if bits else None
 
 

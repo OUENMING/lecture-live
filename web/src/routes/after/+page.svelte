@@ -18,6 +18,7 @@
 	import { pollEvery } from '#lib/summary/poll.ts';
 	import { portableNote } from '#lib/after/note-frame.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
+	import NameAsk from '#lib/after/NameAsk.svelte';
 	import NoteFrame from '#lib/ui/NoteFrame.svelte';
 
 	let store = $state<LineStore | null>(null);
@@ -167,8 +168,43 @@
 		nameNote = '';
 		naming = true;
 	}
+	// 下课认课（NameAsk）：按内容比对的结果。null = 还没算 / 没算成，就只给名字框。
+	// 比对模块 lib/course/end-match.ts 由后端那条线写（owen-60，12-09）；合进来后在这里调 matchSession。
+	let match = $state<{ tier: 'guess' | 'ask' | 'none'; candidates: { course: string; score: number }[]; reason: string[]; suggest: string } | null>(null);
+	// 「先不起名」：这台电脑上这节不再问（不自动归课，Owen 12-09）；标题处留「改名」能再起
+	let skipped = $state<Record<string, true>>({});
+	onMount(() => {
+		try {
+			skipped = JSON.parse(localStorage.getItem('cl.nameskip') || '{}');
+		} catch {
+			/* 读不到就当没跳过 */
+		}
+	});
+	function skipName() {
+		if (!meta) return;
+		skipped = { ...skipped, [meta.session_id]: true };
+		try {
+			localStorage.setItem('cl.nameskip', JSON.stringify(skipped));
+		} catch {
+			/* 存不了就只这一次不问 */
+		}
+	}
+	const askName = $derived(!!meta && unnamed && !naming && !skipped[meta.session_id]);
+	async function nameAs(course: string, _lecture: string | null) {
+		if (!store || !meta) return;
+		nameDraft = course;
+		try {
+			await doRename();
+		} catch (e) {
+			nameNote = ''; // NameAsk 自己在框下面显示这条错
+			throw e;
+		}
+	}
 	async function submitName(e: SubmitEvent) {
 		e.preventDefault();
+		await doRename().catch(() => {});
+	}
+	async function doRename() {
 		if (!store || !meta || nameBusy) return;
 		nameBusy = true;
 		nameNote = '';
@@ -184,6 +220,7 @@
 				.join('');
 		} catch (err) {
 			nameNote = err instanceof Error ? err.message : String(err);
+			throw err;
 		} finally {
 			nameBusy = false;
 		}
@@ -383,7 +420,9 @@
 			</header>
 		{:else if sid && meta}
 			<header class="head">
-				{#if unnamed || naming}
+				{#if askName}
+					<NameAsk {match} maxlength={COURSE_MAX} onname={nameAs} onreject={() => {}} onskip={skipName} />
+				{:else if naming}
 					<form class="name" onsubmit={submitName}>
 						<label for="course-name">{unnamed ? '给这节课起个名' : '改课名'}</label>
 						<div class="name-row">
@@ -407,7 +446,7 @@
 				{/if}
 				<p class="muted meta-line">
 					{when(meta)} · {lines.length} 句
-					{#if !unnamed && !naming}· <button class="link" type="button" onclick={startNaming}>改名</button>{/if}
+					{#if !askName && !naming}· <button class="link" type="button" onclick={startNaming}>{unnamed ? '起名' : '改名'}</button>{/if}
 				</p>
 				{#if nameNote}<p class="hint" role="status">{nameNote}</p>{/if}
 				{#if fillNote}<p class="hint" role="status">{fillNote}</p>{/if}

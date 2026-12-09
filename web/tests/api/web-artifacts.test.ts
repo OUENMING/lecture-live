@@ -113,3 +113,101 @@ test('父页只认两种消息', () => {
 	assert.ok(!isNoteMessage({ cl: 'note-h', h: '10' }));
 	assert.ok(!isNoteMessage('x'));
 });
+
+test('duties：没这字段 / 不是数组 → []', async () => {
+	const base = { session_id: SID, updated_at: '2026-12-04T10:00:00Z', final: true, chapters: [] };
+	for (const body of [base, { ...base, duties: '坏的' }, { ...base, duties: null }]) {
+		const out = await getSummary(SID, { fetch: async () => res(200, JSON.stringify(body)) });
+		assert.ok(out);
+		assert.deepEqual(out.duties, []);
+	}
+});
+
+test('duties：好条目逐字段收窄（trim、verbatim 原样、布尔只认真 true）', async () => {
+	const body = {
+		session_id: SID,
+		updated_at: '2026-12-04T10:00:00Z',
+		final: true,
+		chapters: [],
+		duties: [
+			{
+				id: ' 0a1b2c3d4e5f ',
+				type: ' 考试 ',
+				title: ' 期末考 ',
+				quote: '原话',
+				quote_kind: 'verbatim',
+				date: '2026-12-04',
+				time: '09:00',
+				inferred: true,
+				phrase: ' next Friday ',
+				undecided: false
+			}
+		]
+	};
+	const out = await getSummary(SID, { fetch: async () => res(200, JSON.stringify(body)) });
+	assert.deepEqual(out?.duties, [
+		{
+			id: '0a1b2c3d4e5f',
+			type: '考试',
+			title: '期末考',
+			quote: '原话',
+			quote_kind: 'verbatim',
+			date: '2026-12-04',
+			time: '09:00',
+			inferred: true,
+			phrase: 'next Friday',
+			undecided: false
+		}
+	]);
+});
+
+test('duties：坏条目逐条剔（元素不是对象 / id 不合 / title 和 quote 都空 / 同 id 只留第一条）', async () => {
+	const body = {
+		session_id: SID,
+		updated_at: '2026-12-04T10:00:00Z',
+		final: true,
+		chapters: [],
+		duties: [
+			'坏的',
+			null,
+			{ id: 'nothex!', title: 'x' },
+			{ id: '0a1b2c3d4e5', title: 'x' },
+			{ id: '0A1B2C3D4E5F', title: 'x' },
+			{ id: 'a1b2c3d4e5f6' },
+			{ id: 'a1b2c3d4e5f6', quote: '  ' },
+			{ id: 'a1b2c3d4e5f6', title: '留第一条', quote_kind: 'verbatim' },
+			{ id: 'a1b2c3d4e5f6', title: '第二条同 id 丢掉' }
+		]
+	};
+	const out = await getSummary(SID, { fetch: async () => res(200, JSON.stringify(body)) });
+	assert.equal(out?.duties.length, 1);
+	assert.equal(out?.duties[0].title, '留第一条');
+	assert.equal(out?.duties[0].quote_kind, 'verbatim');
+});
+
+test('duties：日期 / 时刻不合式 → 空串；quote_kind 只认 verbatim，其余一律 paraphrase', async () => {
+	const body = {
+		session_id: SID,
+		updated_at: '2026-12-04T10:00:00Z',
+		final: true,
+		chapters: [],
+		duties: [
+			{ id: 'b1b2c3d4e5f6', title: 'A', date: '2026-12-4', time: '9:00', quote_kind: 'Verbatim' },
+			{ id: 'c1b2c3d4e5f6', title: 'B', date: 20261204, time: null },
+			{ id: 'd1b2c3d4e5f6', title: 'C', date: '2026-12-04', time: '09:00', quote_kind: 'paraphrase' }
+		]
+	};
+	const out = await getSummary(SID, { fetch: async () => res(200, JSON.stringify(body)) });
+	const d = out?.duties ?? [];
+	assert.equal(d.length, 3);
+	assert.equal(d[0].date, '');
+	assert.equal(d[0].time, '');
+	assert.equal(d[0].quote_kind, 'paraphrase'); // 大写 Verbatim 也不认
+	assert.equal(d[1].date, '');
+	assert.equal(d[1].time, '');
+	assert.equal(d[2].date, '2026-12-04');
+	assert.equal(d[2].time, '09:00');
+	assert.equal(d[2].quote_kind, 'paraphrase');
+	assert.equal(d[0].inferred, false); // 缺的布尔 = false
+	assert.equal(d[0].undecided, false);
+});

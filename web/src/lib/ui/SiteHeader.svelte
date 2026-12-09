@@ -6,13 +6,28 @@
 
 <header class="top">
 	<a class="mark" href="/" aria-label="ClassLive 开课页">
-		<img src="/favicon.png" alt="" width="22" height="22" />
+		<!-- LiveMark：字幕行收成菠萝轮廓 + 光标点（同 app 图标 assets/icon，2026-11-20）。深色页上只画白色的行，不带底板 -->
+		<svg class="livemark" viewBox="0 0 424 426" aria-hidden="true"
+			><rect x="110" y="0" width="204" height="46" rx="23" /><rect x="32" y="76" width="360" height="46" rx="23" /><rect
+				x="0"
+				y="152"
+				width="424"
+				height="46"
+				rx="23"
+			/><rect x="0" y="228" width="424" height="46" rx="23" /><rect x="32" y="304" width="360" height="46" rx="23" /><rect
+				x="110"
+				y="380"
+				width="90"
+				height="46"
+				rx="23"
+			/><circle cx="261" cy="403" r="27" /></svg
+		>
 		<span>ClassLive</span>
 	</a>
 	<nav>
 		<a href="/after" aria-current={current === 'after' ? 'page' : undefined}>我的课</a>
 		<a href="/about" aria-current={current === 'about' ? 'page' : undefined}>功能介绍</a>
-		<a href="/about#mac" class="mac">Mac 桌面版<span class="rec">推荐</span></a>
+		<a href="/about#mac" class="mac">Mac 版</a>
 		<span class="links">
 			{#if tree}
 				<button type="button" class="icon" onclick={playXmas} aria-label="重播圣诞动画" title="重播圣诞动画">
@@ -49,7 +64,9 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 22px clamp(16px, 4vw, 56px);
+		min-height: 72px;
+		box-sizing: border-box;
+		padding: 0 clamp(16px, 4vw, 56px);
 		font-family: var(--cl-font);
 	}
 	.mark {
@@ -58,17 +75,19 @@
 		gap: 9px;
 		color: var(--ink);
 		text-decoration: none;
-		font-weight: 600;
+		font-weight: 500;
 		font-size: var(--fs-m);
 		letter-spacing: -0.01em;
 	}
-	.mark img {
-		border-radius: var(--radius-xs);
+	.livemark {
+		width: 18px;
+		height: 18px;
+		fill: currentColor;
 	}
 	nav {
 		display: flex;
 		align-items: center;
-		gap: 22px;
+		gap: clamp(20px, 2.4vw, 36px);
 	}
 	/* 作者的两个外链：只用黑白图标，和导航文字之间一根细竖线隔开 */
 	.links {
@@ -112,7 +131,7 @@
 	nav a {
 		color: var(--ink-2);
 		text-decoration: none;
-		font-size: var(--fs-s);
+		font-size: var(--fs-m);
 		transition: color var(--fast) var(--ease);
 	}
 	nav a:hover,
@@ -122,18 +141,9 @@
 	nav a:focus-visible,
 	button.icon:focus-visible,
 	.mark:focus-visible {
-		outline: 2px solid var(--ink);
+		outline: 2px solid var(--t2);
 		outline-offset: 4px;
 		border-radius: var(--radius-xs);
-	}
-	.rec {
-		margin-left: 6px;
-		padding: 1px 6px;
-		border-radius: 999px;
-		border: 1px solid currentColor;
-		font-size: 11px;
-		line-height: 1.4;
-		vertical-align: 1px;
 	}
 	/* 窄屏让出「Mac 桌面版」，「我的课」是回到字幕的唯一入口，不能藏 */
 	@media (max-width: 520px) {
@@ -143,8 +153,9 @@
 		nav > a[href='/about#mac'] {
 			display: none;
 		}
+		/* 窄屏只留回到字幕的入口和说明，作者的外链让出去 */
 		.links {
-			padding-left: 8px;
+			display: none;
 		}
 	}
 </style>

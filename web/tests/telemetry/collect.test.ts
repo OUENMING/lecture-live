@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { installCollectors } from '../../src/lib/telemetry/collect.ts';
+import { installCollectors, loafFields, scriptSource } from '../../src/lib/telemetry/collect.ts';
 import type { Telemetry, TelemetryEvent } from '../../src/lib/telemetry/buffer.ts';
 import { fakeClock } from './fakes.ts';
 
@@ -49,13 +49,17 @@ const nav: any = {
 };
 
 let observed: ((list: any) => void) | null = null;
+let loafCb: ((list: any) => void) | null = null;
 const disconnected: number[] = [];
 class FakePO {
+	cb: (list: any) => void;
 	constructor(cb: (list: any) => void) {
-		observed = cb;
+		this.cb = cb;
 	}
 	observe(opts: any) {
 		(this as any).opt = opts;
+		if (opts?.type === 'long-animation-frame') loafCb = this.cb;
+		else observed = this.cb;
 	}
 	disconnect() {
 		disconnected.push(1);
@@ -229,4 +233,74 @@ test('dispose 之后一个事件都不再进', () => {
 	fire(win, 'error', { message: 'after' });
 	fire(doc, 'visibilitychange');
 	assert.equal(t.events.length, before);
+});
+
+// —— 掉帧（Long Animation Frames，2026-12-09）——
+const LOAF = (dur: number, extra: Record<string, unknown> = {}) => ({
+	duration: dur,
+	startTime: 1000,
+	blockingDuration: Math.max(0, dur - 50),
+	renderStart: 1000 + dur - 20,
+	styleAndLayoutStart: 1000 + dur - 12,
+	scripts: [
+		{ duration: 5, invoker: 'TimerHandler:setTimeout', sourceURL: 'https://cl.example/_app/a.js?v=1', sourceFunctionName: 'a', forcedStyleAndLayoutDuration: 0 },
+		{ duration: dur - 40, invoker: 'Window.requestAnimationFrame', sourceURL: 'https://cl.example/_app/immutable/Stream.js#x', sourceFunctionName: 'flip', forcedStyleAndLayoutDuration: 7 }
+	],
+	...extra
+});
+
+test('掉帧：浏览器不支持 LoAF 就不装，perf 里也不带掉帧字段', async () => {
+	loafCb = null;
+	const t = fakeTel();
+	const clock = fakeClock();
+	const dispose = installCollectors(t.tel, { setTimer: clock.setTimer });
+	assert.equal(loafCb, null);
+	await clock.advance(60_000);
+	assert.equal('frames' in t.of('perf')[0], false);
+	dispose();
+});
+
+test('掉帧：每分钟计数进 perf，≥200 ms 的逐条记 loaf（带最长那段脚本），每分钟最多 10 条', async () => {
+	(FakePO as any).supportedEntryTypes = ['longtask', 'long-animation-frame'];
+	(globalThis as any).location = { origin: 'https://cl.example' };
+	try {
+		loafCb = null;
+		const t = fakeTel();
+		const clock = fakeClock();
+		const dispose = installCollectors(t.tel, { setTimer: clock.setTimer });
+		assert.ok(loafCb, '支持时要装 LoAF 观察器');
+		loafCb!({ getEntries: () => [LOAF(60), LOAF(120), LOAF(250)] });
+		const [ev] = t.of('loaf');
+		assert.equal(t.of('loaf').length, 1, '只有 ≥200 ms 的逐条记');
+		assert.deepEqual(
+			{ dur: ev.dur, block: ev.block, render: ev.render, layout: ev.layout, forced: ev.forced, inv: ev.inv, src: ev.src, fn: ev.fn, ms: ev.ms },
+			{ dur: 250, block: 200, render: 20, layout: 12, forced: 7, inv: 'Window.requestAnimationFrame', src: '/_app/immutable/Stream.js', fn: 'flip', ms: 210 }
+		);
+		loafCb!({ getEntries: () => Array.from({ length: 15 }, () => LOAF(300)) });
+		assert.equal(t.of('loaf').length, 10, '每分钟封顶 10 条');
+		await clock.advance(60_000);
+		const [perf] = t.of('perf');
+		assert.equal(perf.frames, 18);
+		assert.equal(perf.jank, 17);
+		assert.equal(perf.frame_max, 300);
+		// 下一分钟重新计数、重新放行逐条
+		loafCb!({ getEntries: () => [LOAF(220)] });
+		assert.equal(t.of('loaf').length, 11);
+		await clock.advance(60_000);
+		assert.equal(t.of('perf')[1].frames, 1);
+		dispose();
+	} finally {
+		delete (FakePO as any).supportedEntryTypes;
+		delete (globalThis as any).location;
+	}
+});
+
+test('脚本来源：自家留路径（去 query / hash），别家留域名，扩展只写 extension', () => {
+	const o = 'https://cl.example';
+	assert.equal(scriptSource('https://cl.example/_app/x.js?t=1#h', o), '/_app/x.js');
+	assert.equal(scriptSource('https://cdn.other.com/lib.js?key=secret', o), 'cdn.other.com');
+	assert.equal(scriptSource('chrome-extension://abcdefghijklmnop/content.js', o), 'extension');
+	assert.equal(scriptSource('', o), '');
+	assert.equal(scriptSource(undefined, o), '');
+	assert.deepEqual(loafFields({ duration: 80 }, o), { dur: 80, block: 0, render: 0, layout: 0, forced: 0, scripts: 0 });
 });

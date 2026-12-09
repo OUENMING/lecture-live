@@ -4,6 +4,12 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<script>
+			// 存了通行码 = 回访，首页是开课台：第一帧前先标上，免得首页字幕闪一下（+page.svelte 挂载后去掉）
+			try {
+				if (localStorage.getItem('cl.pass')) document.documentElement.dataset.back = '1';
+			} catch (e) {}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

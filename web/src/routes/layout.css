@@ -129,25 +129,26 @@
 	}
 }
 
-/* ── ClassLive：把 shadcn 的底色接到纸上；字体用系统中文字体（与桌面版同） ── */
+/* ── ClassLive：把 shadcn 的底色接到全站深色上；字体与规则见 web/DESIGN.md ── */
 @theme inline {
 	--font-sans: var(--cl-font);
 }
 :root {
-	--background: var(--paper);
-	--foreground: var(--ink);
+	--background: var(--bg);
+	--foreground: var(--t1);
 }
 html {
-	background: var(--paper);
-	color: var(--ink);
+	background: var(--bg);
+	color: var(--t1);
 	-webkit-font-smoothing: antialiased;
 	text-rendering: optimizeLegibility;
+	line-break: strict;
 }
 ::selection {
-	background: oklch(0.2 0.01 60 / 0.14);
+	background: var(--raise);
 }
 :focus-visible {
-	outline: 2px solid var(--ink);
+	outline: 2px solid var(--t2);
 	outline-offset: 3px;
 }
 a {

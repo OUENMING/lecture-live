@@ -219,6 +219,22 @@ test("C6 PUT course-neg：追加 / 同对幂等 / 坏课名 400 / 别人的节 4
 });
 
 // ---------- 4. 身份 / 删除 ----------
+test("C8a /sigs 回包带本码全部否定表（2026-12-09）：按节分组；没点过「不是」的节是空组不在表里", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const a = await h.open(code, "FE", "2026-12-08T09:00:00Z");
+  const b = await h.open(code, "ECON10740", "2026-12-08T10:00:00Z");
+  await h.settle();
+  const neg = (sid, course) => h.send(h.web("/v1/web/course-neg", { code, method: "PUT", body: { session_id: sid, course } }));
+  await neg(a, "IE3");
+  await neg(a, "ECON10770");
+  await neg(b, "SOC10020");
+  const got = await (await h.send(h.web("/v1/web/sigs", { code, method: "GET" }))).json();
+  assert.deepEqual(got.negatives, { [a]: ["ECON10770", "IE3"], [b]: ["SOC10020"] },
+    "每组按课名字母序（storage list 的键序）；没点过的节不在表里");
+  assert.equal(got.sigs.length, 0, "签名与否定表互不管：没存过签名照样回它的否定");
+});
+
 test("C7 鉴权同其它 /v1/web/*：缺码 401、非 web 客户端 403、来源不对 403", async () => {
   const h = harness();
   const code = await h.addCode();
@@ -253,7 +269,7 @@ test("C8 DELETE /v1/web/data：签名 / 课元数据 / 否定表一并删（存�
   assert.equal(after.filter((k) => /^(sig|cmeta|neg):/.test(k)).length, 0, "三族键删干净，一个不剩");
 
   const got = await (await h.send(h.web("/v1/web/sigs", { code, method: "GET" }))).json();
-  assert.deepEqual(got, { sigs: [] }, "删后 /sigs 为空");
+  assert.deepEqual(got, { sigs: [], negatives: {} }, "删后 /sigs 为空，否定表也没了");
   const put = await h.send(h.web(`/v1/web/session/${sid}/sig`, { code, method: "PUT", body: { sig: { a: 1 } } }));
   assert.equal(put.status, 410, "tombstone 窗口内与 GET 同判据");
   assert.equal((await put.json()).error, "session_deleted");

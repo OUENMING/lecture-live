@@ -59,7 +59,7 @@ export const CONCURRENCY: ConcurrencyPolicy = { waitMs: 4000, queueLen: 4, maxPa
 
 /** 一次翻译请求的结局（遥测用；对齐桌面 `.live.jsonl` 的逐句打点，外加失败原因） */
 export interface TraceEvent {
-	kind: 'final' | 'draft';
+	kind: 'final' | 'draft' | 'spec';
 	seg: number;
 	attempt?: number;
 	/** ok / stale（草稿过期丢弃）/ empty / echo / error / aborted / prompt（拼请求失败）/ local（整句附和词，本地给中文，filler.ts）/ cache（同一句以前译过，直接复用 repeat-cache） */
@@ -76,7 +76,28 @@ export interface TraceEvent {
 	retry_in_ms?: number;
 	/** 并发启用时（发出这次请求时在途 > 1）的在途数；串行时不带，trace 保持原样 */
 	par?: number;
+	/** 这句用的是投机请求：比封口早发了多少毫秒（没用投机就不带） */
+	spec_ms?: number;
 }
+
+/**
+ * 投机定稿翻译（2026-12-09）：句末标点刚在 non-final 里出现、核心还在等它稳 0.3 s 时，先按这句发定稿请求。
+ * 封出来的句子逐字相同 → 直接接这条流；不同 / 候选变了 → 取消丢掉。
+ * 离线重放 3 段 Soniox 录音（docs/design/redesign-20261208/RESEARCH-draft-pipeline-20261209.md）：81% 的句子早 0.30 s，白发约 1%。
+ */
+interface Spec {
+	key: string;
+	/** 发出时的前文窗口；封口时前文变了（并发乱序）就不认 */
+	ctx: string;
+	t0: number;
+	ctl: AbortController;
+	/** 还没人接手之前到的增量，接手时一次补给 */
+	buf: string[];
+	sink: ((d: string) => void) | null;
+	result: Promise<string>;
+}
+
+const specKey = (en: string): string => en.replace(/\s+/g, ' ').trim();
 
 interface Queued {
 	seg: number;
@@ -85,6 +106,8 @@ interface Queued {
 	/** 封口时刻（毫秒），交给 `onFinal` 时原样带上，供 LiveSession 打延迟 */
 	tSealed: number;
 	attempt: number;
+	/** 接手的投机请求（只用于第一次尝试） */
+	spec?: Spec;
 }
 
 interface DraftJob {
@@ -150,6 +173,8 @@ export class Translator {
 	 * 2026-12-02：12-01 复读环 1809 句 "All right." 全去排队（p90 92 s）；掐流之外再把这层堵住。
 	 */
 	#repeat = createRepeatCache({ now: () => this.#now() });
+	/** 在途的投机请求（最多一条） */
+	#spec: Spec | null = null;
 
 	constructor(deps: TranslatorDeps) {
 		this.#deps = deps;
@@ -190,8 +215,9 @@ export class Translator {
 			this.#deps.onFinal({ seg, zh: cached, en, done: true, failed: false });
 			return Promise.resolve();
 		}
+		const spec = this.#takeSpec(en);
 		return new Promise<void>((resolve) => {
-			this.#q.push({ seg, en, context: this.#finals.slice(), tSealed, attempt: 0 });
+			this.#q.push({ seg, en, context: this.#finals.slice(), tSealed, attempt: 0, ...(spec ? { spec } : {}) });
 			this.#done.set(seg, resolve);
 			this.#pulse();
 			void this.#pump();
@@ -199,6 +225,56 @@ export class Translator {
 	}
 
 	#done = new Map<number, () => void>();
+
+	/**
+	 * 候选句（核心快照的 `cand`）：只在定稿线空闲时发 —— 队列空、没有在途，这样封口时的前文窗口
+	 * 和现在一样，请求体逐字相同，接过来用不会和不投机的结果有差别。
+	 */
+	speculate(en: string): void {
+		const key = specKey(en);
+		if (this.#spec?.key === key) return;
+		this.#dropSpec();
+		if (this.#closed || !key || this.#q.length || this.#finalJobs.size) return;
+		// 附和词 / 缓存命中的句子封口时本来就不发请求
+		if (fillerZh(en) !== null || this.#repeat.get(en) !== null) return;
+		const context = this.#finals.slice();
+		const ctl = new AbortController();
+		const spec: Spec = { key, ctx: context.join('\n'), t0: this.#now(), ctl, buf: [], sink: null, result: Promise.resolve('') };
+		spec.result = (async () => {
+			const prompt = await this.#deps.prompt.final(en, context, this.#deps.cfg);
+			const { url, headers } = this.#deps.endpoint();
+			return this.#chat({
+				url,
+				headers,
+				prompt,
+				maxTokens: finalMaxTokens(en),
+				signal: ctl.signal,
+				onDelta: (d) => (spec.sink ? spec.sink(d) : spec.buf.push(d))
+			});
+		})();
+		spec.result.catch(() => {}); // 没人接手就被取消：不算未处理的拒绝
+		this.#spec = spec;
+	}
+
+	/** 封口的这句和投机的那句逐字相同、前文也没变 → 交出去；否则取消 */
+	#takeSpec(en: string): Spec | null {
+		const s = this.#spec;
+		if (!s) return null;
+		if (s.key === specKey(en) && s.ctx === this.#finals.join('\n')) {
+			this.#spec = null;
+			return s;
+		}
+		this.#dropSpec();
+		return null;
+	}
+
+	#dropSpec(): void {
+		const s = this.#spec;
+		if (!s) return;
+		this.#spec = null;
+		s.ctl.abort();
+		this.#trace({ kind: 'spec', seg: -1, outcome: 'stale', ms: this.#now() - s.t0 });
+	}
 
 	/** 某段定稿了：告诉 DraftView（清草稿槽 / 判过期），并取消在途的旧草稿请求。 */
 	async noteFinal(seg: number): Promise<void> {
@@ -254,9 +330,13 @@ export class Translator {
 	close(): void {
 		this.#closed = true;
 		this.#cancelDraft();
+		this.#dropSpec();
 		for (const wake of [...this.#sleepers]) wake();
 		// 还在队列里没发出去的：直接收工，不给调用方留永不 resolve 的 Promise
-		for (const job of this.#q.splice(0)) this.#resolve(job.seg);
+		for (const job of this.#q.splice(0)) {
+			job.spec?.ctl.abort();
+			this.#resolve(job.seg);
+		}
 		this.#pulse(); // 卡在「等一个腾位」的循环也醒一下，好看见队列已空
 	}
 
@@ -452,7 +532,8 @@ export class Translator {
 					ms: this.#now() - t0,
 					...(e !== undefined ? errOf(e) : {}),
 					...(retryInMs !== undefined ? { retry_in_ms: retryInMs } : {}),
-				...(par > 1 ? { par } : {})
+				...(par > 1 ? { par } : {}),
+				...(spec ? { spec_ms: Math.max(0, job.tSealed - spec.t0) } : {})
 				});
 			const parser = new TwoLineParser((d) => {
 				if (first === null) first = this.#now();
@@ -461,16 +542,25 @@ export class Translator {
 				zh += d;
 				patch(zh.replace(/^\s+/, ''), enFixed || job.en, false);
 			});
+			const spec = job.spec;
+			job.spec = undefined; // 只接第一次；重试走正常请求
 			try {
-				const prompt = await this.#deps.prompt.final(job.en, job.context, this.#deps.cfg);
-				const { url, headers } = this.#deps.endpoint();
-				const text = await this.#chat({
-					url,
-					headers,
-					prompt,
-					maxTokens: finalMaxTokens(job.en),
-					onDelta: (d) => parser.feed(d)
-				});
+				let text: string;
+				if (spec) {
+					for (const d of spec.buf.splice(0)) parser.feed(d);
+					spec.sink = (d) => parser.feed(d);
+					text = await spec.result;
+				} else {
+					const prompt = await this.#deps.prompt.final(job.en, job.context, this.#deps.cfg);
+					const { url, headers } = this.#deps.endpoint();
+					text = await this.#chat({
+						url,
+						headers,
+						prompt,
+						maxTokens: finalMaxTokens(job.en),
+						onDelta: (d) => parser.feed(d)
+					});
+				}
 				if (!text.trim() && !zh) throw Object.assign(new Error('空回包'), { aborted: false, outcome: 'empty' });
 				const res: TwoLineResult = parser.result(job.en);
 				if (looksLikeEcho(res.zh, job.en)) throw Object.assign(new Error('回显'), { aborted: false, outcome: 'echo' });

@@ -30,7 +30,7 @@ import time
 from typing import Any
 
 from speaker_label import SpeakerLabeler
-from stream_core import Sealed, StreamCore
+from stream_core import Sealed, StreamCore, _is_end
 from semantic_seal import _PUNCT, CAP_WORDS, GATE_WORDS, HARD_WORDS, WINDOW_WORDS, cap_cut
 
 import prompt_core
@@ -150,12 +150,24 @@ class RealtimeCore:
         toks = getattr(self._core, "_final", []) + getattr(self._core, "_nonfinal", [])
         return min(t.start_ms for t in toks) / 1000.0 if toks else None
 
+    def _cand(self) -> str:
+        """投机定稿翻译的候选句：未封口 token 里第一个句末标点为止的那句（2026-12-09）。
+
+        P_stable 要等句末标点在 non-final 里稳 0.3 s 才封口；TS 那边拿这句先发定稿翻译，
+        封出来的句子逐字相同就直接用那条流（离线重放 3 段录音：81% 的句子早 0.30 s，白发约 1%）。
+        拼法与 `StreamCore._seal` 同一句（end_ms ≤ 句末 token 的 end_ms），只**读**，不改状态。
+        """
+        toks = getattr(self._core, "_final", []) + getattr(self._core, "_nonfinal", [])
+        end = next((t for t in toks if _is_end(t.text)), None)
+        return "".join(t.text for t in toks if t.end_ms <= end.end_ms) if end is not None else ""
+
     def _snap(self, sealed: list[dict[str, Any]]) -> str:
         return json.dumps(
             {
                 "now": self._elapsed(),
                 "draft": self._core.draft_text(),
                 "draft_start": self._draft_start(),
+                "cand": self._cand(),
                 "sealed": sealed,
                 "n_msgs": self._n_msgs,
                 "seq": self._seq,

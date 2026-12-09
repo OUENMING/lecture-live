@@ -306,6 +306,8 @@ export class LiveSession {
 			}
 			if (!this.#sealedAt.has(r.seg)) this.#newFinal(r.seg, r.en, r.t_s, r.spk ?? '');
 		}
+		// 投机定稿翻译：句末标点刚出现就先发（必须在上面的封口之后 —— 同一拍封了上一句、又出了下一句候选）
+		if (vs.cand) this.#tr?.speculate(vs.cand);
 		if (draftEn !== this.draftEn) {
 			this.draftEn = draftEn;
 			if (draftEn.trim() !== '' && this.#gate.admit(draftSeg, draftEn, Date.now() / 1000)) {

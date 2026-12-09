@@ -36,6 +36,8 @@ export interface ViewState {
 	status: Status;
 	course: string;
 	elapsed_s: number;
+	/** 投机定稿翻译的候选句（core/project.ts）；没有就不带这个键 */
+	cand?: string;
 }
 
 export const EMPTY_VIEWSTATE: ViewState = { rev: 0, rows: [], status: {}, course: '', elapsed_s: 0 };

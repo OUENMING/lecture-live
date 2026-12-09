@@ -37,7 +37,8 @@ export interface Snapshot {
 	/** 出错时给界面看的提示（U6：失败不许静默） */
 	notice: string | null;
 	/** 本课按词数硬切了几次（标点崩塌兜底；旧快照没有这个键） */
-	caps?: number;
+	caps?: number;	/** 投机定稿翻译的候选句（句末标点已出现、还没稳到封口）；旧快照没有这个键 */
+	cand?: string;
 }
 
 /** 投影需要记住的全部东西：已封口的行（**不含草稿行**，草稿每拍重建）+ 上一版的界面值。 */
@@ -117,7 +118,9 @@ export function project(
 		elapsed_s: ms(snap.now),
 		notice: snap.notice
 	};
-	return { state, view: viewOf(state, rows) };
+	const view = viewOf(state, rows);
+	// 候选句只在有的时候带：没有这个键 = 旧磁带的投影逐字不变
+	return { state, view: snap.cand?.trim() ? { ...view, cand: snap.cand } : view };
 }
 
 /**

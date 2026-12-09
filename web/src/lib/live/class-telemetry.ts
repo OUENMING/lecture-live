@@ -42,6 +42,8 @@ function newTally() {
 	return {
 		final: { n: 0, ok: 0, local: 0, cache: 0, retry: 0, failed_sent: 0, err: {} as Record<string, number>, first_ms: [] as number[], wait_ms: [] as number[] },
 		draft: { n: 0, ok: 0, stale: 0, aborted: 0, err: 0 },
+		// 投机定稿翻译（translator.ts `speculate`）：接上几句、白发几次、早了多少毫秒
+		spec: { hit: 0, stale: 0, saved_ms: [] as number[] },
 		sent: { n: 0, failed: 0, total_ms: [] as number[] },
 		api: { n: 0, fail: 0, pending: 0, by: {} as Record<string, number> },
 		console: { error: 0, warn: 0 },
@@ -255,8 +257,16 @@ export function startClassTelemetry(p: { session_id: string; course: string }): 
 		},
 		trace(ev) {
 			try {
+				if (ev.kind === 'spec') {
+					tally.spec.stale++;
+					return;
+				}
 				if (ev.kind === 'final') {
 					const f = tally.final;
+					if (typeof ev.spec_ms === 'number') {
+						tally.spec.hit++;
+						tally.spec.saved_ms.push(ev.spec_ms);
+					}
 					f.n++;
 					if (ev.attempt && ev.attempt > 1) f.retry++;
 					if (ev.outcome === 'local') {
@@ -322,6 +332,7 @@ export function startClassTelemetry(p: { session_id: string; course: string }): 
 					total_p90: pct(tally.sent.total_ms, 0.9),
 					final: { n: f.n, ok: f.ok, local: f.local, cache: f.cache, retry: f.retry, err: f.err, first_p50: pct(f.first_ms, 0.5), first_p90: pct(f.first_ms, 0.9), wait_p90: pct(f.wait_ms, 0.9) },
 					draft: tally.draft,
+					spec: { hit: tally.spec.hit, stale: tally.spec.stale, saved_p50: pct(tally.spec.saved_ms, 0.5) },
 					api: tally.api,
 					console: tally.console,
 					ws: { ...tally.ws, sockets: sockN },

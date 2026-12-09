@@ -89,3 +89,41 @@ T_ASK=0.14 → 存候选 44/44，前 3 含真课 42/44 = 0.955；0.18 → 40/44�
 - **留给页面的三件事**：① 池（term→idf）从哪取（候选：Worker 共享池加一个无课号的整体出口，或
   首次用 GET /sigs 的历史签名并池；比对当前节时去掉它自己）；② 否定表缺 GET（重开页面拿不回已点过的
   「不是」，§3.11 末已记）；③ 建议名两级（`heardCode` → 第一个章节标题）的页面接线。
+  → **三件都在 2026-12-09 做掉了**（见下一条实现记录）。
+
+## 实现记录：词池出口 + 下课认课深模块（2026-12-09，分支 web-terms-auto-20261209）
+
+「留给页面的三件事」的收口（Owen 定了两件事：词池从 Worker 拿；否定表随 sigs 回，不单独开 GET）：
+
+- **`GET /v1/web/course-pool`**：`{n_docs, df}`。文档口径 = P0：共享池每条「码×课」贡献一份（含
+  seed 层，每门课一份）+ 本码每门 WebTerms 一份（text∪auto−auto_del，`personalTerms` 同口径）
+  + 本码每节 `sessterms` 一份；术语小写折叠空白；只回 df≥1 前 5000 条（df 降序再字母序）。
+  idf 不在服务端算 —— 浏览器 `log(1 + n_docs/df)` 与 `eval_sigs.py` 同式。规则在
+  `web-terms-core.coursePoolDf`（纯函数），池 DO 新内部接口 `/pool`（share+seed 全量，startAfter 分页），
+  handler 侧 `coursePoolRoute` 合本码那两种份。不碰会话账本（缺 `WEB_SESSIONS` 照答）；池 DO 没绑 → 503；
+  个人层 / sessterms 读不到只少那几份（fail-soft）。
+- **`GET /v1/web/sigs` 带 `negatives`**：本码全部否定对按节分组（键 `neg:<sid>:<course>` 位置切分，
+  课名含冒号不坏），浏览器只用本节那一组 ——「重开页面拿不回已点过的不是」补上了。
+- **`web/src/lib/course/end-match.ts`（深模块，接口已冻结给 owen-89 的前端）**：`matchSession`
+  （词池 → 签名 → PUT sig → GET sigs 去本节 → 否定表 → decide；任何一步失败回 none 不抛；
+  词池同会话内存缓存不进 localStorage）+ `rejectCourse` / `saveCourseMeta`（用户点的动作，失败抛
+  ApiError）。suggest 两级：`heardCode` 优先，否则第一个章节标题。没课名（空 / 未命名）的节不当候选。
+- **`web/src/lib/api/web-course.ts`**：sig / sigs / course-meta / course-neg / course-pool 五个客户端
+  包装（`ApiError` 出口；坏 session_id 本地挡；sigs 坏行整行丢；池回包形状破抛错不装成功）。
+- 测试：`web/tests/course/end-match.test.ts`（11 例：三档 / 两级 suggest / 池挂·sig 挂回 none /
+  否定表剔真课 / 本节与未命名不当候选 / 缓存只拉一次 / rejectCourse 抛错）、
+  `web/tests/api/web-course.test.ts`（8 例）、Worker `test-web-course-pool.mjs`（4 例：三来源计数 /
+  大小写折叠 / 5000 截断纯逻辑 / DELETE 后本码 sessterms 消失 / 绑定豁免与 503）+
+  `test-web-course.mjs` C8a（sigs 否定表分组与键序）。
+
+落地决策（计划没写死、这里拍的）：
+
+1. **sessterms 只读最近 40 节**（`SESSTERMS_POOL_MAX`）：免费档子请求预算 50/请求（list 1 + 逐节 get），
+   键里没有时间序，超的那几份对 df 影响可忽略。
+2. **空集合的份不计数**：对 df 无贡献，计进 n_docs 只会虚抬全部 idf（P0 语料里没有空份，不构成口径偏移）。
+3. **本码 WebTerms 的一份用 `personalTerms` 合并口径**（text∪auto−auto_del）：与 /auto 的并池同一条规则，
+   不另起一套。
+4. **同一次 PUT terms（share 开）会算两份**（池贡献一份 + 本码 WebTerms 一份）：口径按计划字面执行
+   （「共享池每条码×课贡献一份 + 本码 WebTerms 每门课一份」），份与份之间不去重 —— idf 只看稀疏度，
+   双计不会把任何词推进 / 退出签名，只轻微抬高分母。
+5. **词池缓存在模块变量**，`resetCoursePoolCache()` 只给测试用（接口冻结，不能加参数）。

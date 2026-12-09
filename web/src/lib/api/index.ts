@@ -23,8 +23,11 @@ export {
 	getSession,
 	listSessions,
 	renameSession,
+	getLines,
 	deleteAll,
 	type EndResult,
+	type LinesPage,
+	type SessionLine,
 	type ListResult,
 	type PutResult,
 	type SessionSummary,
@@ -74,9 +77,10 @@ import type {
 	TermsAll,
 	WebTermsOptions
 } from './web-terms';
-import { startSession, putLines, endSession, getSession, listSessions, renameSession, deleteAll } from './web-session';
+import { startSession, putLines, endSession, getSession, listSessions, renameSession, getLines, deleteAll } from './web-session';
 import type {
 	EndResult,
+	LinesPage,
 	ListResult,
 	PutResult,
 	SessionView,
@@ -111,6 +115,9 @@ export const api = {
 	/** GET /v1/web/sessions */
 	listSessions: (opts?: WebSessionOptions & { limit?: number; before?: string }): Promise<ListResult> =>
 		listSessions(opts),
+	/** GET /v1/web/session/:id/lines —— 服务器上的逐句（分页，after = 上一页最后一条的 seq） */
+	getLines: (id: string, opts?: WebSessionOptions & { after?: number; limit?: number }): Promise<LinesPage> =>
+		getLines(id, opts),
 	/** PATCH /v1/web/session/:id —— 课后改课名（只动 course） */
 	renameSession: (
 		id: string,

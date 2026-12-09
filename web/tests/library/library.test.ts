@@ -17,7 +17,7 @@ test('本机和服务器同一节只出一次，课名本机优先，句数取�
 	const g = libraryOf([srv('S1', 'OLD', 2, 40, '需求曲线')], [loc('L1', 'ECON10770', 2)], srvOf);
 	assert.equal(g.length, 1);
 	assert.deepEqual(g[0].items, [
-		{ id: 'L1', local: 'L1', server: 'S1', course: 'ECON10770', title: '需求曲线', at: Date.UTC(2026, 11, 2, 10), lines: 40 }
+		{ id: 'L1', local: 'L1', server: 'S1', course: 'ECON10770', title: '需求曲线', at: Date.UTC(2026, 11, 2, 10), lines: 40, minutes: null }
 	]);
 });
 
@@ -53,4 +53,56 @@ test('课后页的 id：本机 id / 服务器 id 反查本机 / 只在服务器'
 	assert.deepEqual(resolveSession('L1', local, srvOf), { local: 'L1', server: 'S1' });
 	assert.deepEqual(resolveSession('S1', local, srvOf), { local: 'L1', server: 'S1' });
 	assert.deepEqual(resolveSession('S8', local, srvOf), { local: null, server: 'S8' });
+});
+
+test('本机记了下课时间才有分钟数', () => {
+	const g = libraryOf([], [{ session_id: 'L1', course: 'X', started_at: 0, ended_at: 52 * 60000 }, loc('L2', 'X', 1)], () => null);
+	assert.deepEqual(
+		g[0].items.map((i) => i.minutes).sort(),
+		[52, null].sort()
+	);
+});
+
+import { dayParts, searchLibrary, type LibItem } from '../../src/lib/library/library.ts';
+
+const item = (id: string, o: Partial<LibItem> = {}): LibItem => ({
+	id,
+	local: id,
+	server: null,
+	course: 'ECON10770',
+	title: '',
+	at: 0,
+	lines: null,
+	minutes: null,
+	...o
+});
+
+test('日期两行：有分钟数才写分钟', () => {
+	const at = new Date(2026, 11, 1, 10).getTime(); // 本地时间 12 月 1 日，周二
+	assert.deepEqual(dayParts(at, 52), { day: '12 月 1 日', sub: '周二，52 分钟' });
+	assert.deepEqual(dayParts(at, null), { day: '12 月 1 日', sub: '周二' });
+});
+
+test('搜索：字幕命中带前后文、不分大小写；命中多的在前；只命中标题时没有片段', () => {
+	const lines: Record<string, { seq: number; en: string; zh: string }[]> = {
+		A: [{ seq: 3, en: 'The Instrument must be relevant', zh: '工具变量必须相关' }],
+		B: [
+			{ seq: 1, en: 'instrument one', zh: '' },
+			{ seq: 2, en: 'another instrument', zh: '' }
+		]
+	};
+	const hits = searchLibrary(
+		[item('A', { at: 2 }), item('B', { at: 1 }), item('C', { title: '工具变量 Instrument 的两个条件', at: 3 })],
+		(l) => lines[l],
+		'instrument'
+	);
+	assert.deepEqual(hits.map((h) => [h.item.id, h.count]), [['B', 2], ['A', 1], ['C', 0]]);
+	assert.deepEqual(hits[1].snip, { before: 'The ', match: 'Instrument', after: ' must be relevant', seq: 3 });
+	assert.equal(hits[2].snip, null);
+});
+
+test('搜索：一句中英都命中只算一次；空查询不出结果', () => {
+	const ls = [{ seq: 1, en: 'GDP rises', zh: 'GDP 上升' }];
+	assert.equal(searchLibrary([item('A')], () => ls, 'gdp')[0].count, 1);
+	assert.deepEqual(searchLibrary([item('A')], () => ls, '  '), []);
 });

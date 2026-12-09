@@ -245,14 +245,14 @@
 	let sumAt = $state(0);
 	// 只在 dev：`?demo=1&srv=s_…` 让示例回放也去读某节课的总结，给设计稿 / 截图看侧栏
 	const devSrv = import.meta.env.DEV ? page.url.searchParams.get('srv') : null;
-	/** 实验开关（2026-12-09，只给自己测）：`?sxzh=1` 开、`?sxzh=0` 关，记在本机；中文草稿改用 Soniox 自带翻译 */
+	/** 中文草稿用 Soniox 自带翻译（2026-12-09 Owen 定默认开）：`?sxzh=0` 关、`?sxzh=1` 开，记在本机 */
 	function sonioxZhOn(): boolean {
 		try {
 			const q = page.url.searchParams.get('sxzh');
 			if (q === '1' || q === '0') localStorage.setItem('cl.sxzh', q);
-			return localStorage.getItem('cl.sxzh') === '1';
+			return localStorage.getItem('cl.sxzh') !== '0';
 		} catch {
-			return false;
+			return true;
 		}
 	}
 	const serverId = $derived(devSrv ?? syncView?.server_id ?? null);

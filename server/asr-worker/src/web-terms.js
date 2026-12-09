@@ -7,7 +7,8 @@
 import { MAX_BODY_BYTES } from "./web-session-core.js";
 import {
   FIELD_PREFIXES, SHARED_FIELD_MAX, SHARED_LIST_MAX, SHARED_MAX, SHARED_MIN_USERS, SHARED_SEED_MAX, SHARED_SUBJECT_MAX,
-  checkPut, courseKeyOf, fieldOf, mergeTiers, parseTermsText, poolStats, seedKeyOf, subjectOf, termsAllSummary,
+  SESSTERMS_POOL_MAX, TERM_MAX_LEN, TERMS_MAX_LINES, autoRows, checkPut, courseKeyOf, coursePoolDf, poolDocsShareable, fieldOf, isUnnamed, mergeAuto, mergeTiers,
+  normalizeCourse, parseTermsText, personalTerms as personalLines, poolStats, seedKeyOf, subjectOf, termKey, termsAllSummary,
 } from "./web-terms-core.js";
 import { codeHashHex } from "./web-session-core.js";
 
@@ -43,20 +44,38 @@ export class WebTerms extends DurableObjectBase {
     }
     if (url.pathname === "/all") return this.#all();
     if (url.pathname === "/put") return this.#put(body);
+    if (url.pathname === "/auto") return this.#auto(body);
+    if (url.pathname === "/auto-del") return this.#autoDel(body);
     return json({ error: "not_found" }, 404);
   }
 
+  // ⭐ 2026-12-09 返工 C：text 只回**手写原文**；auto 另附成 `[{en, zh, n}]`（autoRows：
+  //    已减 auto_del、按 n 降序）。合并口径在两端各有一份纯函数 —— handler 的 personalTerms
+  //    （/v1/runner/context 的 personal）与网页客户端的 personalTerms(text, auto)，同组表驱动。
+  //    之前 /all 回 merged text 会让自动词在用户下一次整段 PUT 时「升格」进手写 text
+  //    （之后 auto-del 管不到、n 丢、术语本分不出哪些是自动的）。没有 auto 的老课不加字段。
   async #all() {
     const courses = {};
     for (const [k, v] of await this.storage.list({ prefix: "course:" })) {
-      courses[k.slice("course:".length)] = { text: v.text, updated_at: v.updated_at };
+      const row = { text: typeof v.text === "string" ? v.text : "", updated_at: v.updated_at };
+      if (Array.isArray(v.auto) && v.auto.length) {
+        row.auto = autoRows(v).map((a) => ({
+          en: a.en, zh: typeof a.zh === "string" ? a.zh : "", n: Number(a.n) || 0,
+        }));
+        row.auto_del = v.auto_del ?? [];
+      }
+      courses[k.slice("course:".length)] = row;
     }
     return json({ courses });
   }
 
   // `updated_at` 由调用方给（handler 用 Date.now()），DO 不回自己读钟 —— 同一段重放拿到同一个值。
-  async #put({ course, text, updated_at }) {
+  // ⭐ 2026-12-09 返工 B：`share` 是码级一个值（存键 `share`，与 course: 键同层），
+  //    记最近一次 PUT 的 share；没 PUT 过 = 缺省 true（与客户端默认一致）。/auto 回它，
+  //    handler 拿它决定 auto 层进不进共享池 —— 没它，用户关了「共享术语」自动词照样进池。
+  async #put({ course, text, share, updated_at }) {
     if (typeof course !== "string" || typeof text !== "string") return json({ error: "bad_body" }, 400);
+    await this.storage.put("share", share === true);
     const key = `course:${course}`;
     const prev = await this.storage.get(key);
     if (!text) {
@@ -66,8 +85,49 @@ export class WebTerms extends DurableObjectBase {
     }
     if (prev && prev.text === text) return json({ course, updated_at: prev.updated_at });
     const at = Number.isFinite(updated_at) ? updated_at : Date.now();
-    await this.storage.put(key, { text, updated_at: at });
+    // ⭐ 2026-12-09：写 text 时带上 auto/auto_del/auto_sids（prev 里的照搬）—— 否则一次 PUT
+    //    会把自动层整个抹掉。手写 text 本身一字不动；响应形状也不变（旧测试钉着）。
+    await this.storage.put(key, {
+      text, updated_at: at,
+      auto: prev?.auto ?? [], auto_del: prev?.auto_del ?? [], auto_sids: prev?.auto_sids ?? [],
+    });
     return json({ course, updated_at: at });
+  }
+
+  // ⭐ 2026-12-09：一节的新词并进该课 auto 层。规则全在 core.mergeAuto；
+  //    课名 / 正文校验在 Worker 路由，这里只做最小形状检查。写回只在真有变化时（无谓不刷新）。
+  //    响应带码级 `share`（最近一次 PUT 的值，没 PUT 过 = true）：handler 拿它决定进不进共享池。
+  async #auto({ course, terms, sid, now }) {
+    if (typeof course !== "string" || !course || !Array.isArray(terms)) return json({ error: "bad_body" }, 400);
+    const key = `course:${course}`;
+    const share = (await this.storage.get("share")) !== false;
+    const prev = await this.storage.get(key);
+    const r = mergeAuto(prev, terms, typeof sid === "string" ? sid : "",
+      Number.isFinite(now) ? now : Date.now());
+    if (r.added > 0 || r.bumped > 0) await this.storage.put(key, r.entry);
+    return json({ course, added: r.added, bumped: r.bumped, dup_sid: r.dupSid, share });
+  }
+
+  // ⭐ 2026-12-09：把一个自动词移进 auto_del（墓碑，照桌面 prep-state 的口径：删过不复活）。
+  //    auto 里同名的一并拿掉；词不在 auto 里也照立墓碑（后来者不再加回来）。
+  async #autoDel({ course, en, now }) {
+    if (typeof course !== "string" || !course || typeof en !== "string" || !en.trim()) {
+      return json({ error: "bad_body" }, 400);
+    }
+    const key = `course:${course}`;
+    const prev = await this.storage.get(key);
+    const e = prev ?? { text: "", auto: [], auto_del: [] };
+    const k = termKey(en);
+    const auto = (Array.isArray(e.auto) ? e.auto : []).filter((a) => termKey(a.en) !== k);
+    const autoDel = Array.isArray(e.auto_del) ? [...e.auto_del] : [];
+    const had = autoDel.some((d) => termKey(d) === k);
+    if (!had) autoDel.push(en.trim());
+    const deleted = (Array.isArray(e.auto) ? e.auto.length : 0) - auto.length;
+    if (deleted > 0 || !had) {          // 墓碑新立 / auto 真删了条 → 落盘；重复删不动写
+      await this.storage.put(key, { ...e, auto, auto_del: autoDel,
+        updated_at: Number.isFinite(now) ? now : Date.now() });
+    }
+    return json({ course, deleted });
   }
 }
 
@@ -90,7 +150,9 @@ export class WebTermsPool extends DurableObjectBase {
       try { body = await request.json(); } catch { return json({ error: "bad_body" }, 400); }
     }
     if (url.pathname === "/set") return this.#set(body);
+    if (url.pathname === "/auto") return this.#autoAdd(body);
     if (url.pathname === "/seed") return this.#seed(body);
+    if (url.pathname === "/pool") return this.#pool();
     if (url.pathname === "/list") return this.#list(url.searchParams.getAll("pre"));
     return json({ error: "not_found" }, 404);
   }
@@ -110,6 +172,31 @@ export class WebTermsPool extends DurableObjectBase {
     return json({ course_key });
   }
 
+  // ⭐ 2026-12-09：一节新词**增量**并进这枚码的贡献（不覆盖手写那次 /set 的内容）。
+  //    同 /set 一样只存 en 行；去重用 termKey。溢出 500 条闸时先保老贡献（池是加分项）。
+  async #autoAdd({ course_key, hash, terms }) {
+    if (typeof course_key !== "string" || !course_key || typeof hash !== "string" || !hash
+      || !Array.isArray(terms)) return json({ error: "bad_body" }, 400);
+    const key = `share:${course_key}:${hash}`;
+    const prev = await this.storage.get(key);
+    const lines = parseTermsText(typeof prev?.text === "string" ? prev.text : "").lines || [];
+    const seen = new Set(lines.map(termKey));
+    const added = [];
+    for (const en of terms) {
+      const s = String(en ?? "").trim();
+      if (!s || s.length > TERM_MAX_LEN) continue;
+      const k = termKey(s);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      added.push(s);
+    }
+    if (!added.length) return json({ course_key, added: 0 });
+    const merged = [...lines, ...added];
+    if (merged.length > TERMS_MAX_LINES) merged.length = TERMS_MAX_LINES;
+    await this.storage.put(key, { text: merged.join("\n"), updated_at: Date.now() });
+    return json({ course_key, added: added.length });
+  }
+
   // ⭐ 2026-12-03：作者导入的种子词（`seed:<课号>:v1`）。空 text = 删。只有管理接口会调到这里。
   async #seed({ seed_key, text }) {
     if (typeof seed_key !== "string" || !seed_key.startsWith("seed:") || typeof text !== "string") {
@@ -118,6 +205,27 @@ export class WebTermsPool extends DurableObjectBase {
     if (!text) { await this.storage.delete(seed_key); return json({ seed_key, deleted: true }); }
     await this.storage.put(seed_key, { text, updated_at: Date.now() });
     return json({ seed_key });
+  }
+
+  // ⭐ 2026-12-09 认课词池：share:（每条「码×课」贡献一份）+ seed:（每门课一份）→ {n_docs, df}。
+//    折叠 / 空集合不计数 / 截断全在 core.coursePoolDf；本码那几种份在 handler 合（见 coursePoolRoute）。
+//    分页走 startAfter：真 DO 单次 list 有 1000 键上限；测试假件一次回全量，同样收敛。
+  async #pool() {
+    const docs = [];
+    for (const prefix of ["share:", "seed:"]) {
+      let after = "";
+      for (;;) {
+        const page = await this.storage.list({ prefix, limit: 1000, startAfter: after });
+        if (!page.size) break;
+        for (const [k, v] of page) {
+          after = k;
+          const lines = parseTermsText(typeof v?.text === "string" ? v.text : "").lines || [];
+          docs.push({ hash: prefix === "seed:" ? null : keyOfShareHash(k), lines });
+        }
+        if (page.size < 1000) break;
+      }
+    }
+    return json(coursePoolDf({}, poolDocsShareable(docs)));
   }
 
   // 一批**存储前缀**的全部贡献 → `{ entries: [{key, text}] }`；汇总 / 挡码 / 排序全在 core 的纯函数里。
@@ -134,8 +242,9 @@ export class WebTermsPool extends DurableObjectBase {
 }
 
 // ---- handler 侧：路径匹配 + 三个接口 ----// 鉴权 / 来源 / install 形状 / 查码 / 限流**全部**在 handler.webRoute 里已经做完，这里只认路径形状、挑方法与 body。
-export const TERMS_KINDS = ["terms", "terms_shared", "terms_put"];
+export const TERMS_KINDS = ["terms", "terms_shared", "terms_put", "terms_auto_del"];
 // 课名先过 encodeURIComponent 才拼进来（中文 / 空格 / 斜杠都能带），非空即可 —— 真校验在 core。
+// ⚠️ `auto-del` 排在 `:course` 之前匹配；代价同 `shared`：课名恰叫 "auto-del" 时 PUT 不进去（回 404）。
 const COURSE_PATH = /^\/v1\/web\/terms\/([^/]+)$/;
 
 /** `/v1/web/terms*` 的方法 + 路径 → kind（不在这一族 / 方法不对 → null，调用方回 404）。 */
@@ -143,6 +252,7 @@ export function matchTermsPath(method, path) {
   if (path === TERMS_PREFIX) return method === "GET" ? "terms" : null;
   // ⚠️ `/terms/shared` 必须排在 `/terms/:course` 前面 —— 否则课名会被当成 "shared"。
   if (path === `${TERMS_PREFIX}/shared`) return method === "GET" ? "terms_shared" : null;
+  if (path === `${TERMS_PREFIX}/auto-del`) return method === "POST" ? "terms_auto_del" : null;
   if (method !== "PUT") return null;
   return COURSE_PATH.test(path) ? "terms_put" : null;
 }
@@ -231,6 +341,22 @@ export async function termsRoute(request, env, ev, path, { hash }) {
     return json({ course_key: key, subject: merged.subject, field: merged.field, terms: merged.terms });
   }
 
+  // POST /v1/web/terms/auto-del —— 把一个自动词移进墓碑（页面「删掉这个词」用，2026-12-09）。
+  // 只动 auto 层：手写 text 不碰；删过的词以后不再加回来。
+  if (path === `${TERMS_PREFIX}/auto-del` && method === "POST") {
+    const body = await readJson(request);
+    if (body.error) return json({ error: body.error }, 413);
+    const b = body.json;
+    const course = normalizeCourse(b?.course);
+    if (course === null) return json({ error: "bad_body", detail: "course" }, 400);
+    const en = typeof b?.en === "string" ? b.en : "";
+    if (!en.trim() || en.length > TERM_MAX_LEN) return json({ error: "bad_body", detail: "en" }, 400);
+    if (!personal) return json({ error: "upstream", detail: "web_terms" }, 503);
+    const wr = await (await call(personal, "/auto-del", { course, en, now: Date.now() })).json();
+    if (wr.error) return json({ error: wr.error }, 502);
+    return json({ course: wr.course, deleted: wr.deleted });
+  }
+
   // PUT /v1/web/terms/:course —— 写一门课；空 text = 删掉；share 决定进不进池
   if (method === "PUT" && path.startsWith(`${TERMS_PREFIX}/`)) {
     const rawCourse = courseFromPath(path);
@@ -243,7 +369,7 @@ export async function termsRoute(request, env, ev, path, { hash }) {
     if (checked.error) return json({ error: checked.error, detail: checked.detail }, 400);
     const now = Date.now();
     const wr = await (await call(personal, "/put", {
-      course: checked.course, text: checked.text, updated_at: now,
+      course: checked.course, text: checked.text, share: checked.share, updated_at: now,
     })).json();
     if (wr.error) return json({ error: wr.error }, 502);
 
@@ -272,8 +398,9 @@ function courseKeyHit(courses, course) {
   return hits.length === 1 ? courses[hits[0]] : null;
 }
 
-/** 一枚码该课的个人术语（拆行后）：DO 读不到 / 课名没有 → []。2026-12-08 起 runner 的
- *  GET /v1/runner/context 也用它 —— 两边同一口径，别处不再手抄「/all 再取该课」。 */
+/** 一枚码该课的个人术语（**合并口径**拆行后）：DO 读不到 / 课名没有 → []。2026-12-08 起
+ *  runner 的 GET /v1/runner/context 也用它。⭐ 2026-12-09 返工 C：/all 的 text 是手写原文，
+ *  这里合上 auto —— 上课 / 预写 glossary 用的仍是 text ∪ auto − auto_del。 */
 export async function personalTerms(env, hash, course) {
   const personal = stubOf(env.WEB_TERMS, hash);
   if (!personal || !course) return [];
@@ -281,8 +408,7 @@ export async function personalTerms(env, hash, course) {
     const body = await (await call(personal, "/all")).json();
     const courses = body?.courses && typeof body.courses === "object" ? body.courses : {};
     const hit = courseKeyHit(courses, course);
-    const parsed = parseTermsText(typeof hit?.text === "string" ? hit.text : "");
-    return parsed.lines || [];
+    return personalLines({ text: hit?.text ?? "", auto: hit?.auto, auto_del: hit?.auto_del });
   } catch {
     console.log(JSON.stringify({ terms: "personal_read_failed", course: String(course).slice(0, 40) }));
     return [];
@@ -370,4 +496,100 @@ export async function adminTermsAll(env, codes, { concurrency = 8 } = {}) {
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, worker));
   return termsAllSummary(rows);
+}
+
+// ---- 每节课术语自动存回的接线（2026-12-09，docs/PLAN-web-terms-auto-20261209.md）----
+
+/** 本节 sessterms 的 R2 键。DELETE /v1/web/data 按前缀 `web/<hash>/` 一起删（测试钉住）；
+ *  web/ 前缀 30 天过期 —— 存的只是「这节交过哪些词」，不是用户术语本体。 */
+export const sesstermsKey = (hash, sid) => `web/${hash}/sessterms/${sid}.json`;
+
+/**
+ * 把一节的新词并进该码该课的 auto 层 + 共享池（runner PUT / 改名后 PATCH 共用这一条）。
+ * 个人层是权威：DO 没绑 / 调不通 → 抛给调用方；池是加分项：写失败只记日志（同 /put 后那条）。
+ * 返回 `{merged, added, bumped}` —— merged=false 就是「这节没并进去」（R2 里还留着，改名时还能补）。
+ */
+export async function mergeAutoTerms(env, hash, course, terms, sid, { now = Date.now() } = {}) {
+  const personal = stubOf(env.WEB_TERMS, hash);
+  if (!personal) return { merged: false, added: 0, bumped: 0 };
+  const wr = await (await call(personal, "/auto", { course, terms, sid, now })).json();
+  if (wr.error) {
+    console.log(JSON.stringify({ terms: "auto_merge_rejected", course: String(course).slice(0, 40), detail: wr.error }));
+    return { merged: false, added: 0, bumped: 0 };
+  }
+  // ⭐ 2026-12-09 返工 B：共享池只在码级 share 开着时才吃自动词（WebTerms 记的最近一次 PUT
+  //    的 share，没 PUT 过 = 开）。用户关掉（PUT share=false）那条路本来就把它在池里的贡献
+  //    整条撤掉（同手写那条 text:"" 的口径）；关着期间来的自动词不进池，重开也只进新来的。
+  const key = courseKeyOf(course);
+  const pool = stubOf(env.WEB_TERMS_POOL, POOL_NAME);
+  if (key && pool && wr.share !== false) {
+    try {
+      await call(pool, "/auto", { course_key: key, hash, terms: (terms || []).map((t) => t?.en) });
+    } catch { console.log(JSON.stringify({ terms: "pool_auto_failed", course_key: key })); }
+  }
+  return { merged: true, added: wr.added, bumped: wr.bumped };
+}
+
+/**
+ * 改课名成功后把该节的 sessterms 并进新课名的 auto 层（handler 在 waitUntil 里调，永不抛）。
+ * 占位课名 / 没存过 / 空表 → 不动。同一节重复并靠 DO 的 auto_sids 幂等（n 不双计）。
+ */
+export async function mergeSessionTerms(env, hash, sid, course) {
+  try {
+    if (!env?.WEB_DATA || isUnnamed(course)) return { merged: false };
+    const obj = await env.WEB_DATA.get(sesstermsKey(hash, sid));
+    if (!obj) return { merged: false };
+    const b = JSON.parse(await obj.text());
+    const terms = Array.isArray(b?.terms) ? b.terms : [];
+    if (!terms.length) return { merged: false };
+    return await mergeAutoTerms(env, hash, course, terms, sid);
+  } catch (e) {
+    console.log(JSON.stringify({ terms: "sessterms_merge_failed", sid: String(sid),
+      msg: String(e?.message || e).slice(0, 120) }));
+    return { merged: false };
+  }
+}
+
+// ---- 认课词池的出口（2026-12-09，GET /v1/web/course-pool）----
+
+/**
+ * 这枚码的认课词池：共享池全部贡献（池 DO /pool，含 seed 层）+ 本码的两种份（每门 WebTerms 一份
+ * text∪auto−auto_del、每节 sessterms 一份）→ `{n_docs, df}`（≤ COURSE_POOL_MAX 条）。
+ * idf 不在这里算 —— 浏览器端 idf = log(1 + n_docs / df)，与 eval_sigs.py 同式。
+ * 本节自己的术语此刻还没进池（runner 课后才提），天然就是 P0 的留一口径，不用特殊处理。
+ * 池 DO 没绑 → 503；个人层 / sessterms 读不到只是少那几份（fail-soft：词池是加分项，不该把弹窗堵死）。
+ * sessterms 只读 SESSTERMS_POOL_MAX 节：免费档子请求预算 50/请求（list 1 次 + 逐节 get），
+ * 超过的那几份对 df 影响可忽略 —— 键里没有时间序，取哪节都是随机的，不排序了。
+ */
+export async function coursePoolRoute(env, hash) {
+  const pool = stubOf(env.WEB_TERMS_POOL, POOL_NAME);
+  if (!pool) return json({ error: "upstream", detail: "web_terms_pool" }, 503);
+  let base = { n_docs: 0, df: {} };
+  try {
+    const r = await call(pool, "/pool");
+    const b = await r.json();
+    if (b && typeof b.n_docs === "number" && b.df && typeof b.df === "object") base = b;
+  } catch {
+    return json({ error: "upstream", detail: "web_terms_pool" }, 502);
+  }
+  const docs = [];
+  const personal = stubOf(env.WEB_TERMS, hash);
+  if (personal) {
+    try {
+      const body = await (await call(personal, "/all")).json();
+      for (const row of Object.values(body?.courses ?? {})) docs.push(personalLines(row));
+    } catch { /* 个人层读不到 → 少这几份，不拖垮词池 */ }
+  }
+  if (env.WEB_DATA) {
+    try {
+      const page = await env.WEB_DATA.list({ prefix: `web/${hash}/sessterms/`, limit: SESSTERMS_POOL_MAX });
+      for (const o of (page.objects || []).slice(0, SESSTERMS_POOL_MAX)) {
+        const obj = await env.WEB_DATA.get(o.key);
+        if (!obj) continue;
+        const b = JSON.parse(await obj.text());
+        docs.push((Array.isArray(b?.terms) ? b.terms : []).map((t) => t?.en));
+      }
+    } catch { /* sessterms 读不到 → 少这几份 */ }
+  }
+  return json(coursePoolDf(base, docs));
 }

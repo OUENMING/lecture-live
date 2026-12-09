@@ -57,6 +57,30 @@ test('getTerms：GET /v1/web/terms，头是 web 那套', async () => {
 	assert.deepEqual(res.courses.ECON10770, { text: 'a\nb', updated_at: 1700000000000 });
 });
 
+test('返工 C：getTerms 透传 auto / auto_del（/all 只回手写 text + auto 列表）', async () => {
+	const { fetch } = fakeFetch(() =>
+		json(200, {
+			courses: {
+				ECON10770: {
+					text: 'a',
+					auto: [{ en: 'Deadweight Loss', zh: '无谓损失', n: 3 }],
+					auto_del: ['beta'],
+					updated_at: 1700000000000
+				}
+			}
+		})
+	);
+
+	const res = await getTerms({ fetch });
+
+	assert.deepEqual(res.courses.ECON10770, {
+		text: 'a',
+		auto: [{ en: 'Deadweight Loss', zh: '无谓损失', n: 3 }],
+		auto_del: ['beta'],
+		updated_at: 1700000000000
+	});
+});
+
 test('getTerms：没有课程就空表', async () => {
 	const { fetch } = fakeFetch(() => json(200, { courses: {} }));
 	assert.deepEqual(await getTerms({ fetch }), { courses: {} });

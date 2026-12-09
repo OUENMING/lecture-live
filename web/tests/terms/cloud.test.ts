@@ -19,6 +19,7 @@ import {
 	termsForClass,
 	type TermsApi
 } from '../../src/lib/terms/cloud.ts';
+import { autoTerms, saveAutoTerms } from '../../src/lib/terms/personal.ts';
 
 class FakeStorage {
 	readonly map = new Map<string, string>();
@@ -129,6 +130,50 @@ test('pullTerms：拉不到就什么都不动（不抛）', async () => {
 	assert.equal(termsText('ECON10770'), 'mine');
 });
 
+test('返工 C：远端赢时 text 落手写原文、auto 另存缓存（不并进 text）', async () => {
+	localStorage.setItem('cl.terms.econ10770', 'old');
+	localStorage.setItem(META_KEY, JSON.stringify({ ECON10770: 100 }));
+	const { api, puts } = fakeApi({
+		courses: {
+			ECON10770: {
+				text: 'new term',
+				auto: [
+					{ en: 'Deadweight Loss', zh: '无谓损失', n: 3 },
+					{ en: 'new term', n: 1 }
+				],
+				auto_del: ['beta'],
+				updated_at: 200
+			}
+		}
+	});
+
+	assert.deepEqual(await pullTerms(api), { updated: 1 });
+	assert.equal(termsText('ECON10770'), 'new term', 'text 只有手写原文 —— 自动词不升格');
+	assert.deepEqual(autoTerms('ECON10770'), [
+		{ en: 'Deadweight Loss', zh: '无谓损失', n: 3 },
+		{ en: 'new term', n: 1 }
+	]);
+	// 旧回包没有 auto：本机缓存清空、text 照落（旧服务端兼容）
+	const { api: api2 } = fakeApi({ courses: { ECON10770: { text: 'new term', updated_at: 300 } } });
+	assert.deepEqual(await pullTerms(api2), { updated: 1 });
+	assert.deepEqual(autoTerms('ECON10770'), [], '远端没有 auto → 缓存清空');
+	assert.equal(puts.length, 0, '没有排队，不用推');
+});
+
+test('返工 C：text 一样但 auto 变了（/auto 也刷 updated_at）→ 只对齐 auto', async () => {
+	localStorage.setItem('cl.terms.econ10770', 'same');
+	saveAutoTerms('ECON10770', [{ en: 'Old Auto', n: 1 }]);
+	localStorage.setItem(META_KEY, JSON.stringify({ ECON10770: 100 }));
+	const { api } = fakeApi({
+		courses: { ECON10770: { text: 'same', auto: [{ en: 'New Auto', zh: '新词', n: 2 }], updated_at: 300 } }
+	});
+
+	assert.deepEqual(await pullTerms(api), { updated: 1 });
+	assert.equal(termsText('ECON10770'), 'same', 'text 不动');
+	assert.deepEqual(autoTerms('ECON10770'), [{ en: 'New Auto', zh: '新词', n: 2 }]);
+	assert.equal(meta().ECON10770, 300);
+});
+
 test('pullTerms：内容一样不重复写，只对齐 updated_at', async () => {
 	localStorage.setItem('cl.terms.econ10770', 'same');
 	localStorage.setItem(META_KEY, JSON.stringify({ ECON10770: 100 }));
@@ -207,6 +252,21 @@ test('saveTermsSynced：本机立刻生效，成功时记 updated_at', async () 
 
 	assert.equal(termsText('ECON10770'), 'a\nb');
 	assert.ok(meta().ECON10770 > 0);
+});
+
+test('返工 C：termsForClass 的 personal = 手写 text ∪ 本机 auto（auto 没缓存当空）', async () => {
+	localStorage.setItem('cl.terms.econ10770', 'Price Ceiling');
+	saveAutoTerms('ECON10770', [
+		{ en: 'Shutdown Price', zh: '停业价格', n: 5 },
+		{ en: 'price   ceiling', zh: '', n: 9 },
+		{ en: 'Deadweight Loss', zh: '', n: 2 }
+	]);
+	const { api } = fakeApi({ shared: [] });
+
+	const res = await termsForClass(api, 'ECON10770');
+
+	assert.deepEqual(res.personal, ['Price Ceiling', 'Shutdown Price', 'Deadweight Loss'],
+		'手写在前；auto 按 n 降序；撞词（price ceiling）只留 text 那份');
 });
 
 test('termsForClass：个人在前，共享补位，大小写/空白不同算同词', async () => {

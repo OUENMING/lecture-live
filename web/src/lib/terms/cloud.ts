@@ -7,7 +7,8 @@
 import type { WebTermsOptions } from '../api';
 /** 深一级取 tier 的类型：`../api` 那个 barrel 还没转出它，这一层只借个名字 */
 import type { SharedTier } from '../api/web-terms';
-import { parseTerms, saveTerms, termsText } from '../env';
+import { saveTerms, termsText } from '../env';
+import { autoTerms, personalTerms, saveAutoTerms, type AutoTerm } from './personal';
 
 /** 写只需要这一个：`lib/after` 的调用方不一定有 getTerms / sharedTerms */
 export interface TermsPutApi {
@@ -19,9 +20,12 @@ export interface TermsPutApi {
 	): Promise<{ updated_at: number }>;
 }
 
-/** 这一层用到三个接口（测试可整块替身，不必造完整 api 对象） */
+/** 这一层用到三个接口（测试可整块替身，不必造完整 api 对象）。
+ * ⭐ 2026-12-09 返工 C：`text` 只回手写原文，自动词在 `auto`（旧回包没有 → 当空）。 */
 export interface TermsApi extends TermsPutApi {
-	getTerms(opts?: WebTermsOptions): Promise<{ courses: Record<string, { text: string; updated_at: number }> }>;
+	getTerms(opts?: WebTermsOptions): Promise<{
+		courses: Record<string, { text: string; updated_at: number; auto?: AutoTerm[]; auto_del?: string[] }>
+	}>;
 	sharedTerms(
 		course: string,
 		opts?: WebTermsOptions
@@ -205,7 +209,7 @@ function decide(course: string, remoteAt: number, remoteText: string): Verdict {
  */
 export async function pullTerms(api: TermsApi): Promise<{ updated: number }> {
 	const snap = snapshotTerms(); // 发请求前先拍，回来才能看出这期间本机被改过没有
-	let remote: Record<string, { text: string; updated_at: number }>;
+	let remote: Awaited<ReturnType<TermsApi['getTerms']>>['courses'];
 	try {
 		const res = await api.getTerms();
 		remote = res?.courses && typeof res.courses === 'object' ? res.courses : {};
@@ -220,12 +224,17 @@ export async function pullTerms(api: TermsApi): Promise<{ updated: number }> {
 		const remoteAt = typeof entry.updated_at === 'number' ? entry.updated_at : 0;
 		const verdict = decide(c, remoteAt, entry.text);
 		if (verdict === 'local') {
-			// 本机赢：把本机这份补推上去（失败它会自己排队）
+			// 本机赢：把本机这份补推上去（失败它会自己排队）。auto 是服务端管的，本机不动。
 			await pushTerms(api, c, termsText(c));
 			continue;
 		}
 		if (verdict === 'same') continue;
 		if (termsText(c) === entry.text) {
+			// 手写一样也可能只是 auto 变了（/auto 也刷 updated_at）：对齐 auto、不动 text。
+			if (autoKeyDiffers(c, entry.auto ?? [])) {
+				saveAutoTerms(c, entry.auto ?? []);
+				updated++;
+			}
 			setMetaIfNewer(c, remoteAt);
 			continue;
 		}
@@ -238,10 +247,16 @@ export async function pullTerms(api: TermsApi): Promise<{ updated: number }> {
 			continue;
 		}
 		saveTerms(c, entry.text);
+		saveAutoTerms(c, entry.auto ?? []);   // 返工 C：text 只落手写原文，auto 另存（不升格）
 		setMetaIfNewer(c, remoteAt);
 		updated++;
 	}
 	return { updated };
+}
+
+/** 本机 auto 缓存与远端那份是否一样（一样就不重写本机存储） */
+function autoKeyDiffers(course: string, rows: readonly AutoTerm[]): boolean {
+	return JSON.stringify(autoTerms(course)) !== JSON.stringify(rows);
 }
 
 /** 比较用的归一：大小写 + 折叠空白；共享池去重就用这个口径 */
@@ -258,7 +273,9 @@ export async function termsForClass(
 	course: string,
 	opts: { timeoutMs?: number } = {}
 ): Promise<{ personal: string[]; shared: string[] }> {
-	const personal = parseTerms(termsText(course));
+	// ⭐ 2026-12-09 返工 C：合并口径 —— 手写 text 在前、本机缓存的 auto 补在后
+	//    （与服务端 personalTerms 同口径，纯函数在 ./personal.ts）。auto 没缓存当空。
+	const personal = personalTerms(termsText(course), autoTerms(course));
 	if (!course.trim()) return { personal, shared: [] };
 
 	const timeoutMs = opts.timeoutMs ?? 1500;

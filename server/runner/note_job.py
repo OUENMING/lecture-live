@@ -27,6 +27,11 @@ _COURSE_DATE = re.compile(r"^#\s*(.+?)\s*·\s*(\d{4}-\d{2}-\d{2})\s*·")
 #: 每任务课程术语表的条数上限：personal 在前、shared 补位 —— 与网页上课时的 300 条同口径
 #: （`web/src/lib/terms/cloud.ts` 的 CONTEXT_TERMS_MAX）。
 _GLOSSARY_COURSE_MAX = 300
+#: 一节最多交回多少条术语（与 Worker 的 checkAutoTerms 同值；笔记术语行超了截断，桌面上本就 ≤60）。
+_SESTTERMS_MAX = 60
+#: 笔记里术语行的形状（note_terms.render_table）：`- **en** — zh · src　`ts``；
+#: zh 到 ` · ` / 全角空格制表位 / 行尾为止。占位释义（「（本课术语）」开头）不算译名。
+_TERM_ROW = re.compile(r"^- \*\*(?P<en>.+?)\*\* — (?P<zh>.+?)(?: · |　`|$)", re.M)
 #: 课名里带这些就不当文件名用：路径分隔 / 上一级 / 点开头（隐藏文件区）。
 _UNSAFE_COURSE = re.compile(r"[/\\]|\.\.|^\.")
 
@@ -198,6 +203,41 @@ def _write_context_glossary(work: Path, ctx: dict, course: str, log) -> None:
     (gdir / f"{course}.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 
+def _zh_glosses(md: str) -> dict:
+    """笔记术语行 en（小写）→ zh；占位 / 空 gloss 不算有译名。"""
+    out: dict = {}
+    for m in _TERM_ROW.finditer(md or ""):
+        zh = (m.group("zh") or "").strip()
+        if not zh or zh.startswith("（"):
+            continue
+        out.setdefault(m.group("en").strip().lower(), zh)
+    return out
+
+
+def _session_terms(md: str) -> list:
+    """本节笔记术语行里的**全部词**（≤ _SESTTERMS_MAX），zh 照笔记行取（占位 / 空不算译名）。
+    交回形状 [{en, zh?}]（Worker 的 checkAutoTerms 会再清洗一遍，这里只管拼）。
+    ⭐ 不取 <work>/glossary 的前后差集：词进 auto 层后下节 context 就预写进表里，差集永远为空、
+    n 涨不动；全量上报让 Worker 的 mergeAuto 对已在 auto 层的词自己 n+1（按节数排序才护得住），
+    同一节重报 / 重试由那头的 auto_sids 幂等挡住。"""
+    gl = _zh_glosses(md)
+    rows: list = []
+    seen: set = set()
+    for m in _TERM_ROW.finditer(md or ""):
+        en = m.group("en").strip()
+        if not en:
+            continue
+        k = en.lower()
+        if k in seen:
+            continue
+        seen.add(k)
+        zh = gl.get(k, "")
+        rows.append({"en": en, **({"zh": zh} if zh else {})})
+        if len(rows) >= _SESTTERMS_MAX:
+            break
+    return rows
+
+
 def _write_context_materials(home: Path, ctx: dict, course: str, log) -> None:
     """课件：先整个清掉 RUNNER_HOME 的 `courses/`，再把每份写成
     `paths.materials_dir(课名) / <安全文件名>.md`（Materials.for_course 只收 .md/.txt）。
@@ -303,6 +343,7 @@ def _recap_fn_for(*, key, raw: bool, day, ctx: dict | None, log, capture: list):
     def recap_fn(payload: dict) -> dict:
         try:
             data = payload if isinstance(payload, dict) else {}
+            chs = ((data.get("chapters") or {}).get("chapters") or [])
             duties = _recap.merge_duties(
                 (prev_data or {}).get("duties"),
                 _recap.duties_from_items(data.get("duties"), day=day),
@@ -318,11 +359,15 @@ def _recap_fn_for(*, key, raw: bool, day, ctx: dict | None, log, capture: list):
             out = _recap.build(
                 course=data.get("course") or "", date=data.get("date") or "",
                 session=data.get("session") or "",
-                chapters=(data.get("chapters") or {}).get("chapters") or [],
+                chapters=chs,
                 keypoints=data.get("keypoints") or [],
                 lost=[x for x in (data.get("lost") or [])],
                 duties=duties, tail=data.get("tail") or "", chat=chat)
             if out:
+                # 2026-12-09 开课台要「上一节标题」：第一章中文标题（title_zh 优先 → title → ""）。
+                # 桌面 recap.py 不改，在 runner 侧补字段；老 recap.json 没 title，Worker / 前端各自兜底。
+                first = chs[0] if isinstance(chs, list) and chs and isinstance(chs[0], dict) else {}
+                out.setdefault("title", str((first.get("title_zh") or first.get("title")) or ""))
                 capture.append(out)
             return out
         except Exception as e:                          # noqa: BLE001
@@ -338,6 +383,9 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
     hash16 = str(inp.get("hash") or "")
     session_id = str(inp.get("session_id") or "")
     course = str(inp.get("course") or "LECTURE")
+    # 上报给 Worker 的课名：不用上面的 "LECTURE" 兜底 —— 那是管道抬头用的兜底，不足为凭；
+    # 空 / 未命名照原样报，并不并不由 Worker 决（docs/PLAN-web-terms-auto-20261209.md）。
+    upload_course = str(inp.get("course") or "")
     tz = str(inp.get("tz") or "UTC")
     started_at = str(inp.get("started_at") or "")
     raw = str(inp.get("level") or "") == "raw"
@@ -382,6 +430,7 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
             if ctx.get("course"):
                 # 课名以账本为准（课后改名用新名）：术语表 / 课件 / 会话抬头都跟上，三处不打架
                 course = str(ctx["course"])
+                upload_course = course
             terms = ctx.get("terms")
             n_terms = len(terms.get("personal") or []) + len(terms.get("shared") or []) \
                 if isinstance(terms, dict) else 0
@@ -414,12 +463,15 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
             _say(log, f"[{jid}] 课上标记 {got}/{len(marks)} 条 → ❓ 旁路文件")
         _check_cancel(job)
 
+        # 笔记术语行全部交回（≤ 60 条，zh 照行取）：已在 auto 层的词由 Worker n+1 ——
+        # 差集会让 n 永远停在 1（词进 auto 后下节 context 预写进 <work>/glossary，差集为空）。
         out = _run_pipeline(md_session, home=work, key=key, raw=raw, log=log,
                             glossary_path=str(work / "glossary.txt"),
                             recap_fn=recap_fn)
         _check_cancel(job)
         md = out["md"].read_text(encoding="utf-8", errors="replace")
         html = out["html"].read_text(encoding="utf-8", errors="replace")
+        new_terms = _session_terms(md)
         stats = out.get("stats") or {}
         meta = {"course": course, "date": out["md"].stem.split("_")[0],
                 "lines": len(lines),
@@ -438,6 +490,17 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
             except Exception as e:                      # noqa: BLE001
                 _say(log, f"[{jid}] 回顾交回失败（不挡笔记）："
                           f"{type(e).__name__}: {str(e)[:80]}")
+        if new_terms:
+            # 本节术语交回（2026-12-09）：同回顾的立场 —— 失败只记日志，笔记已交不受影响。
+            # getattr 兼容滚动升级那几天还没新方法的 client（同上面 context 那条）。
+            put_terms_fn = getattr(client, "put_session_terms", None)
+            if put_terms_fn is not None:
+                try:
+                    put_terms_fn(hash16, session_id, upload_course, new_terms)
+                    _say(log, f"[{jid}] 术语 {len(new_terms)} 条已交回（{upload_course or '未命名'}）")
+                except Exception as e:                        # noqa: BLE001
+                    _say(log, f"[{jid}] 术语交回失败（不挡笔记）："
+                              f"{type(e).__name__}: {str(e)[:80]}")
     except _Cancelled:
         _say(log, f"[{jid}] 租约丢了 / 被叫停：停手不交")
         return

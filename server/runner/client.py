@@ -199,3 +199,17 @@ class RunnerClient:
         if status >= 400:
             raise WorkerError((status, f"http_{status}"))
         return None
+
+    def put_session_terms(self, hash: str, session_id: str, course: str,
+                          terms: list) -> None:
+        """交回本节笔记术语行里的全部词（契约 §3，2026-12-09）：course 允许空 / 未命名
+        （并不并不由 Worker 决定），terms = [{en, zh?}] ≤ 60 条 / body ≤ 16 KiB。
+        重试同 put_summary（5xx / 网络错退避重试）；最终失败抛 WorkerError ——
+        调用方只记日志、绝不拦笔记完成（同 put_recap 的立场）。"""
+        status, _ = self._request(
+            "PUT", "/v1/runner/session-terms",
+            params={"hash": hash, "session_id": session_id},
+            body={"course": course, "terms": terms})
+        if status >= 400:
+            raise WorkerError((status, f"http_{status}"))
+        return None

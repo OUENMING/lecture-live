@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _HOME = os.environ.get("CLASSLIVE_RUNNER_TEST_HOME") or tempfile.mkdtemp(
     prefix="cl-runner-test-")
@@ -29,15 +30,18 @@ _TEST_KEY = "sk-test-runner-key"
 class FakeClient:
     """假 Worker client：只要 lines / context / complete_ok / complete_fail。"""
 
-    def __init__(self, rows=None, err=None, ctx=None, ctx_err=None, recap_err=None):
+    def __init__(self, rows=None, err=None, ctx=None, ctx_err=None, recap_err=None,
+                 terms_err=None):
         self.rows = rows or []
         self.err = err
         self.ctx = ctx
         self.ctx_err = ctx_err
         self.recap_err = recap_err
+        self.terms_err = terms_err
         self.oks: list = []
         self.fails: list = []
         self.recaps: list = []          # (hash, session_id, doc) —— PUT /v1/runner/recap
+        self.terms_uploads: list = []   # (hash, session_id, course, terms) —— PUT /v1/runner/session-terms
         self.lines_calls = 0
         self.context_calls: list = []
 
@@ -63,6 +67,11 @@ class FakeClient:
         if self.recap_err:
             raise self.recap_err
         self.recaps.append((hash, session_id, doc))
+
+    def put_session_terms(self, hash, session_id, course, terms):
+        if self.terms_err:
+            raise self.terms_err
+        self.terms_uploads.append((hash, session_id, course, terms))
 
 
 def _fake_chat(calls):
@@ -348,6 +357,25 @@ class NoteJobTest(unittest.TestCase):
         self.assertEqual(len(c.recaps), 1)
         self.assertEqual(c.recaps[0][2]["points"], [])
 
+    def test_recap_title_first_chapter(self):
+        # 2026-12-09 开课台「上一节标题」：recap 交回带 title = 第一章中文标题
+        # （title_zh 优先 → title → ""）；桌面 recap.py 不改，只在 runner 侧补字段。
+        cap: list = []
+        fn = note_job._recap_fn_for(key=None, raw=True, day="2026-12-09",
+                                    ctx=None, log=self.logs.append, capture=cap)
+        payload = {"course": "ECON10770", "date": "2026-12-09", "duties": [],
+                   "chapters": {"chapters": [
+                       {"title": "Intro", "title_zh": "导论", "status": "final"},
+                       {"title_zh": "第二章", "status": "final"}]}}
+        out = fn(payload)
+        self.assertEqual(out["title"], "导论")
+        self.assertEqual(cap[0]["title"], "导论")
+        # title_zh 没有 → 落回 title；两个都没有 → ""；没章也是 "" 不是缺字段
+        self.assertEqual(fn({"chapters": {"chapters": [{"title": "Supply"}]}})["title"], "Supply")
+        self.assertEqual(fn({"chapters": {"chapters": [{"t0": "00:00"}]}})["title"], "")
+        self.assertEqual(fn({})["title"], "")
+        self.assertEqual(self.calls, [], "raw 档不调模型")
+
     def test_context_unsafe_course_skips_materials(self):
         # 课名带 .. → 课件不落盘（不许跑出 courses/）；术语课名不安全也只记日志
         ctx = {"course": "../evil",
@@ -370,6 +398,104 @@ class NoteJobTest(unittest.TestCase):
         self.assertEqual(len(c.oks), 1)
         self.assertEqual(c.fails, [])
         self.assertTrue(any("拉上下文抛了" in str(x) for x in self.logs), self.logs)
+
+    # ---- 2026-12-09：每节课笔记术语自动存回（docs/PLAN-web-terms-auto-20261209.md）----
+
+    def test_session_terms_helper_all_rows_and_zh(self):
+        # 全量术语行 + zh 拑取的纯逻辑：已在表里的词照报（n 由 Worker 涨）、占位释义不算译名、
+        # 同词去重、≤60 截断。不再取 <work>/glossary 前后差集（差集在词进 auto 层后永远为空）。
+        md = ("- **Shutdown Price** — 停业价格 · 术语库　`00:12`\n"
+              "- **Deadweight Loss** — （本课术语）\n"
+              "- **边际效用** — 无谓增益　`00:30`\n"
+              "- **shutdown price** — 重复词\n")
+        self.assertEqual(
+            note_job._session_terms(md),
+            [{"en": "Shutdown Price", "zh": "停业价格"},
+             {"en": "Deadweight Loss"},
+             {"en": "边际效用", "zh": "无谓增益"}],
+            "全部行照报；重复词只留首次；占位释义不带 zh")
+        self.assertEqual(note_job._session_terms("正文里没有术语行\n"), [],
+                         "没有术语行 → 空，不调接口")
+        rows = note_job._session_terms(
+            "\n".join(f"- **t{i}** — 词{i}" for i in range(80)))
+        self.assertEqual(len(rows), note_job._SESTTERMS_MAX, "≤60 截断")
+        shutil.rmtree(self.home / "jobs", ignore_errors=True)  # 别给 jobs/ 留垃圾（别的测试钉着它空）
+
+    def test_session_terms_uploaded(self):
+        # 笔记术语行全部交回：course 用 context 回的、zh 从笔记术语行拑、已在表里的照报。
+        ctx = {"course": "ECON10770",
+               "terms": {"personal": ["边际效用"], "shared": []}, "materials": []}
+        c = FakeClient(rows=fakes.sample_lines(), ctx=ctx)
+
+        def fake_run(session_path, *, home, key, raw, log, glossary_path=None, recap_fn=None):
+            md = Path(home) / "note.md"
+            md.write_text("- **Shutdown Price** — 停业价格\n"
+                          "- **边际效用** — 甲\n", encoding="utf-8")
+            html = md.with_suffix(".html")
+            html.write_text("<p>x</p>", encoding="utf-8")
+            return {"md": md, "html": html, "stats": {}, "msg": ""}
+
+        with mock.patch.object(note_job, "_run_pipeline", fake_run):
+            note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1, self.logs)
+        self.assertEqual(len(c.terms_uploads), 1)
+        hash_, sid, course, terms = c.terms_uploads[0]
+        self.assertEqual((hash_, sid), ("0123456789abcdef", "s_1"))
+        self.assertEqual(course, "ECON10770", "课名以 context 回的为准")
+        self.assertEqual(terms, [{"en": "Shutdown Price", "zh": "停业价格"},
+                                 {"en": "边际效用", "zh": "甲"}],
+                        "已在术语表里的（下节 context 预写进 <work>/glossary）照报，n 才涨得动")
+
+    def test_session_terms_none_not_called_and_empty_course(self):
+        # 笔记没有术语行 → 不调接口；没有 context 时空课名照原样报（不用 "LECTURE" 兑底）。
+        c = FakeClient(rows=fakes.sample_lines(), ctx=None)
+        job = self._job(course="")
+
+        def fake_run(session_path, *, home, key, raw, log, glossary_path=None, recap_fn=None):
+            md = Path(home) / "note.md"
+            md.write_text("正文一行，没有术语表\n", encoding="utf-8")
+            html = md.with_suffix(".html")
+            html.write_text("<p>x</p>", encoding="utf-8")
+            return {"md": md, "html": html, "stats": {}, "msg": ""}
+
+        with mock.patch.object(note_job, "_run_pipeline", fake_run):
+            note_job.run_note(c, job, home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1)
+        self.assertEqual(c.terms_uploads, [], "笔记没有术语行 → 不调")
+        # 空 course + 有术语行：照原样报空（并不并不由 Worker 决）
+        c2 = FakeClient(rows=fakes.sample_lines(), ctx=None)
+
+        def fake_run2(session_path, *, home, key, raw, log, glossary_path=None, recap_fn=None):
+            md = Path(home) / "note.md"
+            md.write_text("- **New Term** — 新词\n", encoding="utf-8")
+            html = md.with_suffix(".html")
+            html.write_text("<p>x</p>", encoding="utf-8")
+            return {"md": md, "html": html, "stats": {}, "msg": ""}
+
+        with mock.patch.object(note_job, "_run_pipeline", fake_run2):
+            note_job.run_note(c2, job, home=self.home, log=self.logs.append)
+        self.assertEqual(c2.terms_uploads, [("0123456789abcdef", "s_1", "",
+                                             [{"en": "New Term", "zh": "新词"}])])
+
+    def test_session_terms_upload_fail_note_ok(self):
+        # 上报失败 → 只记日志，笔记照常交回（同 recap 的立场）。
+        ctx = {"course": "ECON10770",
+               "terms": {"personal": ["边际效用"], "shared": []}, "materials": []}
+        c = FakeClient(rows=fakes.sample_lines(), ctx=ctx,
+                       terms_err=RuntimeError("boom"))
+
+        def fake_run(session_path, *, home, key, raw, log, glossary_path=None, recap_fn=None):
+            md = Path(home) / "note.md"
+            md.write_text("- **Shutdown Price** — 停业价格\n", encoding="utf-8")
+            html = md.with_suffix(".html")
+            html.write_text("<p>x</p>", encoding="utf-8")
+            return {"md": md, "html": html, "stats": {}, "msg": ""}
+
+        with mock.patch.object(note_job, "_run_pipeline", fake_run):
+            note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1, self.logs)
+        self.assertEqual(c.fails, [])
+        self.assertTrue(any("术语交回失败" in str(x) for x in self.logs), self.logs)
 
 
 if __name__ == "__main__":

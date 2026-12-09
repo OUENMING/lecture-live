@@ -116,11 +116,11 @@ import {
 } from "./web-session-core.js";
 import { UPSTREAMS, defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from "./routes.js";
 import { adminTail } from "./admin-tail.js";
-import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, matchTermsPath, termsRoute } from "./web-terms.js";
+import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, coursePoolRoute, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
-import { RECAP_KINDS, matchRecapPath, webRecapRoute } from "./web-recap.js";
-import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, withTimeout } from "./runner-routes.js";
+import { RECAP_KINDS, attachSessionTitles, matchRecapPath, webRecapRoute } from "./web-recap.js";
+import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, webLinesGetRoute, withTimeout } from "./runner-routes.js";
 import { KEY_TTL_S, PROBE_MAX_SESSION_S, REGION_NAMES, STT_RT_MODEL, configuredRegions, collectUsage,
          maxSessionS, mintTempKey, pickRegion, regionKey, webRef, wsUrl } from "./soniox-core.js";
 
@@ -1514,9 +1514,10 @@ const WEB_GONE_MS = 12 * 3600000;   // tombstone 可读窗口（契约 §3.4）
 function webMatch(method, path) {
   if (path === "/v1/web/session") return method === "POST" ? { kind: "open" } : null;
   if (path === "/v1/web/sessions") return method === "GET" ? { kind: "list" } : null;
-  // 按内容认课（2026-12-08，P2）：签名存 / 全量读 / 课元数据 / 否定表
+  // 按内容认课（2026-12-08，P2）：签名存 / 全量读 / 课元数据 / 否定表；2026-12-09 加认课词池
   if (path === "/v1/web/sigs") return method === "GET" ? { kind: "sigs" } : null;
   if (path === "/v1/web/course-neg") return method === "PUT" ? { kind: "neg" } : null;
+  if (path === "/v1/web/course-pool") return method === "GET" ? { kind: "course_pool" } : null;
   if (path === "/v1/web/data") return method === "DELETE" ? { kind: "delete" } : null;
   // 术语上云（W19，契约 CONTRACT-terms.md / 文档 §3.9）：路径匹配在 web-terms.matchTermsPath（"shared" 排前）。
   // 它不碰 WebSessions（个人术语走 WEB_TERMS），所以排在「这个 DO 有没有绑」那道检查之前。
@@ -1537,7 +1538,12 @@ function webMatch(method, path) {
 
 function matchSessionPath(method, path) {
   let m = path.match(WEB_LINES);
-  if (m) return method === "PUT" ? { kind: "lines", id: m[1] } : null;
+  if (m) {
+    // PUT = 上课推送；GET = 网页读逐句（2026-12-09，下载字幕用；实现在 runner-routes 的 webLinesGetRoute）
+    if (method === "PUT") return { kind: "lines", id: m[1] };
+    if (method === "GET") return { kind: "lines_get", id: m[1] };
+    return null;
+  }
   m = path.match(WEB_END);
   if (m) return method === "POST" ? { kind: "end", id: m[1] } : null;
   m = path.match(WEB_SIG);
@@ -1579,13 +1585,14 @@ async function webRoute(request, env, ctx, ev, path) {
   const data = DATA_KINDS.includes(hit.kind);
   const mats = MATERIALS_KINDS.includes(hit.kind);
   const recap = RECAP_KINDS.includes(hit.kind);
+  const coursePool = hit.kind === "course_pool";
   const artifact = hit.kind === "note" || hit.kind === "summary";
   // 测试数据只写 R2（WEB_DATA），不碰会话账本：没绑 WEB_SESSIONS 也照收（它不影响上课，少收才是损失）。
-  if (!terms && !data && !mats && !artifact && !recap && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
-  if ((data || artifact || mats || recap) && !env.WEB_DATA) return json(503, { error: "upstream", detail: "web_data" });
+  if (!terms && !data && !mats && !artifact && !recap && !coursePool && hit.kind !== "lines_get" && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
+  if ((data || artifact || mats || recap || hit.kind === "lines_get") && !env.WEB_DATA) return json(503, { error: "upstream", detail: "web_data" });
   ev.name = code.split("-")[1];
   ev.call_class = terms ? "web-terms" : data ? "web-data" : mats ? "web-materials"
-    : recap ? "web-recap" : "web-session";
+    : recap ? "web-recap" : coursePool ? "web-course" : "web-session";
 
   // 码能不能用（吊销 / 过期 / 网页设备名额 / 当日额度）：复用老路的查码，只是 kind=rt + client=web。
   // ⚠️ 用哪个 kind 判额度**待 Owen 确认**：这里按「网页上课 = 实时转写那档」判（与 /v1/soniox/key 同一把闸）。
@@ -1601,12 +1608,20 @@ async function webRoute(request, env, ctx, ev, path) {
   // 课前回顾 + 一些事儿（2026-12-08）：duties.json 合并写 / 同课最近一节 recap.json。
   if (recap) return webRecapRoute(request, env, hit, { hash });
 
+  // 网页读逐句（2026-12-09）：鉴权 / 查码已过，只读 R2 + 问一下账本在不在（runner-routes 那条）。
+  if (hit.kind === "lines_get") {
+    return webLinesGetRoute(env, hash, hit.id, new URL(request.url).searchParams);
+  }
+
   // 测试数据（W20）：判完码就直接落 R2（不碰会话账本、不需要 WEB_SESSIONS 绑定）。
   if (data) return dataRoute(request, env, hit, ev.name);
 
   // 术语上云（W19，契约 CONTRACT-terms.md / 文档 §3.9）：路径匹配在 web-terms.matchTermsPath（"shared" 排前），
   // 存储与规则都在那一族里（个人术语不碰 WebSessions）。
   if (terms) return termsRoute(request, env, ev, path, { hash });
+
+  // 认课词池（2026-12-09，§3.11⑤）：不碰会话账本，只读池 DO + 本码的个人层 / sessterms。
+  if (coursePool) return coursePoolRoute(env, hash);
 
   // 课件文字（2026-12-08）：鉴权 / 查码已过，存取全在 web-materials.js（不碰会话账本）。
   if (mats) return materialsRoute(request, env, path, { hash });
@@ -1703,6 +1718,9 @@ async function webRoute(request, env, ctx, ev, path) {
     const rr = await call("/rename", { session_id: hit.id, course });
     // hub 通知点⑤（Claude 11-20）：课名「下课再起」，排队中的笔记要用新名字；不阻塞，丢了 claim 时还会从账本补
     if (rr.status === 200) ctx?.waitUntil?.(hubSend(env, "/rename", { hash, session_id: hit.id, course }));
+    // 2026-12-09：这节交过的笔记术语并进新课名的 auto 层（没课名时存着的那批在这里补并）；
+    // 后台跑、失败只记日志 —— 改名本身不许被加分项挡住。
+    if (rr.status === 200) ctx?.waitUntil?.(mergeSessionTerms(env, hash, hit.id, course));
     return relay(rr);
   }
 
@@ -1736,8 +1754,14 @@ async function webRoute(request, env, ctx, ev, path) {
 
   if (hit.kind === "list") {
     const q = new URL(request.url).searchParams;
-    return relay(await call(`/list?limit=${encodeURIComponent(q.get("limit") || "")}`
-      + `&before=${encodeURIComponent(q.get("before") || "")}`));
+    const dr = await call(`/list?limit=${encodeURIComponent(q.get("limit") || "")}`
+      + `&before=${encodeURIComponent(q.get("before") || "")}`);
+    const jb = await dr.json().catch(() => ({ error: "upstream" }));
+    if (jb.error) return json(DO_ERROR_STATUS[jb.error] ?? 502, jb);
+    // 2026-12-09 开课台：每条加 title = 该节 summary 第一章标题（只前 50 节读 R2，
+    // 读失败 / 没 summary 都 ""，不报错不阻塞列表）。没绑 WEB_DATA 也照样回列表，只是 title 全空。
+    await attachSessionTitles(env, hash, jb);
+    return json(dr.status, jb);
   }
 
   // DELETE /v1/web/data：立即删除。确认串必须照抄（契约 §3.7）。

@@ -15,10 +15,25 @@ export interface WebTermsOptions {
 	deadlineMs?: number;
 }
 
+/** 自动词（2026-12-09 返工 C）：服务端 /all 只回**手写原文**的 text，自动词另附这一列
+ * （已减 auto_del、按 n 降序）。合并口径在 lib/terms/personal.ts 的 personalTerms ——
+ * 自动词不会经一次整段 PUT「升格」进手写层。 */
+export interface AutoTerm {
+	en: string;
+	/** 译名（服务端总回字符串，可能空串；没有就当没有） */
+	zh?: string;
+	/** 出现过的节数（服务端按它降序排好；没有就当 0） */
+	n?: number;
+}
+
 export interface TermsCourse {
 	text: string;
 	/** 服务端最后一次写入的时刻（epoch 毫秒），本机按它比新旧 */
 	updated_at: number;
+	/** 该课的自动词（没有 = 没有自动词；旧缓存 / 旧回包当空） */
+	auto?: AutoTerm[];
+	/** 用户删过的自动词（墓碑，页面「删词」用；没有 = 空） */
+	auto_del?: string[];
 }
 
 export interface TermsAll {

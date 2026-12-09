@@ -117,6 +117,23 @@ test("C1 个人术语 + 课件文字都回；课名以账本为准（改名后�
   assert.deepEqual(body.materials, [{ name: "wk1.pdf", text: "chapter 1" }], "课件正文回给 runner（改名后照在）");
 });
 
+test("C1b context 的 personal 仍是合并口径（返工 C：/all 拆手写 + auto，这里合回来）", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const sid = await h.open(code, "ECON10770");
+  await h.send(h.web("/v1/web/terms/ECON10770", { code, method: "PUT", body: { text: "手写词", share: true } }));
+  const hash = await codeHashHex(code, 16);
+  const r = await h.send(h.req(
+    `/v1/runner/session-terms?hash=${hash}&session_id=${sid}`,
+    { method: "PUT", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ course: "ECON10770", terms: [{ en: "Auto Word", zh: "自动词" }] }) }));
+  assert.equal(r.status, 204);
+  const { status, body } = await h.context(code, sid);
+  assert.equal(status, 200);
+  assert.deepEqual(body.terms.personal, ["手写词", "Auto Word"],
+    "runner 预写 glossary 用合并口径：手写在前、auto 补在后（DO /all 已只回手写原文）");
+});
+
 test("C2 共享池与上课时同口径：≥2 码写过的词进 shared；自由文字课名不进池", async () => {
   const h = harness();
   const a = await h.addCode("amy");

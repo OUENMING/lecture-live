@@ -58,7 +58,8 @@ runner 调模型：走 Worker 的 /v1/chat/completions、/v1/jev，用专用通�
 | `GET /v1/runner/live` | — | `200 {sessions:[{hash, session_id, course, tz, started_at, last_line_at, high_water}]}`（只回 `last_line_at` 在 3 h 内的） |
 | `PUT /v1/runner/summary?hash=&session_id=` | JSON（§5 形状），≤ 1 MiB | `204`；写 R2 `web/<hash>/sessions/<session_id>/summary.json` |
 | `GET /v1/runner/context?hash=&session_id=` | — | `200 {course, terms:{personal, shared}, materials:[{name, text}], duties:[§5 条目+decision], prev_recap:{session_id, date, recap}\|null}`。课名以会话账本为准；术语 / 课件 / duties / prev_recap 全 fail-soft（拿不到 = 空 / null，不拦任务）；404 / 410 同 `lines`。`duties.decision: "keep"\|"ignore"\|""`（"" = 还没定，来自 `duties.json`）；`prev_recap` = 同码同课名（去空白不分大小写）、不是本节、最近一节有 `recap.json` 的（2026-12-08） |
-| `PUT /v1/runner/recap?hash=&session_id=` | JSON（`recap.build` 的产物），≤ 64 KiB | `204`；写 R2 `web/<hash>/sessions/<session_id>/recap.json`（下一节开课 `GET /v1/web/recap` 读的就是它）；课不存在 `404`、已删 `410`（2026-12-08） |
+| `PUT /v1/runner/recap?hash=&session_id=` | JSON（`recap.build` 的产物 + `title`），≤ 64 KiB | `204`；写 R2 `web/<hash>/sessions/<session_id>/recap.json`（下一节开课 `GET /v1/web/recap` 读的就是它）；课不存在 `404`、已删 `410`（2026-12-08）。`title` = 第一章中文标题（`chapters[0].title_zh` → `title` → `""`），**runner 侧补字段**（桌面 `recap.py` 不改；2026-12-09，开课台「上一节标题」）；老 recap.json 没 `title`，Worker / 前端各自兑底 |
+| `PUT /v1/runner/session-terms?hash=&session_id=` | `{course, terms:[{en, zh?}]}`，≤ 60 条 / body ≤ 16 KiB；`terms` = 本节笔记术语行里的**全部词**（已在 auto 层 / 术语表里的照报 —— 取 glossary 差集会让 n 永远停在 1） | `204`；写 R2 `web/<hash>/sessterms/<session_id>.json`（存根：无课名时等改课名补并用）；有课名（非空、非「未命名」）→ 同时并进 `WebTerms` 该课 auto 层（同词 n+1，同一节重报靠 `auto_sids` 幂等）+ 共享池贡献（增量，不碰手写层；仅当该码最近一次 PUT 的 `share` 为真、或从未 PUT）。课不存在 `404`、已删 `410`；形状不对 `400 bad_body`、超 60 条 `413 too_large`、body > 16 KiB `413`。`course` 允许空 / 「未命名」—— runner 照原样报，并不并不 Worker 决（2026-12-09） |
 
 `complete` 成功写的 R2 对象：`web/<hash>/sessions/<session_id>/note.md`、`note.html`、`note.meta.json`（meta 原样 + `attempt`、`finished_at`）。
 
@@ -68,9 +69,11 @@ runner 调模型：走 Worker 的 /v1/chat/completions、/v1/jev，用专用通�
 - `GET /v1/web/session/:id/note?fmt=html|md`（默认 html）→ `200` 原文（content-type `text/html; charset=utf-8` / `text/markdown; charset=utf-8`）；还没出 → `404 {"error":"not_ready"}`。
 - `GET /v1/web/session/:id/summary` → `200` summary.json 原文；还没有 → `404 {"error":"not_ready"}`。
 - `PUT /v1/web/session/:id/duties` body `{id, action:"keep"|"ignore"}` → `204`；`id` 不在本节 summary 的 duties 里 → `404`（别人猜不到 id，也不许给别的课写决定）。按 id 合并写 R2 `web/<hash>/sessions/<id>/duties.json`（后写覆盖；`GET /v1/runner/context` 拿它的决定合成 `decision`）（2026-12-08）。
-- `GET /v1/web/recap?course=<课名>` → `200 {session_id, date, recap}` / `404 {"error":"not_ready"}`。找法同 context 的 `prev_recap`（同码同课名、去空白不分大小写），但**不排除任何一节**、只挑有 `recap.json` 的最近一节；没课名 / 没有都 → `404`（2026-12-08）。
+- `GET /v1/web/recap?course=<课名>` → `200 {session_id, date, recap}` / `404 {"error":"not_ready"}`。找法同 context 的 `prev_recap`（同码同课名、去空白不分大小写），但**不排除任何一节**、只挑有 `recap.json` 的最近一节；没课名 / 没有都 → `404`（2026-12-08）。`recap` 里多一个 `title`（第一章中文标题，2026-12-09 runner 侧补；老 recap 没有 → 前端兑底）。
+- `GET /v1/web/duties?decision=keep|ignore|undecided`（2026-12-09，缺省 keep、非法 400）→ `{duties:[{id, type, title, quote, date, undecided, course, session_id, session_date}]}`：扫本码最近 50 节（summary 的 duties 合成 duties.json 的决定，同 context 口径）；`course` = 账本当前课名（改过名用新名）、`session_date` = 开课日（会话 tz）；`date` 升序、没日期垫底、同日按 `session_date`；单节读失败跳过；上限 200 条。
+- `GET /v1/web/session/:id/lines?after=<seq>&limit=<n>`（2026-12-09，下载字幕用）→ `{lines:[{seq, en, zh, t_ms?, speaker?}], next_after?: number}`：只回已确认的句、按 `seq` 升序；`limit` 缺省 500 / 上限 1000，还有下一页才给 `next_after`。只能读本码的节（别的码 `404`）；已删 `410`；空节 `{"lines":[]}`。实现复用 `/v1/runner/lines` 的分页读法（`fetchLinesPage`），字段映射：R2 行 `t`（课内秒）→ `t_ms`（毫秒）。
 
-`DELETE /v1/web/data` 删的前缀 `web/<hash>/` 覆盖 `summary.json` / `recap.json` / `duties.json`（测试钉住）。
+`DELETE /v1/web/data` 删的前缀 `web/<hash>/` 覆盖 `summary.json` / `recap.json` / `duties.json` / `sessterms/<sid>.json`（测试钉住）。
 
 ## 5. summary.json 形状（W24 写、浏览器读）
 
@@ -108,6 +111,7 @@ runner 调模型：走 Worker 的 /v1/chat/completions、/v1/jev，用专用通�
       def lines(self, hash: str, session_id: str, after: int = 0) -> list[dict]   # 404/410 抛 SessionGone
       def live(self) -> list[dict]
       def put_summary(self, hash: str, session_id: str, doc: dict) -> None
+      def put_session_terms(self, hash: str, session_id: str, course: str, terms: list) -> None  # 2026-12-09
   class LeaseLost(Exception): ...
   class SessionGone(Exception): ...
   ```

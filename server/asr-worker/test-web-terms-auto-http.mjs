@@ -172,6 +172,56 @@ test("auto-del：删掉自动词 → 不再回来；手写 text 不受影响", a
   assert.ok(a2.courses["ECON10770"].auto.some((x) => x.en === "Gamma"), "PUT 不抹 auto 层");
 });
 
+// ---- 码级 share 开关管 auto 层（2026-12-09 返工 B：隐私 —— 关了「共享术语」自动词不许进池）----
+
+test("码级 share 关着：auto 只进个人层，不进共享池", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const hash = await hashOf(code);
+  harness.hashes.set(code, hash);
+  const sid = await h.open(code, "ECON10770");
+  await h.send(h.web("/v1/web/terms/ECON10770", { code, method: "PUT", body: { text: "手写词", share: false } }));
+  const r = await h.sessterms(code, sid, { course: "ECON10770", terms: [{ en: "Auto Word", zh: "自动词" }] });
+  assert.equal(r.status, 204);
+  const poolMap = h.env.WEB_TERMS_POOL.instances.get("terms-pool-v1").storage.map;
+  assert.ok(!poolMap.has(`share:ECON10770:${hash}`), "关着 → 这枚码在池里没有贡献");
+  const a = await h.all(code);
+  assert.ok((a.courses["ECON10770"].auto || []).some((x) => x.en === "Auto Word"), "个人 auto 层照并");
+});
+
+test("开→关：PUT share=false 把这枚码在池里的贡献（含 auto 一路加的）整条撤掉", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const hash = await hashOf(code);
+  harness.hashes.set(code, hash);
+  const sid = await h.open(code, "ECON10770");
+  await h.send(h.web("/v1/web/terms/ECON10770", { code, method: "PUT", body: { text: "手写词", share: true } }));
+  const poolMap = h.env.WEB_TERMS_POOL.instances.get("terms-pool-v1").storage.map;
+  await h.sessterms(code, sid, { course: "ECON10770", terms: [{ en: "Auto Word" }] });
+  assert.equal(poolMap.get(`share:ECON10770:${hash}`).text, "手写词\nAuto Word");
+  // 关掉：照手写那条 share=false → text:"" 的口径，整条撤（含 auto 加进去的行）
+  await h.send(h.web("/v1/web/terms/ECON10770", { code, method: "PUT", body: { text: "手写词", share: false } }));
+  assert.ok(!poolMap.has(`share:ECON10770:${hash}`), "开→关 → 贡献整条撤掉");
+});
+
+test("关→开：关着期间来的 auto 不补进池，重开后新来的才进", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const hash = await hashOf(code);
+  harness.hashes.set(code, hash);
+  await h.send(h.web("/v1/web/terms/ECON10770", { code, method: "PUT", body: { text: "手写词", share: false } }));
+  const poolMap = h.env.WEB_TERMS_POOL.instances.get("terms-pool-v1").storage.map;
+  const sid1 = await h.open(code, "ECON10770");
+  await h.sessterms(code, sid1, { course: "ECON10770", terms: [{ en: "Closed Word" }] });
+  assert.ok(!poolMap.has(`share:ECON10770:${hash}`), "关着时进不了池");
+  // 重开：池里从此只有重开**之后**新来的自动词（Closed Word 不补）
+  await h.send(h.web("/v1/web/terms/ECON10770", { code, method: "PUT", body: { text: "手写词", share: true } }));
+  const sid2 = await h.open(code, "ECON10770");
+  await h.sessterms(code, sid2, { course: "ECON10770", terms: [{ en: "Reopened Word" }] });
+  assert.equal(poolMap.get(`share:ECON10770:${hash}`).text, "手写词\nReopened Word",
+    "重开后新来的 auto 才进，关着期间的 Closed Word 不补");
+});
+
 test("bad body / 鉴权 / 课不在：401 · 400 · 413 · 404 一层不漏", async () => {
   const h = harness();
   const code = await h.addCode();

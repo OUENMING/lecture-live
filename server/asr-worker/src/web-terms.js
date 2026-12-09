@@ -64,8 +64,12 @@ export class WebTerms extends DurableObjectBase {
   }
 
   // `updated_at` 由调用方给（handler 用 Date.now()），DO 不回自己读钟 —— 同一段重放拿到同一个值。
-  async #put({ course, text, updated_at }) {
+  // ⭐ 2026-12-09 返工 B：`share` 是码级一个值（存键 `share`，与 course: 键同层），
+  //    记最近一次 PUT 的 share；没 PUT 过 = 缺省 true（与客户端默认一致）。/auto 回它，
+  //    handler 拿它决定 auto 层进不进共享池 —— 没它，用户关了「共享术语」自动词照样进池。
+  async #put({ course, text, share, updated_at }) {
     if (typeof course !== "string" || typeof text !== "string") return json({ error: "bad_body" }, 400);
+    await this.storage.put("share", share === true);
     const key = `course:${course}`;
     const prev = await this.storage.get(key);
     if (!text) {
@@ -86,14 +90,16 @@ export class WebTerms extends DurableObjectBase {
 
   // ⭐ 2026-12-09：一节的新词并进该课 auto 层。规则全在 core.mergeAuto；
   //    课名 / 正文校验在 Worker 路由，这里只做最小形状检查。写回只在真有变化时（无谓不刷新）。
+  //    响应带码级 `share`（最近一次 PUT 的值，没 PUT 过 = true）：handler 拿它决定进不进共享池。
   async #auto({ course, terms, sid, now }) {
     if (typeof course !== "string" || !course || !Array.isArray(terms)) return json({ error: "bad_body" }, 400);
     const key = `course:${course}`;
+    const share = (await this.storage.get("share")) !== false;
     const prev = await this.storage.get(key);
     const r = mergeAuto(prev, terms, typeof sid === "string" ? sid : "",
       Number.isFinite(now) ? now : Date.now());
     if (r.added > 0 || r.bumped > 0) await this.storage.put(key, r.entry);
-    return json({ course, added: r.added, bumped: r.bumped, dup_sid: r.dupSid });
+    return json({ course, added: r.added, bumped: r.bumped, dup_sid: r.dupSid, share });
   }
 
   // ⭐ 2026-12-09：把一个自动词移进 auto_del（墓碑，照桌面 prep-state 的口径：删过不复活）。
@@ -335,7 +341,7 @@ export async function termsRoute(request, env, ev, path, { hash }) {
     if (checked.error) return json({ error: checked.error, detail: checked.detail }, 400);
     const now = Date.now();
     const wr = await (await call(personal, "/put", {
-      course: checked.course, text: checked.text, updated_at: now,
+      course: checked.course, text: checked.text, share: checked.share, updated_at: now,
     })).json();
     if (wr.error) return json({ error: wr.error }, 502);
 
@@ -483,9 +489,12 @@ export async function mergeAutoTerms(env, hash, course, terms, sid, { now = Date
     console.log(JSON.stringify({ terms: "auto_merge_rejected", course: String(course).slice(0, 40), detail: wr.error }));
     return { merged: false, added: 0, bumped: 0 };
   }
+  // ⭐ 2026-12-09 返工 B：共享池只在码级 share 开着时才吃自动词（WebTerms 记的最近一次 PUT
+  //    的 share，没 PUT 过 = 开）。用户关掉（PUT share=false）那条路本来就把它在池里的贡献
+  //    整条撤掉（同手写那条 text:"" 的口径）；关着期间来的自动词不进池，重开也只进新来的。
   const key = courseKeyOf(course);
   const pool = stubOf(env.WEB_TERMS_POOL, POOL_NAME);
-  if (key && pool) {
+  if (key && pool && wr.share !== false) {
     try {
       await call(pool, "/auto", { course_key: key, hash, terms: (terms || []).map((t) => t?.en) });
     } catch { console.log(JSON.stringify({ terms: "pool_auto_failed", course_key: key })); }

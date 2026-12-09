@@ -26,7 +26,7 @@ function memStorage() {
 
 test("DO /auto → /all：merged text = text ∪ auto；updated_at 只在真变化时动", async () => {
   const d = new WebTerms({ storage: memStorage() }, {});
-  await call(d, "/put", { course: "ECON10770", text: "边际效用", updated_at: T0 });
+  await call(d, "/put", { course: "ECON10770", text: "边际效用", share: true, updated_at: T0 });
   let all = await j(await call(d, "/all"));
   assert.equal(all.body.courses.ECON10770.text, "边际效用");
   assert.equal(all.body.courses.ECON10770.auto, undefined, "没 auto 的老课不加字段（旧客户端零感知）");
@@ -35,7 +35,8 @@ test("DO /auto → /all：merged text = text ∪ auto；updated_at 只在真变�
     course: "ECON10770", sid: "s_1", now: T0 + 100,
     terms: [{ en: "Shutdown Price", zh: "停业价格" }, { en: "边际效用", zh: "x" }],
   }));
-  assert.deepEqual(wr.body, { course: "ECON10770", added: 1, bumped: 0, dup_sid: false });
+  assert.deepEqual(wr.body, { course: "ECON10770", added: 1, bumped: 0, dup_sid: false, share: true },
+    "码级 share 没记录过 = 默认开（与客户端默认一致）");
   all = await j(await call(d, "/all"));
   assert.equal(all.body.courses.ECON10770.text, "边际效用\nShutdown Price", "text 在前、auto 补在后");
   assert.equal(all.body.courses.ECON10770.updated_at, T0 + 100, "并入动了 updated_at（pull 才拉得到）");
@@ -53,13 +54,13 @@ test("DO /auto → /all：merged text = text ∪ auto；updated_at 只在真变�
 test("DO /put 不抹 auto 层：旧 PUT 行为（响应形状）不变，auto/auto_del 原样保留", async () => {
   const d = new WebTerms({ storage: memStorage() }, {});
   await call(d, "/auto", { course: "微观", sid: "s_1", now: T0, terms: [{ en: "A", zh: "甲" }] });
-  const wr = await j(await call(d, "/put", { course: "微观", text: "手写", updated_at: T0 + 10 }));
+  const wr = await j(await call(d, "/put", { course: "微观", text: "手写", share: true, updated_at: T0 + 10 }));
   assert.deepEqual(wr.body, { course: "微观", updated_at: T0 + 10 }, "PUT 响应一字不差");
   const all = await j(await call(d, "/all"));
   assert.equal(all.body.courses.微观.text, "手写\nA", "手写在前");
   assert.equal(all.body.courses.微观.auto.length, 1);
   // 同 text 幂等 PUT：也不动 auto
-  const wr2 = await j(await call(d, "/put", { course: "微观", text: "手写", updated_at: T0 + 20 }));
+  const wr2 = await j(await call(d, "/put", { course: "微观", text: "手写", share: true, updated_at: T0 + 20 }));
   assert.equal(wr2.body.updated_at, T0 + 10, "幂等不刷新");
   const all2 = await j(await call(d, "/all"));
   assert.equal(all2.body.courses.微观.auto.length, 1);
@@ -97,6 +98,25 @@ test("Pool /auto：增量并进这枚码的贡献，不覆盖 /set 写的手写�
   assert.equal(wr2.body.added, 1);
   const again = await j(await call(p, "/auto", { course_key: "ECON10770", hash: "h2", terms: ["Beta"] }));
   assert.equal(again.body.added, 0, "同词再来不重复占行");
+});
+
+test("DO 码级 share：/put 记最近一次 PUT 的值，/auto 回它（返工 B）", async () => {
+  const d = new WebTerms({ storage: memStorage() }, {});
+  // 没 PUT 过：默认开
+  let wr = await j(await call(d, "/auto", { course: "ECON10770", sid: "s_1", now: T0, terms: [{ en: "A" }] }));
+  assert.equal(wr.body.share, true);
+  // PUT share=false → 关
+  await call(d, "/put", { course: "ECON10770", text: "手写", share: false, updated_at: T0 + 1 });
+  wr = await j(await call(d, "/auto", { course: "ECON10770", sid: "s_2", now: T0 + 2, terms: [{ en: "B" }] }));
+  assert.equal(wr.body.share, false);
+  // 幂等重放同一段 PUT：share 也照最近一次记（不早退）
+  await call(d, "/put", { course: "ECON10770", text: "手写", share: true, updated_at: T0 + 3 });
+  wr = await j(await call(d, "/auto", { course: "ECON10770", sid: "s_3", now: T0 + 4, terms: [{ en: "C" }] }));
+  assert.equal(wr.body.share, true);
+  // 码级：另一门课的 PUT share=false 也把这枚码关上
+  await call(d, "/put", { course: "微观", text: "x", share: false, updated_at: T0 + 5 });
+  wr = await j(await call(d, "/auto", { course: "ECON10770", sid: "s_4", now: T0 + 6, terms: [{ en: "D" }] }));
+  assert.equal(wr.body.share, false, "share 是码级一个值，不分课");
 });
 
 test("DO /auto 最小形状检查：course 缺 / terms 不是数组 → 400", async () => {

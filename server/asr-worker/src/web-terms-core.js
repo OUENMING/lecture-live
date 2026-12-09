@@ -4,7 +4,7 @@
 // 契约：docs/API-web-v0-20261117.md §3.9（W19 同课 / W24 加了 subject + field 两层）。不 import cloudflare:*，
 // Node 直接测得动；存储与网络在 web-terms.js（DO 壳 + handler 侧转发），改规则只改这一处。
 
-import { normalizeCourse } from "./web-session-core.js";
+import { COURSE_MAX, normalizeCourse } from "./web-session-core.js";
 
 export { normalizeCourse };
 
@@ -251,4 +251,130 @@ export function termsAllSummary(rows) {
   }
   codes.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return { codes, totals: { codes: codes.length, codes_with_terms: withTerms, courses, terms } };
+}
+
+// ---- 每节课笔记术语自动存回（2026-12-09，docs/PLAN-web-terms-auto-20261209.md）--------------------
+// 纯规则全在这段：isUnnamed / personalTerms / mergeAuto / checkAutoTerms。接线与存储在 web-terms.js
+// （DO 的 /auto · /auto-del、池的 /auto、runner 的 PUT /v1/runner/session-terms）。
+// en / zh 从哪来：runner 读 <work>/glossary/<课名>.txt 前后差 = 本节新词（en），zh 从笔记的
+// 术语行 `- **en** — zh` 里捞（占位 / — 算没有）。用户手写的 `text` 永远不被这段改动。
+
+export const AUTO_MAX = 300;          // auto 层条数上限：超了先丢 n 最小里最老的
+export const AUTO_SIDS_MAX = 500;     // 记住已并过的 session_id（PUT 重试 / 改名重并都靠它幂等）
+export const AUTO_ZH_MAX = 200;        // 单条 zh 上限
+export const SESSION_TERMS_MAX = 60;   // 一节最多上报 / 存多少条（runner 侧同值截断）
+//: 占位课名。⚠️ 与 runner-hub-core.js 的 UNNAMED_COURSE 是一对（网页开课没填课名发的占位），
+//:    两处要一起改 —— 仓库里已有这种「双胞胎常量 + 互相指着」的纪律（runner-hub-core.js 头部）。
+export const UNNAMED_COURSE = "未命名";
+
+/** 占位课名（空 / 未命名）：只存本节的 sessterms，不并进任何课的 auto 层（Worker 用它判）。 */
+export function isUnnamed(course) {
+  const s = String(course ?? "").trim();
+  return !s || s === UNNAMED_COURSE;
+}
+
+/**
+ * 一门课的个人术语（**读端唯一口径**，2026-12-09）：`text` 在前、auto 按 n 降序（同 n 保持进层顺序）、
+ * 减 auto_del、与 text 撞词（termKey）的不重复出现。`max` 截断让拼出的 text 永远过 parseTermsText
+ * 的 500 条闸 —— /all 的 merged text 还要被 runner context / 管理统计再 parse 一遍，超闸会整单变空。
+ * 纯函数；所有读个人层的地方（DO /all、handler personalTerms → /v1/runner/context）都走它，不各拼一遍。
+ */
+export function personalTerms(entry, { max = TERMS_MAX_LINES } = {}) {
+  const text = parseTermsText(typeof entry?.text === "string" ? entry.text : "").lines || [];
+  const out = [...text];
+  const seen = new Set(text.map(termKey));
+  const del = new Set((Array.isArray(entry?.auto_del) ? entry.auto_del : []).map(termKey));
+  const auto = (Array.isArray(entry?.auto) ? entry.auto : [])
+    .filter((a) => a && typeof a.en === "string" && !del.has(termKey(a.en)) && !seen.has(termKey(a.en)));
+  auto.sort((x, y) => (Number(y?.n) || 0) - (Number(x?.n) || 0));   // Node 的 sort 稳定：同 n 保持进层顺序
+  for (const a of auto) {
+    if (out.length >= max) break;
+    seen.add(termKey(a.en));
+    out.push(a.en);
+  }
+  return out;
+}
+
+/**
+ * 把一节的新词并进 auto 层（纯函数，DO /auto 的全部规则）：
+ * 去重（termKey 同词算一个）、`text` 已有的不进、`auto_del`（墓碑）里的不进、
+ * 同词再来 n+1 且 zh 取最新非空、超 AUTO_MAX 先丢 n 最小里最老的（同分丢 last_at 更早的）。
+ * 同一节重并（runner PUT 重试 / 改名后再并）靠 `auto_sids` 幂等：sid 见过就原样返回（dupSid）。
+ * 返回 `{entry, added, bumped, dupSid}`；`added`/`bumped` 都是 0 时 entry 只多一个 sid 记录 ——
+ * 调用方按「有新词 / 有累加才写回」决定要不要落盘（同 /put 的「无谓不刷新」纪律）。
+ */
+export function mergeAuto(entry, terms, sid, now) {
+  const e = entry && typeof entry === "object" ? entry : {};
+  const auto = Array.isArray(e.auto) ? e.auto.map((a) => ({ ...a })) : [];
+  const autoDel = Array.isArray(e.auto_del) ? [...e.auto_del] : [];
+  const sids = Array.isArray(e.auto_sids) ? [...e.auto_sids] : [];
+  const sidOk = typeof sid === "string" && sid;
+  if (sidOk && sids.includes(sid)) return { entry: e, added: 0, bumped: 0, dupSid: true };
+
+  const inText = new Set((parseTermsText(typeof e.text === "string" ? e.text : "").lines || []).map(termKey));
+  const byKey = new Map(auto.map((a) => [termKey(a.en), a]));
+  let added = 0, bumped = 0;
+  for (const t of Array.isArray(terms) ? terms : []) {
+    const en = String(t?.en ?? "").replace(CONTROL, "").trim();
+    if (!en || en.length > TERM_MAX_LEN) continue;
+    const k = termKey(en);
+    if (!k || inText.has(k) || autoDel.some((d) => termKey(d) === k)) continue;
+    const zh = String(t?.zh ?? "").replace(CONTROL, "").trim().slice(0, AUTO_ZH_MAX);
+    const hit = byKey.get(k);
+    if (hit) {
+      hit.n = (Number(hit.n) || 0) + 1;
+      if (zh) hit.zh = zh;                    // zh 取最新非空：没给就留着旧的
+      hit.last_at = Number.isFinite(now) ? now : null;
+      bumped++;
+      continue;
+    }
+    const row = { en, zh: zh || "", n: 1, first_sid: sidOk ? sid : "", last_at: Number.isFinite(now) ? now : null };
+    auto.push(row);
+    byKey.set(k, row);
+    added++;
+  }
+  while (auto.length > AUTO_MAX) {           // 淘汰：n 最小里最老的先走（新词 last_at=now，天然排在最后被保）
+    let worst = 0;
+    for (let i = 1; i < auto.length; i++) {
+      const a = auto[i], w = auto[worst];
+      if ((Number(a.n) || 0) < (Number(w.n) || 0)
+        || ((Number(a.n) || 0) === (Number(w.n) || 0) && (a.last_at ?? 0) < (w.last_at ?? 0))) worst = i;
+    }
+    auto.splice(worst, 1);
+  }
+  const out = { ...e, auto, auto_del: autoDel };
+  if (sidOk) {
+    sids.push(sid);
+    if (sids.length > AUTO_SIDS_MAX) sids.splice(0, sids.length - AUTO_SIDS_MAX);
+  }
+  out.auto_sids = sids;
+  if (added > 0 || bumped > 0) out.updated_at = Number.isFinite(now) ? now : (e.updated_at ?? null);
+  return { entry: out, added, bumped, dupSid: false };
+}
+
+/**
+ * `PUT /v1/runner/session-terms` 的 body 校验（纯函数）：`{course?, terms:[{en,zh}]}` →
+ * `{course, terms}`（en 清洗后 1..TERM_MAX_LEN、zh ≤ AUTO_ZH_MAX、termKey 去重、空条目丢）或 `{error, detail}`。
+ * course 允许空 / 未命名 —— 存本节照存，并不并不在这判（isUnnamed 在路由里判）。
+ */
+export function checkAutoTerms(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "bad_body", detail: "body" };
+  const course = body.course === undefined || body.course === null ? "" : String(body.course);
+  if (course.length > COURSE_MAX) return { error: "bad_body", detail: "course" };
+  if (!Array.isArray(body.terms) || body.terms.length === 0) return { error: "bad_body", detail: "terms" };
+  if (body.terms.length > SESSION_TERMS_MAX) return { error: "too_large", detail: "terms" };
+  const terms = [];
+  const seen = new Set();
+  for (const t of body.terms) {
+    if (!t || typeof t !== "object") return { error: "bad_body", detail: "terms" };
+    const en = String(t.en ?? "").replace(CONTROL, "").trim();
+    if (!en || en.length > TERM_MAX_LEN) continue;
+    const k = termKey(en);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const zh = String(t.zh ?? "").replace(CONTROL, "").trim().slice(0, AUTO_ZH_MAX);
+    terms.push(zh ? { en, zh } : { en });
+  }
+  if (!terms.length) return { error: "bad_body", detail: "terms" };
+  return { course, terms };
 }

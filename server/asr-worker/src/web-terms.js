@@ -7,7 +7,7 @@
 import { MAX_BODY_BYTES } from "./web-session-core.js";
 import {
   FIELD_PREFIXES, SHARED_FIELD_MAX, SHARED_LIST_MAX, SHARED_MAX, SHARED_MIN_USERS, SHARED_SEED_MAX, SHARED_SUBJECT_MAX,
-  TERM_MAX_LEN, TERMS_MAX_LINES, autoRows, checkPut, courseKeyOf, fieldOf, isUnnamed, mergeAuto, mergeTiers,
+  SESSTERMS_POOL_MAX, TERM_MAX_LEN, TERMS_MAX_LINES, autoRows, checkPut, courseKeyOf, coursePoolDf, fieldOf, isUnnamed, mergeAuto, mergeTiers,
   normalizeCourse, parseTermsText, personalTerms as personalLines, poolStats, seedKeyOf, subjectOf, termKey, termsAllSummary,
 } from "./web-terms-core.js";
 import { codeHashHex } from "./web-session-core.js";
@@ -152,6 +152,7 @@ export class WebTermsPool extends DurableObjectBase {
     if (url.pathname === "/set") return this.#set(body);
     if (url.pathname === "/auto") return this.#autoAdd(body);
     if (url.pathname === "/seed") return this.#seed(body);
+    if (url.pathname === "/pool") return this.#pool();
     if (url.pathname === "/list") return this.#list(url.searchParams.getAll("pre"));
     return json({ error: "not_found" }, 404);
   }
@@ -204,6 +205,26 @@ export class WebTermsPool extends DurableObjectBase {
     if (!text) { await this.storage.delete(seed_key); return json({ seed_key, deleted: true }); }
     await this.storage.put(seed_key, { text, updated_at: Date.now() });
     return json({ seed_key });
+  }
+
+  // ⭐ 2026-12-09 认课词池：share:（每条「码×课」贡献一份）+ seed:（每门课一份）→ {n_docs, df}。
+//    折叠 / 空集合不计数 / 截断全在 core.coursePoolDf；本码那几种份在 handler 合（见 coursePoolRoute）。
+//    分页走 startAfter：真 DO 单次 list 有 1000 键上限；测试假件一次回全量，同样收敛。
+  async #pool() {
+    const docs = [];
+    for (const prefix of ["share:", "seed:"]) {
+      let after = "";
+      for (;;) {
+        const page = await this.storage.list({ prefix, limit: 1000, startAfter: after });
+        if (!page.size) break;
+        for (const [k, v] of page) {
+          after = k;
+          docs.push(parseTermsText(typeof v?.text === "string" ? v.text : "").lines || []);
+        }
+        if (page.size < 1000) break;
+      }
+    }
+    return json(coursePoolDf({}, docs));
   }
 
   // 一批**存储前缀**的全部贡献 → `{ entries: [{key, text}] }`；汇总 / 挡码 / 排序全在 core 的纯函数里。
@@ -526,4 +547,48 @@ export async function mergeSessionTerms(env, hash, sid, course) {
       msg: String(e?.message || e).slice(0, 120) }));
     return { merged: false };
   }
+}
+
+// ---- 认课词池的出口（2026-12-09，GET /v1/web/course-pool）----
+
+/**
+ * 这枚码的认课词池：共享池全部贡献（池 DO /pool，含 seed 层）+ 本码的两种份（每门 WebTerms 一份
+ * text∪auto−auto_del、每节 sessterms 一份）→ `{n_docs, df}`（≤ COURSE_POOL_MAX 条）。
+ * idf 不在这里算 —— 浏览器端 idf = log(1 + n_docs / df)，与 eval_sigs.py 同式。
+ * 本节自己的术语此刻还没进池（runner 课后才提），天然就是 P0 的留一口径，不用特殊处理。
+ * 池 DO 没绑 → 503；个人层 / sessterms 读不到只是少那几份（fail-soft：词池是加分项，不该把弹窗堵死）。
+ * sessterms 只读 SESSTERMS_POOL_MAX 节：免费档子请求预算 50/请求（list 1 次 + 逐节 get），
+ * 超过的那几份对 df 影响可忽略 —— 键里没有时间序，取哪节都是随机的，不排序了。
+ */
+export async function coursePoolRoute(env, hash) {
+  const pool = stubOf(env.WEB_TERMS_POOL, POOL_NAME);
+  if (!pool) return json({ error: "upstream", detail: "web_terms_pool" }, 503);
+  let base = { n_docs: 0, df: {} };
+  try {
+    const r = await call(pool, "/pool");
+    const b = await r.json();
+    if (b && typeof b.n_docs === "number" && b.df && typeof b.df === "object") base = b;
+  } catch {
+    return json({ error: "upstream", detail: "web_terms_pool" }, 502);
+  }
+  const docs = [];
+  const personal = stubOf(env.WEB_TERMS, hash);
+  if (personal) {
+    try {
+      const body = await (await call(personal, "/all")).json();
+      for (const row of Object.values(body?.courses ?? {})) docs.push(personalLines(row));
+    } catch { /* 个人层读不到 → 少这几份，不拖垮词池 */ }
+  }
+  if (env.WEB_DATA) {
+    try {
+      const page = await env.WEB_DATA.list({ prefix: `web/${hash}/sessterms/`, limit: SESSTERMS_POOL_MAX });
+      for (const o of (page.objects || []).slice(0, SESSTERMS_POOL_MAX)) {
+        const obj = await env.WEB_DATA.get(o.key);
+        if (!obj) continue;
+        const b = JSON.parse(await obj.text());
+        docs.push((Array.isArray(b?.terms) ? b.terms : []).map((t) => t?.en));
+      }
+    } catch { /* sessterms 读不到 → 少这几份 */ }
+  }
+  return json(coursePoolDf(base, docs));
 }

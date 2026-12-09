@@ -91,7 +91,7 @@ export async function getCoursePool(opts: CourseMatchOptions = {}): Promise<Cour
 		method: 'GET'
 	});
 	const n = res?.n_docs;
-	if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || !res?.df || typeof res.df !== 'object') {
+	if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || !res?.df || typeof res.df !== 'object' || Array.isArray(res.df)) {
 		throw new Error('词池回包形状不对');
 	}
 	const df: Record<string, number> = {};

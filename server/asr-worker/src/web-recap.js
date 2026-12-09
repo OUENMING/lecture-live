@@ -1,6 +1,8 @@
 // 课前回顾 + 一些事儿的服务端共用件（docs/PLAN-web-recap-duties-20261208.md）。
 // 对外：findRecap（同码同课名最近一节的 recap.json；runner context 与 GET /v1/web/recap 同一条找法）、
-//       contextDuties（summary.json 的 duties + duties.json 的决定 → 每条带 decision）。
+//       contextDuties（summary.json 的 duties + duties.json 的决定 → 每条带 decision）、
+//       attachSessionTitles（GET /v1/web/sessions 每条加 title = summary 第一章标题）、
+//       dutiesListRoute（GET /v1/web/duties 跨课「一些事儿」列表，按决定过滤）。
 // R2 键：web/<hash>/sessions/<sid>/recap.json（runner 收尾写）、…/duties.json（网页「记下 / 忽略」按 id 合并）。
 // 全 fail-soft：找不到 / R2 坏 → null / []，绝不拦笔记任务或开课页。
 // ⚠️ DELETE /v1/web/data 按前缀 web/<hash>/ 删 —— 这两个对象天然在覆盖范围里（测试钉住）。
@@ -18,12 +20,13 @@ const DUTIES_BODY_MAX = 64 * 1024;
 /** duties.json 里 id 的形状 = summary 那头定的 sha1 前 12 位 */
 const DUTY_ID_RE = /^[0-9a-f]{12}$/;
 
-export const RECAP_KINDS = ["duties_put", "recap_get"];
+export const RECAP_KINDS = ["duties_put", "recap_get", "duties_list"];
 
-/** `/v1/web/session/:id/duties` 与 `/v1/web/recap` 的方法 + 路径 → kind（不对 → null，上层回 404）。 */
+/** `/v1/web/session/:id/duties` 与 `/v1/web/recap` 与 `/v1/web/duties` 的方法 + 路径 → kind（不对 → null，上层回 404）。 */
 export function matchRecapPath(method, path) {
   let m = path.match(/^\/v1\/web\/session\/(s_[0-9a-f]{12})\/duties$/);
   if (m) return method === "PUT" ? { kind: "duties_put", id: m[1] } : null;
+  if (path === "/v1/web/duties") return method === "GET" ? { kind: "duties_list" } : null;
   return path === "/v1/web/recap" && method === "GET" ? { kind: "recap_get" } : null;
 }
 
@@ -107,10 +110,125 @@ export async function recapGetRoute(env, hash, url) {
   return json(hit);
 }
 
-/** webRoute 那一族的分发口：hit.kind 二选一（鉴权已在上层过完）。 */
+/** webRoute 那一族的分发口：hit.kind 三选一（鉴权已在上层过完）。 */
 export async function webRecapRoute(request, env, hit, { hash }) {
   if (hit.kind === "duties_put") return dutiesPutRoute(request, env, hash, hit.id);
+  if (hit.kind === "duties_list") return dutiesListRoute(env, hash, new URL(request.url));
   return recapGetRoute(env, hash, new URL(request.url));
+}
+
+// ---- 开课台（2026-12-09，规格见任务交回）-----------------------------------------------
+
+/** listSessions 每条最多读几次 R2（summary 第一章标题）：超过的给 ""，不再读。 */
+export const TITLE_SCAN_MAX = 50;
+
+/** GET /v1/web/sessions 每条加 `title` = 该节 R2 summary.json 第一章的 title。
+ * 只给前 TITLE_SCAN_MAX 节读 R2，其余直接 ""；读失败 / 没 summary / 坏 JSON 都 ""，不报错不阻塞。
+ * 就地改 `body.sessions`（handler 那条 relay 前调）。 */
+export async function attachSessionTitles(env, hash, body) {
+  const sessions = Array.isArray(body?.sessions) ? body.sessions : [];
+  const toRead = sessions.slice(0, TITLE_SCAN_MAX);
+  for (let i = 0; i < toRead.length; i += 16) {
+    await Promise.all(toRead.slice(i, i + 16).map(async (s) => {
+      if (!s || typeof s !== "object") return;
+      s.title = await summaryChapterTitle(env, hash, s.session_id);
+    }));
+  }
+  for (const s of sessions) if (s && typeof s === "object" && s.title === undefined) s.title = "";
+}
+
+async function summaryChapterTitle(env, hash, sid) {
+  if (!env.WEB_DATA || !sid) return "";
+  try {
+    const obj = await env.WEB_DATA.get(`web/${hash}/sessions/${sid}/summary.json`);
+    if (!obj) return "";
+    const doc = JSON.parse(await obj.text());
+    const ch = doc && Array.isArray(doc.chapters) ? doc.chapters[0] : null;
+    return ch && typeof ch === "object" ? String(ch.title || "") : "";
+  } catch { return ""; }
+}
+
+/** 跨课「一些事儿」：扫本码最近几节，取 decision === 参数值（keep / ignore / undecided）。 */
+const DUTIES_SCAN_MAX = 50;   // 扫最近几节（DO /recent 的上限）
+const DUTIES_LIST_MAX = 200;  // 回条数上限
+
+/** ISO(UTC) → 该会话 tz 的开课日 "YYYY-MM-DD"；认不出 / 坏 tz → ""。 */
+const localDay = (iso, tz) => {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return new Intl.DateTimeFormat("en-CA",
+      { timeZone: String(tz || "UTC"), year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  } catch { return ""; }
+};
+
+/** GET /v1/web/duties?decision=keep|ignore|undecided（缺省 keep，非法 400）——
+ * 最近 DUTIES_SCAN_MAX 节：summary.json 的 duties[] 合成 duties.json 的决定（同 contextDuties）；
+ * `course` = 账本当前课名（改过名用新名），`session_date` = 开课日（会话 tz）。
+ * 按 date 升序、没日期垫底、同日按 session_date；单节读失败跳过；上限 200 条。 */
+export async function dutiesListRoute(env, hash, url) {
+  if (!env.WEB_DATA || !env.WEB_SESSIONS) return err("upstream", 503, "web_data");
+  const decision = url.searchParams.get("decision") || "keep";
+  if (decision !== "keep" && decision !== "ignore" && decision !== "undecided") {
+    return err("bad_body", 400, "decision");
+  }
+  let rows = [];
+  try {
+    const stub = env.WEB_SESSIONS.get(env.WEB_SESSIONS.idFromName(hash));
+    const r = await stub.fetch(new Request("https://web-sessions/recent"));
+    if (r && r.status === 200) {
+      const b = await r.json().catch(() => null);
+      if (b && Array.isArray(b.sessions)) rows = b.sessions.slice(0, DUTIES_SCAN_MAX);
+    } else await r?.body?.cancel?.().catch?.(() => {});
+  } catch { /* 账本读不到 → 空列表，不整体失败 */ }
+  const out = [];
+  for (let i = 0; i < rows.length; i += 8) {
+    await Promise.all(rows.slice(i, i + 8).map(async (s) => {
+      const sid = String(s?.session_id || "");
+      if (!sid) return;
+      let duties = [];
+      try {
+        const obj = await env.WEB_DATA.get(`web/${hash}/sessions/${sid}/summary.json`);
+        if (obj) {
+          const doc = JSON.parse(await obj.text());
+          if (doc && Array.isArray(doc.duties)) duties = doc.duties;
+        }
+      } catch { return; }   // 这节读失败跳过，不整体失败
+      let decisions = {};
+      try {
+        const dj = await env.WEB_DATA.get(dutiesKey(hash, sid));
+        if (dj) {
+          const v = JSON.parse(await dj.text());
+          if (v && typeof v === "object" && !Array.isArray(v)) decisions = v;
+        }
+      } catch { /* 决定读不到 = 全当还没定 */ }
+      const course = String(s.course || "");
+      const sdate = localDay(s.created_at, s.tz);
+      for (const d of duties) {
+        if (!d || typeof d !== "object") continue;
+        const id = String(d.id || "");
+        if (!id) continue;
+        const dec = decisions[id];
+        const action = dec && typeof dec === "object" ? String(dec.action || "") : "";
+        const decided = action === "keep" || action === "ignore" ? action : "";
+        if (decided !== decision && !(decision === "undecided" && !decided)) continue;
+        out.push({
+          id, type: String(d.type || ""), title: String(d.title || ""),
+          quote: String(d.quote || ""), date: String(d.date || ""),
+          undecided: !!d.undecided, course, session_id: sid, session_date: sdate,
+        });
+      }
+    }));
+  }
+  out.sort((a, b) => {
+    if ((a.date || "") !== (b.date || "")) {
+      if (!a.date) return 1;            // 没日期的（undecided / 空）垫底
+      if (!b.date) return -1;
+      return a.date < b.date ? -1 : 1;
+    }
+    return (a.session_date || "") <= (b.session_date || "") ? -1 : 1;   // 同日按开课日
+  });
+  return json({ duties: out.slice(0, DUTIES_LIST_MAX) });
 }
 
 /**

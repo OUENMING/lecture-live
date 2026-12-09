@@ -119,7 +119,7 @@ import { adminTail } from "./admin-tail.js";
 import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, coursePoolRoute, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
-import { RECAP_KINDS, matchRecapPath, webRecapRoute } from "./web-recap.js";
+import { RECAP_KINDS, attachSessionTitles, matchRecapPath, webRecapRoute } from "./web-recap.js";
 import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, withTimeout } from "./runner-routes.js";
 import { KEY_TTL_S, PROBE_MAX_SESSION_S, REGION_NAMES, STT_RT_MODEL, configuredRegions, collectUsage,
          maxSessionS, mintTempKey, pickRegion, regionKey, webRef, wsUrl } from "./soniox-core.js";
@@ -1744,8 +1744,14 @@ async function webRoute(request, env, ctx, ev, path) {
 
   if (hit.kind === "list") {
     const q = new URL(request.url).searchParams;
-    return relay(await call(`/list?limit=${encodeURIComponent(q.get("limit") || "")}`
-      + `&before=${encodeURIComponent(q.get("before") || "")}`));
+    const dr = await call(`/list?limit=${encodeURIComponent(q.get("limit") || "")}`
+      + `&before=${encodeURIComponent(q.get("before") || "")}`);
+    const jb = await dr.json().catch(() => ({ error: "upstream" }));
+    if (jb.error) return json(DO_ERROR_STATUS[jb.error] ?? 502, jb);
+    // 2026-12-09 开课台：每条加 title = 该节 summary 第一章标题（只前 50 节读 R2，
+    // 读失败 / 没 summary 都 ""，不报错不阻塞列表）。没绑 WEB_DATA 也照样回列表，只是 title 全空。
+    await attachSessionTitles(env, hash, jb);
+    return json(dr.status, jb);
   }
 
   // DELETE /v1/web/data：立即删除。确认串必须照抄（契约 §3.7）。

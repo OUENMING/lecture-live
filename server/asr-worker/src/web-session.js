@@ -6,6 +6,8 @@
 //   POST /end    {session_id, ended_at, lines_total, level}   -> 只入队（status=queued），不跑笔记
 //   POST /rename {session_id, course}                         -> 课后改课名（W18），账本只改 course 一个字段
 //   GET  /state?session_id=…   /  GET /list?limit=&before=
+//   GET  /recap                                                     -> 同课会话列表（findRecap 用）
+//   GET  /recent                                                    -> 最近 50 节的账本投影（跨课一些事儿用，2026-12-09）
 //   GET  /sigs                                                    -> 有签名的最近 50 节（按内容认课，2026-12-08）
 //   POST /sig    {session_id, sig}                                  -> 存这节的签名（幂等覆盖，≤ 16 KiB 在 handler 判）
 //   POST /cmeta  {session_id, course_suggest?, lecture?} -> 课元数据，只改给出的字段
@@ -75,6 +77,7 @@ export class WebSessions extends DurableObjectBase {
       case "/state": return this.#state(url.searchParams.get("session_id"));
       case "/list": return this.#list(url.searchParams);
       case "/recap": return this.#recapList(url.searchParams);
+      case "/recent": return this.#recent();
       case "/sig": return this.#sig(body);
       case "/sigs": return this.#sigs();
       case "/cmeta": return this.#cmeta(body);
@@ -270,6 +273,18 @@ export class WebSessions extends DurableObjectBase {
       .sort((a, b) => (String(a.created_at) < String(b.created_at) ? 1 : -1))
       .slice(0, RECAP_SCAN_MAX);
     return json({ sessions: metas.map((m) => ({ session_id: m.session_id, course: m.course, created_at: m.created_at })) });
+  }
+
+  // 最近 RECAP_SCAN_MAX 节的账本投影（2026-12-09 跨课「一些事儿」列表用）：开课倒序，只回列表要的字段
+  // —— course 是账本当前值（改过名用新名）；tz 拿去算开课日（会话时区）。别的用途别加字段，另开一条。
+  async #recent() {
+    const metas = [...(await this.storage.list({ prefix: "meta:" })).values()]
+      .filter(Boolean)
+      .sort((a, b) => (String(a.created_at) < String(b.created_at) ? 1 : -1))
+      .slice(0, RECAP_SCAN_MAX);
+    return json({ sessions: metas.map((m) => ({
+      session_id: m.session_id, course: m.course, created_at: m.created_at, tz: m.tz || "",
+    })) });
   }
 
   // ---- 按内容认课（2026-12-08，P2）：签名 / 课元数据 / 否定表，全存 DO storage，不碰 R2 ----

@@ -11,21 +11,23 @@ export interface StrippedName {
 }
 
 /** 「讲次」标记的各形态；挨个试，命中即拆。顺序：中文 → Week → Lecture → L → 裸小数。 */
-const PATTERNS: RegExp[] = [
+/** 一条形态：正则 + 从第 1、2 组取 [课名, 讲次]（没匹配上的可选组给空串）。 */
+type Pick = (a: string, b: string) => [string, string];
+const PATTERNS: [RegExp, Pick][] = [
 	// 第3讲 金融 / 金融 第3讲
-	[/^第(\d+)讲\s*(.*)$/, (_, n: string, c: string) => [c.trim(), n]],
-	[/^(.*?)\s*第(\d+)讲$/, (_, c: string, n: string) => [c.trim(), n]],
+	[/^第(\d+)讲\s*(.*)$/, (n, c) => [c.trim(), n]],
+	[/^(.*?)\s*第(\d+)讲$/, (c, n) => [c.trim(), n]],
 	// Week 3 Microeconomics / Microeconomics Week 3（课名可缺：'Week 3' 也算讲次）
-	[/^week\s+(\d+)(?:\s+(.+))?$/i, (_, n: string, c?: string) => [c?.trim() ?? '', n]],
-	[/^(.+?)\s+week\s+(\d+)$/i, (_, c: string, n: string) => [c.trim(), n]],
+	[/^week\s+(\d+)(?:\s+(.+))?$/i, (n, c) => [c.trim(), n]],
+	[/^(.+?)\s+week\s+(\d+)$/i, (c, n) => [c.trim(), n]],
 	// Lecture 5 Micro / ECON10770 Lecture 5（整数也要剥：有 Lecture 这个词作证）
-	[/^lec(?:ture)?\s+(\d+(?:\.\d+)?)(?:\s+(.+))?$/i, (_, n: string, c?: string) => [c?.trim() ?? '', n]],
-	[/^(.+?)\s+lec(?:ture)?\s+(\d+(?:\.\d+)?)$/i, (_, c: string, n: string) => [c.trim(), n]],
+	[/^lec(?:ture)?\s+(\d+(?:\.\d+)?)(?:\s+(.+))?$/i, (n, c) => [c.trim(), n]],
+	[/^(.+?)\s+lec(?:ture)?\s+(\d+(?:\.\d+)?)$/i, (c, n) => [c.trim(), n]],
 	// FE L10.1（L 是讲次标记；L 与数字之间可无空格）
-	[/^(.+?)\s+l\s*(\d+(?:\.\d+)?)$/i, (_, c: string, n: string) => [c.trim(), n]],
+	[/^(.+?)\s+l\s*(\d+(?:\.\d+)?)$/i, (c, n) => [c.trim(), n]],
 	// FE 9.2 / IE3 9.1（裸小数 = 讲次）；纯整数不剥——IFRS 18 是课名不是讲次
-	[/^(.+?)\s+(\d+\.\d+)$/, (_, c: string, n: string) => [c.trim(), n]]
-] as RegExp[];
+	[/^(.+?)\s+(\d+\.\d+)$/, (c, n) => [c.trim(), n]]
+];
 
 /**
  * 拆「课 + 讲次」。没有讲次标记 → {course: 原名, lecture: null}，一个字符都不动。
@@ -38,7 +40,7 @@ export function stripLecture(name: string): StrippedName {
 	for (const [rx, pick] of PATTERNS) {
 		const m = s.match(rx);
 		if (m) {
-			const [course, lecture] = pick(...(m as unknown as string[]));
+			const [course, lecture] = pick(m[1] ?? '', m[2] ?? '');
 			return { course, lecture };
 		}
 	}

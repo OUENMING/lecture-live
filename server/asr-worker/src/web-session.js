@@ -8,7 +8,7 @@
 //   GET  /state?session_id=…   /  GET /list?limit=&before=
 //   GET  /sigs                                                    -> 有签名的最近 50 节（按内容认课，2026-12-08）
 //   POST /sig    {session_id, sig}                                  -> 存这节的签名（幂等覆盖，≤ 16 KiB 在 handler 判）
-//   POST /cmeta  {session_id, course_auto?, course_suggest?, lecture?} -> 课元数据，只改给出的字段
+//   POST /cmeta  {session_id, course_suggest?, lecture?} -> 课元数据，只改给出的字段
 //   POST /neg    {session_id, course}                               -> 否定对（这节不是这门课）追加
 //   POST /delete {hash}                                       -> 先删账本（标 deleted），再按前缀删 R2
 //   POST /job_update {session_id, job_id, status, attempt, objects?, reason?}（W22）
@@ -285,7 +285,7 @@ export class WebSessions extends DurableObjectBase {
   }
 
   // GET /v1/web/sigs：有签名的节按开课时间倒序，最多 SIG_LIST_LIMIT 节；
-  // course 取自账本，course_auto 取自课元数据（没写过 = false），签名原样回（页面拿去逐节算相似度）。
+  // course 取自账本，签名原样回（页面拿去逐节算相似度 + 三档判定）。
   async #sigs() {
     const withSig = new Set([...(await this.storage.list({ prefix: "sig:" })).keys()].map((k) => k.slice(4)));
     const metas = [...(await this.storage.list({ prefix: "meta:" })).values()]
@@ -295,9 +295,8 @@ export class WebSessions extends DurableObjectBase {
       .slice(0, SIG_LIST_LIMIT);
     const out = [];
     for (const m of metas) {
-      const cm = await this.storage.get(`cmeta:${m.session_id}`);
       const sig = (await this.storage.get(`sig:${m.session_id}`))?.sig ?? {};
-      out.push({ session_id: m.session_id, course: m.course, course_auto: !!(cm && cm.course_auto), sig });
+      out.push({ session_id: m.session_id, course: m.course, sig });
     }
     return json({ sigs: out });
   }

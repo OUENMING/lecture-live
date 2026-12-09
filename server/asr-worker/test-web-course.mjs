@@ -108,10 +108,9 @@ test("C1 纯逻辑：checkSig 形状判据（空签名收、超条数 too_large�
 });
 
 test("C2 纯逻辑：checkCourseMeta 只收给出的字段；courseNegKey 与课名同一套归一", () => {
-  assert.deepEqual(checkCourseMeta({ course_auto: true }), { meta: { course_auto: true } });
   assert.deepEqual(checkCourseMeta({ course_suggest: [" FE ", "IE3"] }), { meta: { course_suggest: ["FE", "IE3"] } });
   assert.deepEqual(checkCourseMeta({ lecture: " L10.1 " }), { meta: { lecture: "L10.1" } });
-  assert.equal(checkCourseMeta({ course_auto: "yes" }).detail, "course_auto");
+  assert.equal(checkCourseMeta({ no_such_field: true }).detail, "empty", "不认识的字段整个忽略——自动归课标记已删，跳过后永不归课");
   assert.equal(checkCourseMeta({ course_suggest: ["a", "b", "c", "d"] }).detail, "course_suggest");
   assert.equal(checkCourseMeta({ course_suggest: [""] }).detail, "course_suggest");
   assert.equal(checkCourseMeta({ lecture: "x".repeat(41) }).detail, "lecture");
@@ -122,7 +121,7 @@ test("C2 纯逻辑：checkCourseMeta 只收给出的字段；courseNegKey 与课
 });
 
 // ---------- 2. HTTP：签名存取 ----------
-test("C3 PUT sig → GET /v1/web/sigs 读回：course / course_auto 默认 false / 签名原样；新节在前", async () => {
+test("C3 PUT sig → GET /v1/web/sigs 读回：course / 签名原样；新节在前", async () => {
   const h = harness();
   const code = await h.addCode();
   const older = await h.open(code, "SOC10020", "2026-12-07T09:00:00Z");
@@ -135,7 +134,7 @@ test("C3 PUT sig → GET /v1/web/sigs 读回：course / course_auto 默认 false
 
   const got = await (await h.send(h.web("/v1/web/sigs", { code, method: "GET" }))).json();
   assert.deepEqual(got.sigs, [
-    { session_id: newer, course: "ECON10740", course_auto: false, sig: { curve: 2, gdp: 1 } },
+    { session_id: newer, course: "ECON10740", sig: { curve: 2, gdp: 1 } },
   ], "只有存过签名的节才出现在 /sigs；没签名的 older 不算");
 });
 
@@ -162,32 +161,31 @@ test("C4 签名幂等覆盖：同一节再 PUT 换掉旧签名；体积超 16 Ki
 });
 
 // ---------- 3. HTTP：课元数据 / 否定表 ----------
-test("C5 PUT course-meta：只改给出的字段、合并进已有；/sigs 里 course_auto 翻 true；幂等", async () => {
+test("C5 PUT course-meta：只改给出的字段、合并进已有；幂等", async () => {
   const h = harness();
   const code = await h.addCode();
   const sid = await h.open(code, "ECON10740", "2026-12-08T09:00:00Z");
   await h.settle();
   const cmeta = (body) => h.send(h.web(`/v1/web/session/${sid}/course-meta`, { code, method: "PUT", body }));
 
-  let r = await cmeta({ course_auto: true, reason: "不许带的字段整个忽略" });
+  let r = await cmeta({ course_suggest: ["FE", "IE3"], reason: "不许带的字段整个忽略" });
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { session_id: sid, course_auto: true }, "没给的 course_suggest / lecture 不出现在回包");
+  assert.deepEqual(await r.json(), { session_id: sid, course_suggest: ["FE", "IE3"] }, "没给的 lecture 不出现在回包");
 
-  r = await cmeta({ course_suggest: ["FE", "IE3", "ECON10740"], lecture: "L10.1" });
+  r = await cmeta({ lecture: "L10.1" });
   assert.equal(r.status, 200);
   const j = await r.json();
-  assert.equal(j.course_auto, true, "后来那次没带 course_auto，先设的不被抹掉");
-  assert.deepEqual(j.course_suggest, ["FE", "IE3", "ECON10740"]);
+  assert.deepEqual(j.course_suggest, ["FE", "IE3"], "后来那次没带 course_suggest，先设的不被抹掉");
   assert.equal(j.lecture, "L10.1");
 
-  r = await cmeta({ course_suggest: ["FE", "IE3", "ECON10740"], lecture: "L10.1" });
+  r = await cmeta({ course_suggest: ["FE", "IE3"], lecture: "L10.1" });
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), j, "同内容再 PUT = 同一个回包");
 
   const got = await (await h.send(h.web("/v1/web/sigs", { code, method: "GET" }))).json();
   assert.equal(got.sigs.length, 0, "没存过签名的节：course-meta 照收，但 /sigs 不回它");
 
-  for (const bad of [{}, { course_auto: 1 }, { course_suggest: "FE" }, { lecture: "" }]) {
+  for (const bad of [{}, { course_suggest: "FE" }, { lecture: "" }]) {
     const rr = await cmeta(bad);
     assert.equal(rr.status, 400, JSON.stringify(bad));
     assert.equal((await rr.json()).error, "bad_body");
@@ -239,7 +237,7 @@ test("C8 DELETE /v1/web/data：签名 / 课元数据 / 否定表一并删（存�
   const sid = await h.open(code, "FE", "2026-12-08T09:00:00Z");
   await h.settle();
   await h.send(h.web(`/v1/web/session/${sid}/sig`, { code, method: "PUT", body: { sig: { a: 1 } } }));
-  await h.send(h.web(`/v1/web/session/${sid}/course-meta`, { code, method: "PUT", body: { course_auto: true } }));
+  await h.send(h.web(`/v1/web/session/${sid}/course-meta`, { code, method: "PUT", body: { course_suggest: ["IE3"] } }));
   await h.send(h.web("/v1/web/course-neg", { code, method: "PUT", body: { session_id: sid, course: "IE3" } }));
 
   const hash = await codeHashHex(code, 16);

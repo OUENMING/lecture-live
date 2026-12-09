@@ -191,15 +191,11 @@ export function checkSig(raw) {
   return { sig: { ...raw } };
 }
 
-// 课后课元数据：{course_auto?, course_suggest?, lecture?}——至少带一个字段，否则这次 PUT 什么都不是。
+// 课后课元数据：{course_suggest?, lecture?}——至少带一个字段，否则这次 PUT 什么都不是。
 // 只收给出的字段（合并进已有那一份），设过的不会被后来的省略抹掉。
 export function checkCourseMeta(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "bad_body" };
   const out = {};
-  if (raw.course_auto !== undefined) {
-    if (typeof raw.course_auto !== "boolean") return { error: "bad_body", detail: "course_auto" };
-    out.course_auto = raw.course_auto;
-  }
   if (raw.course_suggest !== undefined) {
     if (!Array.isArray(raw.course_suggest) || raw.course_suggest.length > SUGGEST_MAX) {
       return { error: "bad_body", detail: "course_suggest" };

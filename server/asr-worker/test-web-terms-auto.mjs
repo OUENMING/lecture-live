@@ -65,6 +65,18 @@ test("mergeAuto：同 sid 重并幂等（PUT 重试 / 改名重并不双计）",
   assert.equal(r3.bumped, 1, "另一节同词 → n+1");
 });
 
+test("mergeAuto：同一个词三节各报一次 → n=3（runner 全量上报，按节数排序才护得住）", () => {
+  // ⭐ 2026-12-09 返工 A：runner 改报笔记术语行的全部词 —— 词进 auto 后下节 context 预写进
+  // <work>/glossary，差集永远为空、n 停在 1；全量上报后同词每节 n+1，同一节重报仍不变。
+  let entry = {};
+  for (const sid of ["s_1", "s_2", "s_3"])
+    entry = mergeAuto(entry, [{ en: "Deadweight Loss", zh: "无谓损失" }], sid, T0).entry;
+  assert.equal(entry.auto[0].n, 3, "三节各报一次 → n=3");
+  const again = mergeAuto(entry, [{ en: "deadweight loss", zh: "新译" }], "s_3", T0 + 9);
+  assert.equal(again.dupSid, true, "同一节重报 → n 不变");
+  assert.equal(again.entry.auto[0].n, 3);
+});
+
 test("mergeAuto：zh 只在非空时覆盖；空 zh 不抹旧译名", () => {
   const r1 = mergeAuto({}, [{ en: "A", zh: "甲" }], "s_1", T0);
   const r2 = mergeAuto(r1.entry, [{ en: "A", zh: "" }], "s_2", T0 + 1);

@@ -44,6 +44,14 @@ def _sealed(s: Sealed, spk: str = "") -> dict[str, Any]:
             "speaker": s.speaker, "spk": spk}
 
 
+#: 碎句合并（只在开了 Soniox 翻译时）：少于这么多词算碎句；和下一句的停顿短于这个才并；合起来最多这么多词；
+#: 扣着等下一句开头最多等这么久（秒，墙钟）。12-09 两盘真流离线量：70 句 → 55 句，≤4 词 18 → 6。
+MERGE_WORDS = 6
+MERGE_GAP_S = 1.0
+MERGE_MAX_WORDS = 45
+MERGE_HOLD_S = 1.0
+
+
 class RealtimeCore:
     """一个会话一个实例。单线程用（Web Worker 里只有一条消息队列）。"""
 
@@ -67,6 +75,12 @@ class RealtimeCore:
         self._n_sealed = 0
         self._recent: list[tuple[int, int]] = []
         self._zh_add: list[list[Any]] = []       # 这一拍要补给已封口句子的 [[第几句（从 1 起）, text], …]
+        # 碎句合并（只在开了 Soniox 翻译时，见到第一个译文 token 起生效）：开翻译后 Soniox 按译文块打句号，
+        # 同一段 5 分钟课 70 句 / ≤4 词的 26%，不开时 52 句 / 17%（12-09 两盘真流）。短句先扣住，
+        # 紧接着还有话就并进下一句一起出；扣着时英文留在草稿行、中文留在草稿槽，界面上不消失。
+        self._merge = False
+        self._held: Sealed | None = None
+        self._held_at = 0.0
 
     # ---- 时钟
 
@@ -86,6 +100,39 @@ class RealtimeCore:
         out, self._zh_add = self._zh_add, []
         return out
 
+    def _hold(self, ss) -> list[Sealed]:
+        """碎句合并：短句（< MERGE_WORDS 词）扣住；下一句紧接着（停顿 < MERGE_GAP_S）就并成一句。
+
+        扣住的句子在三种情况下放出：下一句来了但隔得远 / 不同人说的 / 合起来太长；
+        扣了 MERGE_HOLD_S 秒还没听到下一句的开头（老师停下来了）。
+        """
+        ss = list(ss)
+        out: list[Sealed] = []
+        if self._merge:
+            for x in ss:
+                h = self._held
+                if h is not None:
+                    self._held = None
+                    if (x.start_s - h.end_s < MERGE_GAP_S and x.speaker == h.speaker
+                            and len(h.text.split()) + len(x.text.split()) <= MERGE_MAX_WORDS):
+                        x = Sealed(h.text + x.text, h.start_s, x.end_s, x.lang or h.lang, x.speaker)
+                    else:
+                        out.append(h)
+                if len(x.text.split()) < MERGE_WORDS:
+                    self._held, self._held_at = x, self._clock()
+                else:
+                    out.append(x)
+        else:
+            out = ss
+        h = self._held
+        if h is not None and not ss:
+            st = self._draft_start()
+            going = st is not None and st - h.end_s < MERGE_GAP_S
+            if not going and self._clock() - self._held_at >= MERGE_HOLD_S:
+                out.append(h)
+                self._held = None
+        return out
+
     def _take_zh(self, end_s: float) -> str:
         cut = int(round(end_s * 1000))
         took = [c for c in self._zh if c[0] <= cut]
@@ -103,6 +150,7 @@ class RealtimeCore:
             if not isinstance(t, dict) or not isinstance(t.get("text"), str):
                 continue
             if t.get("translation_status") == "translation":
+                self._merge = True
                 late = next((n for n, e in self._recent if e >= self._src_end), None)
                 # 每块开头 Soniox 带一个空格（「 所以， 只有」）：中文不要词间空格，新块的第一个 token 去掉左空格
                 if late is not None:             # 属于已经封口的那句
@@ -143,17 +191,17 @@ class RealtimeCore:
             if isinstance(wall, (int, float)) and not isinstance(wall, bool):
                 self._tape_now = float(wall)
         self._n_msgs += 1
-        sealed.extend(self._out(self._core.tick()))   # 主循环那一拍
+        sealed.extend(self._out(self._hold(self._core.tick())))   # 主循环那一拍
         self._note_zh(msg)
         self._core.feed_msg(msg)
-        sealed.extend(self._out(self._core.take_sentences()))
+        sealed.extend(self._out(self._hold(self._core.take_sentences())))
         sealed.extend(self._seal_cap())
         return self._snap(sealed)
 
     def tick(self, seq: int) -> str:
         """音频帧节拍：没有新消息时也得推时钟，否则老师说完一句安静下来就永远封不了口。"""
         self._seq = int(seq)
-        sealed = self._out(self._core.tick())
+        sealed = self._out(self._hold(self._core.tick()))
         sealed.extend(self._seal_cap())
         return self._snap(sealed)
 
@@ -163,7 +211,9 @@ class RealtimeCore:
         `StreamCore.flush()` 自己会把 `_final` / `_nonfinal` 清空，所以调两次不会重复出句；
         这里不再加 `_wm_ms` 之类的新判据 —— 那句「不许自己发明规则」就是为了这个。
         """
-        return self._snap(self._out(self._core.flush()))
+        held = [self._held] if self._held else []
+        self._held = None
+        return self._snap(self._out(held + list(self._core.flush())))
 
     # ---- 标点崩塌兜底（2026-11-30）
 
@@ -191,7 +241,9 @@ class RealtimeCore:
         if not self._core.seal_through_word(k, words[:k + 1]):
             return []
         self._caps += 1
-        return [dict(d, cut="cap") for d in self._out(self._core.take_sentences())]
+        held = self._out([self._held]) if self._held else []
+        self._held = None
+        return held + [dict(d, cut="cap") for d in self._out(self._core.take_sentences())]
 
     # ---- 输出
 
@@ -219,8 +271,8 @@ class RealtimeCore:
         return json.dumps(
             {
                 "now": self._elapsed(),
-                "draft": self._core.draft_text(),
-                "draft_start": self._draft_start(),
+                "draft": (self._held.text if self._held else "") + self._core.draft_text(),
+                "draft_start": self._held.start_s if self._held else self._draft_start(),
                 "cand": self._cand(),
                 "draft_zh": "".join(c[1] for c in self._zh),
                 "zh_add": self._pop_zh_add(),

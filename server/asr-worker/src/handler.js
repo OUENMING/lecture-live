@@ -116,7 +116,7 @@ import {
 } from "./web-session-core.js";
 import { UPSTREAMS, defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from "./routes.js";
 import { adminTail } from "./admin-tail.js";
-import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
+import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, coursePoolRoute, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
 import { RECAP_KINDS, matchRecapPath, webRecapRoute } from "./web-recap.js";
@@ -1514,9 +1514,10 @@ const WEB_GONE_MS = 12 * 3600000;   // tombstone 可读窗口（契约 §3.4）
 function webMatch(method, path) {
   if (path === "/v1/web/session") return method === "POST" ? { kind: "open" } : null;
   if (path === "/v1/web/sessions") return method === "GET" ? { kind: "list" } : null;
-  // 按内容认课（2026-12-08，P2）：签名存 / 全量读 / 课元数据 / 否定表
+  // 按内容认课（2026-12-08，P2）：签名存 / 全量读 / 课元数据 / 否定表；2026-12-09 加认课词池
   if (path === "/v1/web/sigs") return method === "GET" ? { kind: "sigs" } : null;
   if (path === "/v1/web/course-neg") return method === "PUT" ? { kind: "neg" } : null;
+  if (path === "/v1/web/course-pool") return method === "GET" ? { kind: "course_pool" } : null;
   if (path === "/v1/web/data") return method === "DELETE" ? { kind: "delete" } : null;
   // 术语上云（W19，契约 CONTRACT-terms.md / 文档 §3.9）：路径匹配在 web-terms.matchTermsPath（"shared" 排前）。
   // 它不碰 WebSessions（个人术语走 WEB_TERMS），所以排在「这个 DO 有没有绑」那道检查之前。
@@ -1579,13 +1580,14 @@ async function webRoute(request, env, ctx, ev, path) {
   const data = DATA_KINDS.includes(hit.kind);
   const mats = MATERIALS_KINDS.includes(hit.kind);
   const recap = RECAP_KINDS.includes(hit.kind);
+  const coursePool = hit.kind === "course_pool";
   const artifact = hit.kind === "note" || hit.kind === "summary";
   // 测试数据只写 R2（WEB_DATA），不碰会话账本：没绑 WEB_SESSIONS 也照收（它不影响上课，少收才是损失）。
-  if (!terms && !data && !mats && !artifact && !recap && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
+  if (!terms && !data && !mats && !artifact && !recap && !coursePool && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
   if ((data || artifact || mats || recap) && !env.WEB_DATA) return json(503, { error: "upstream", detail: "web_data" });
   ev.name = code.split("-")[1];
   ev.call_class = terms ? "web-terms" : data ? "web-data" : mats ? "web-materials"
-    : recap ? "web-recap" : "web-session";
+    : recap ? "web-recap" : coursePool ? "web-course" : "web-session";
 
   // 码能不能用（吊销 / 过期 / 网页设备名额 / 当日额度）：复用老路的查码，只是 kind=rt + client=web。
   // ⚠️ 用哪个 kind 判额度**待 Owen 确认**：这里按「网页上课 = 实时转写那档」判（与 /v1/soniox/key 同一把闸）。
@@ -1607,6 +1609,9 @@ async function webRoute(request, env, ctx, ev, path) {
   // 术语上云（W19，契约 CONTRACT-terms.md / 文档 §3.9）：路径匹配在 web-terms.matchTermsPath（"shared" 排前），
   // 存储与规则都在那一族里（个人术语不碰 WebSessions）。
   if (terms) return termsRoute(request, env, ev, path, { hash });
+
+  // 认课词池（2026-12-09，§3.11⑤）：不碰会话账本，只读池 DO + 本码的个人层 / sessterms。
+  if (coursePool) return coursePoolRoute(env, hash);
 
   // 课件文字（2026-12-08）：鉴权 / 查码已过，存取全在 web-materials.js（不碰会话账本）。
   if (mats) return materialsRoute(request, env, path, { hash });

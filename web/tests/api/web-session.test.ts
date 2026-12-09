@@ -7,6 +7,7 @@ import { passcode } from '../../src/lib/api/identity.ts';
 import {
 	deleteAll,
 	endSession,
+	getLines,
 	getSession,
 	listSessions,
 	putLines,
@@ -145,6 +146,29 @@ test('deleteAll：DELETE /v1/web/data，2xx 空体当成功', async () => {
 	await deleteAll({ fetch });
 	assert.equal(calls[0].url, `${apiBase()}/v1/web/data`);
 	assert.equal(calls[0].method, 'DELETE');
+});
+
+test('getLines：GET …/lines 带 after/limit（limit 封 1000）；回包只留 lines + next_after；两页拼回原样', async () => {
+	const all = [1, 2, 3, 4].map((i) => ({ seq: i, en: `e${i}`, zh: `中${i}`, t_ms: i * 100 }));
+	const { calls, fetch } = fakeFetch((n) =>
+		n === 1
+			? json(200, { lines: all.slice(0, 2), next_after: 2 })
+			: json(200, { lines: all.slice(2) })
+	);
+	const p1 = await getLines(SID, { fetch, limit: 9999 });
+	assert.equal(calls[0].method, 'GET');
+	assert.equal(calls[0].url, `${apiBase()}/v1/web/session/${SID}/lines?limit=1000`);
+	assert.deepEqual(p1, { lines: all.slice(0, 2), next_after: 2 });
+
+	const p2 = await getLines(SID, { fetch, after: p1.next_after, limit: 2 });
+	assert.equal(calls[1].url, `${apiBase()}/v1/web/session/${SID}/lines?after=2&limit=2`);
+	assert.deepEqual(p2, { lines: all.slice(2) });
+	assert.equal(p2.next_after, undefined, '没有下一页不给这个键');
+	assert.deepEqual([...p1.lines, ...p2.lines], all, '两页拼回原样');
+
+	// 不带参数：一个 query 都不拼
+	await getLines(SID, { fetch });
+	assert.equal(calls[2].url, `${apiBase()}/v1/web/session/${SID}/lines`);
 });
 
 test('不是服务端 session_id 的形状：本地校验挡住，一个请求都不发', async () => {

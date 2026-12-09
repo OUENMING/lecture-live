@@ -1,6 +1,7 @@
-// lib/api/web-duties.ts —— 一些事儿 / 课前回顾的两个网页接口（docs/PLAN-web-recap-duties-20261208.md）。
+// lib/api/web-duties.ts —— 一些事儿 / 课前回顾的网页接口（docs/PLAN-web-recap-duties-20261208.md）。
 // 对外：putDutyDecision(sessionId, id, action) —— 「记下 / 忽略」写服务端 duties.json（204）；
 //       getRecap(course) —— 同课上一节的回顾；还没有（404 not_ready）回 null，不抛。
+//       listDuties(decision?) —— 跨课「一些事儿」列表（开课台，2026-12-09）。
 // 一律经 `lib/api/http.request` + `identity.headers('web')`（鉴权那套在 http.ts / Worker 侧），
 // 失败抛 ApiError —— 要不要吞由界面定。action 只有 keep / ignore 两个值。
 import { ApiError, request, type FetchLike } from './http';
@@ -30,6 +31,8 @@ export async function putDutyDecision(
 export interface RecapData {
 	course: string;
 	date: string;
+	/** 第一章中文标题（Worker 2026-12-09 起；老 recap 没有这个字段） */
+	title?: string;
 	points: { name: string; explain: string }[];
 	stars: string[];
 	open: string[];
@@ -67,4 +70,37 @@ export async function getRecap(
 		if (e instanceof ApiError && e.status === 404) return null;   // not_ready = 正常状态
 		throw e;
 	}
+}
+
+/** `GET /v1/web/duties?decision=` 的一行：跨课的「一些事儿」，字段名服务端定（不许改） */
+export interface DutyRow {
+	id: string;
+	type: string;
+	title: string;
+	quote: string;
+	/** "YYYY-MM-DD"；没算出日期的（undecided / 空）是 ""，排序时垫底（服务端已排好） */
+	date: string;
+	undecided: boolean;
+	/** 会话账本当前课名（改过名用新名） */
+	course: string;
+	session_id: string;
+	/** 开课日（会话时区），"YYYY-MM-DD" */
+	session_date: string;
+}
+
+export type DutyDecision = 'keep' | 'ignore' | 'undecided';
+
+/** GET /v1/web/duties —— 跨课「一些事儿」列表（开课台），按决定过滤；缺省 keep。
+ * 服务端按 date 升序、没日期垫底、同日按 session_date 排好，这里不重排。 */
+export async function listDuties(
+	decision: DutyDecision = 'keep',
+	opts: DutyDecisionOptions = {}
+): Promise<DutyRow[]> {
+	if (decision !== 'keep' && decision !== 'ignore' && decision !== 'undecided') {
+		throw new Error(`decision 只认 keep / ignore / undecided：${decision}`);
+	}
+	const q = new URLSearchParams({ decision });
+	const res = await request<Partial<{ duties: DutyRow[] }>>(`/v1/web/duties?${q.toString()}`, undefined,
+		{ call: 'web_recap', ...opts, method: 'GET' });
+	return Array.isArray(res.duties) ? res.duties : [];
 }

@@ -1,5 +1,5 @@
 // lib/api/web-session.ts —— 网页会话账本的六个接口（docs/API-web-v0-20261117.md §3）。
-// 对外：startSession / putLines / endSession / getSession / listSessions / deleteAll。
+// 对外：startSession / putLines / endSession / getSession / listSessions / getLines / deleteAll。
 // 一律经 `lib/api/http.request`（唯一网络出口）+ `identity.headers('web')`，不自己 fetch；
 // 失败只抛 `ApiError`，kind 里带「这节课怎么了」（not_found / gone / too_large）由调用方决定退不退。
 // 时间在对外接口上是 epoch 毫秒（与本机 store 一致），在这里转服务端要的 ISO 字符串。
@@ -70,11 +70,30 @@ export interface SessionSummary {
 	created_at: string;
 	lines_confirmed: number;
 	note: { job_id: string; state: string } | null;
+	/** 该节 summary 第一章标题（Worker 2026-12-09 起；老 Worker / 没出笔记 = 空串或 undefined） */
+	title?: string;
 }
 
 export interface ListResult {
 	sessions: SessionSummary[];
 	next_before: string | null;
+}
+
+/** `GET /v1/web/session/:id/lines` 的一句：只回已确认的（final），按 seq 升序 */
+export interface SessionLine {
+	seq: number;
+	en: string;
+	zh: string;
+	/** 课内毫秒（服务端存的 t 是秒；没存就不给） */
+	t_ms?: number;
+	/** 说话人（现在还没人写，字段预留） */
+	speaker?: string;
+}
+
+export interface LinesPage {
+	lines: SessionLine[];
+	/** 还有下一页才给（= 本页最后一条的 seq）；拿它作下一页的 after */
+	next_after?: number;
 }
 
 /** 服务端 session_id 的形状（路径里会再校验一次；这里先挡住把本地 id 拼进 URL） */
@@ -170,7 +189,7 @@ export async function renameSession(
 	return { session_id: res.session_id ?? id, course: res.course ?? course };
 }
 
-/** 这枚码的历史列表（只有元数据，不含逐句）。 */
+/** 这枚码的历史列表（只有元数据，不含逐句）。`title` = 该节第一章标题（可缺省，老 Worker 兼容）。 */
 export async function listSessions(
 	opts: WebSessionOptions & { limit?: number; before?: string } = {}
 ): Promise<ListResult> {
@@ -183,6 +202,22 @@ export async function listSessions(
 		method: 'GET'
 	});
 	return { sessions: res.sessions ?? [], next_before: res.next_before ?? null };
+}
+
+/** 网页读逐句（下载字幕和翻译时本机没有就从这取）；404 / 410 抛 ApiError（kind 在里面）。 */
+export async function getLines(
+	id: string,
+	opts: WebSessionOptions & { after?: number; limit?: number } = {}
+): Promise<LinesPage> {
+	const q = new URLSearchParams();
+	if (opts.after !== undefined) q.set('after', String(opts.after));
+	if (opts.limit !== undefined) q.set('limit', String(Math.min(1000, opts.limit)));
+	const qs = q.toString();
+	const res = await request<Partial<LinesPage>>(`${SEG(id)}/lines${qs ? `?${qs}` : ''}`, undefined, {
+		...base(opts),
+		method: 'GET'
+	});
+	return { lines: res.lines ?? [], ...(res.next_after !== undefined ? { next_after: res.next_after } : {}) };
 }
 
 /** 删除这枚码名下的全部数据；之后 `GET` 回 410 `session_deleted`。 */

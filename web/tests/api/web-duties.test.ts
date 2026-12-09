@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { ApiError, apiBase } from '../../src/lib/api/http.ts';
 import { passcode } from '../../src/lib/api/identity.ts';
-import { getRecap, putDutyDecision } from '../../src/lib/api/web-duties.ts';
+import { getRecap, listDuties, putDutyDecision } from '../../src/lib/api/web-duties.ts';
 
 const CODE = 'cl-owen-0123456789abcdef';
 const SID = 's_0123456789ab';
@@ -95,4 +95,24 @@ test('getRecap：回包形状不对 → null；5xx 照常抛', async () => {
 		assert.equal((e as ApiError).status, 502);
 		return true;
 	});
+});
+
+test('listDuties：GET /v1/web/duties?decision=（缺省 keep）；回包原样给、没有 duties 当空数组', async () => {
+	const rows = [{ id: 'abc123def456', type: '作业截止', title: 'Problem set 6', quote: 'ps6',
+		date: '2026-12-15', undecided: false, course: 'ECON10770', session_id: SID, session_date: '2026-12-09' }];
+	const { calls, fetch } = fakeFetch(() => json(200, { duties: rows }));
+	assert.deepEqual(await listDuties('keep', { fetch }), rows);
+	assert.equal(calls[0].method, 'GET');
+	assert.equal(calls[0].url, `${apiBase()}/v1/web/duties?decision=keep`);
+	assert.deepEqual(await listDuties(undefined, { fetch }), rows, '缺省 keep');
+	assert.deepEqual(await listDuties('undecided', { fetch }), rows, '三种都透传');
+
+	const empty = fakeFetch(() => json(200, {}));
+	assert.deepEqual(await listDuties('ignore', { fetch: empty.fetch }), [], '回包没有 duties = 空数组');
+});
+
+test('listDuties：decision 不是三个之一 → 本地就抛，一个请求都不发', async () => {
+	const { calls, fetch } = fakeFetch(() => json(200, { duties: [] }));
+	await assert.rejects(() => listDuties('maybe', { fetch }), /keep \/ ignore \/ undecided/);
+	assert.equal(calls.length, 0);
 });

@@ -18,6 +18,8 @@ export interface Row {
 	terms: [string, string][];
 	/** 说话人字母（主讲不标 → 没有这个键）；界面显示「说话人 B」 */
 	spk?: string;
+	/** Soniox 自带翻译给这句的中文（实验开关开时才有）：定稿译文回来前当占位 */
+	zhDraft?: string;
 }
 
 export interface Status {
@@ -38,6 +40,8 @@ export interface ViewState {
 	elapsed_s: number;
 	/** 投机定稿翻译的候选句（core/project.ts）；没有就不带这个键 */
 	cand?: string;
+	/** Soniox 自带翻译里还没归到任何一句的中文（实验开关开时才有） */
+	draftZh?: string;
 }
 
 export const EMPTY_VIEWSTATE: ViewState = { rev: 0, rows: [], status: {}, course: '', elapsed_s: 0 };

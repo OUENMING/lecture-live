@@ -18,6 +18,8 @@ export interface SealedLine {
 	spk?: string;
 	/** 标点崩塌时按词数硬切出来的（`rt.py` `_seal_cap`）；正常按句号封口的没有这个键 */
 	cut?: 'cap';
+	/** Soniox 自带翻译给这句的中文（实验开关开时才有） */
+	zh_draft?: string;
 }
 
 /** `rt.py` 一拍输出的快照。 */
@@ -39,6 +41,10 @@ export interface Snapshot {
 	/** 本课按词数硬切了几次（标点崩塌兜底；旧快照没有这个键） */
 	caps?: number;	/** 投机定稿翻译的候选句（句末标点已出现、还没稳到封口）；旧快照没有这个键 */
 	cand?: string;
+	/** Soniox 自带翻译（实验开关）：还没归到任何一句的中文；没开就是空串 / 没有这个键 */
+	draft_zh?: string;
+	/** 晚到的译文块（句号之后约 50 ms 才到）补给已封口的第几句（从 1 起 = seg）：[[seg, 文字], …] */
+	zh_add?: [number, string][];
 }
 
 /** 投影需要记住的全部东西：已封口的行（**不含草稿行**，草稿每拍重建）+ 上一版的界面值。 */
@@ -96,8 +102,13 @@ export function project(
 			seg,
 			t_s: ms(s.start),
 			// 只有别人说的才带（主讲不标）：没有这个键 = 不标，旧磁带的投影逐字不变
-			...(s.spk ? { spk: s.spk } : {})
+			...(s.spk ? { spk: s.spk } : {}),
+			...(s.zh_draft ? { zhDraft: s.zh_draft } : {})
 		});
+	}
+	for (const [seg, text] of snap.zh_add ?? []) {
+		const i = seg - 1;
+		if (finals[i]) finals[i] = { ...finals[i], zhDraft: (finals[i].zhDraft ?? '') + text };
 	}
 	const rows = finals.slice();
 	if (snap.draft.trim() !== '') {
@@ -120,7 +131,14 @@ export function project(
 	};
 	const view = viewOf(state, rows);
 	// 候选句只在有的时候带：没有这个键 = 旧磁带的投影逐字不变
-	return { state, view: snap.cand?.trim() ? { ...view, cand: snap.cand } : view };
+	return {
+		state,
+		view: {
+			...view,
+			...(snap.cand?.trim() ? { cand: snap.cand } : {}),
+			...(snap.draft_zh ? { draftZh: snap.draft_zh } : {})
+		}
+	};
 }
 
 /**

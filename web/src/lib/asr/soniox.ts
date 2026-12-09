@@ -69,6 +69,12 @@ export interface SonioxOptions {
 	 * 传函数 = 每条新流开流时现读（上课中途切换：调用方改值后 `restart()`；续接旧流不重发 config，不受影响）。
 	 */
 	diarize?: boolean | (() => boolean);
+	/**
+	 * 实验（2026-12-09）：开 Soniox 自带翻译当中文草稿（`translation: one_way zh`）。
+	 * 实测：译文 token 全是 final（只追加不改）、每个短语说完约 0.9 s 就出中文；代价是开了以后 Soniox 只在
+	 * final 里打句号（P_stable / 投机翻译都不再触发）。见 docs/design/redesign-20261208/RESEARCH-draft-pipeline-20261209.md
+	 */
+	translateZh?: boolean;
 	/** 多久没发音频发一次 ping（pong 兼做掉线判检测）；默认 5 s = 官方 idle/4 */
 	keepaliveMs?: number;
 	/** keepalive 检查节拍；默认 500 ms（S2） */
@@ -119,6 +125,7 @@ function buildConfig(opts: SonioxOptions): Record<string, unknown> {
 		enable_reconnect: true,
 	};
 	if (opts.context) cfg.context = opts.context;
+	if (opts.translateZh) cfg.translation = { type: 'one_way', target_language: 'zh' };
 	// 说话人分离（桌面 `stream_asr.DIARIZE`）：开了才带这个键 —— 关 = 与加分离之前逐字相同的 config
 	if (typeof opts.diarize === 'function' ? opts.diarize() : opts.diarize) cfg.enable_speaker_diarization = true;
 	return cfg;

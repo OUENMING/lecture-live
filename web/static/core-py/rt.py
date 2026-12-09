@@ -58,11 +58,64 @@ class RealtimeCore:
         self._core = StreamCore(clock=self._clock, **kwargs)
         # 说话人字母：与桌面 `main.py` 同一个状态机，每句封口按顺序喂一次（发出的字母永不回收）。
         self._spk = SpeakerLabeler()
+        # Soniox 自带翻译（实验开关开时才有）：译文块按「到这块为止最后一个 final 原文 token 的 end_ms」挂号，
+        # 封口时把 end_ms ≤ 句末的块交给那句（12-09 实测 70/70 句末正好是某块的结尾）。
+        self._zh: list[list[Any]] = []           # [[end_ms, text], …]，按到达顺序，还没归到哪句的
+        self._src_end = 0
+        # ⚠️ 一句最后那块译文比句号晚约 50 ms 才到（单独一条消息），这时那句已经封口了：
+        # 记住最近封出的几句（第几句, 句末 end_ms），晚到的块按 end_ms 归回去，走快照的 `zh_add`。
+        self._n_sealed = 0
+        self._recent: list[tuple[int, int]] = []
+        self._zh_add: list[list[Any]] = []       # 这一拍要补给已封口句子的 [[第几句（从 1 起）, text], …]
 
     # ---- 时钟
 
     def _out(self, ss) -> list[dict[str, Any]]:
-        return [_sealed(s, self._spk.observe(s.speaker, s.text)) for s in ss]
+        out = []
+        for s in ss:
+            d = _sealed(s, self._spk.observe(s.speaker, s.text))
+            self._n_sealed += 1
+            self._recent = (self._recent + [(self._n_sealed, int(round(s.end_s * 1000)))])[-5:]
+            zh = self._take_zh(s.end_s)
+            if zh:
+                d["zh_draft"] = zh              # 没开翻译就没有这个键：旧磁带的输出逐字不变
+            out.append(d)
+        return out
+
+    def _pop_zh_add(self) -> list[list[Any]]:
+        out, self._zh_add = self._zh_add, []
+        return out
+
+    def _take_zh(self, end_s: float) -> str:
+        cut = int(round(end_s * 1000))
+        took = [c for c in self._zh if c[0] <= cut]
+        if not took:
+            return ""
+        self._zh = [c for c in self._zh if c[0] > cut]
+        return "".join(c[1] for c in took)
+
+    def _note_zh(self, msg: Any) -> None:
+        """把一条消息里的译文 token 收起来（原文 token 照常交给 core，`parse_tokens` 会丢掉没时间戳的译文）。"""
+        toks = msg.get("tokens") if isinstance(msg, dict) else None
+        if not isinstance(toks, list):
+            return
+        for t in toks:
+            if not isinstance(t, dict) or not isinstance(t.get("text"), str):
+                continue
+            if t.get("translation_status") == "translation":
+                late = next((n for n, e in self._recent if e >= self._src_end), None)
+                # 每块开头 Soniox 带一个空格（「 所以， 只有」）：中文不要词间空格，新块的第一个 token 去掉左空格
+                if late is not None:             # 属于已经封口的那句
+                    if self._zh_add and self._zh_add[-1][0] == late:
+                        self._zh_add[-1][1] += t["text"]
+                    else:
+                        self._zh_add.append([late, t["text"].lstrip()])
+                elif self._zh and self._zh[-1][0] == self._src_end:
+                    self._zh[-1][1] += t["text"]
+                else:
+                    self._zh.append([self._src_end, t["text"].lstrip()])
+            elif t.get("is_final") and isinstance(t.get("end_ms"), (int, float)) and not isinstance(t.get("end_ms"), bool):
+                self._src_end = max(self._src_end, int(t["end_ms"]))
 
     def _clock(self) -> float:
         return self._tape_now if self._tape_now is not None else time.monotonic()
@@ -91,6 +144,7 @@ class RealtimeCore:
                 self._tape_now = float(wall)
         self._n_msgs += 1
         sealed.extend(self._out(self._core.tick()))   # 主循环那一拍
+        self._note_zh(msg)
         self._core.feed_msg(msg)
         sealed.extend(self._out(self._core.take_sentences()))
         sealed.extend(self._seal_cap())
@@ -168,6 +222,8 @@ class RealtimeCore:
                 "draft": self._core.draft_text(),
                 "draft_start": self._draft_start(),
                 "cand": self._cand(),
+                "draft_zh": "".join(c[1] for c in self._zh),
+                "zh_add": self._pop_zh_add(),
                 "sealed": sealed,
                 "n_msgs": self._n_msgs,
                 "seq": self._seq,

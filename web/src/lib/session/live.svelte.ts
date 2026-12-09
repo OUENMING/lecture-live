@@ -71,6 +71,11 @@ export interface LiveDeps {
 	 * 可选 —— 磁带 / 测试不传就是没人在意。
 	 */
 	onLoopReset?: () => void;
+	/**
+	 * 实验（2026-12-09）：中文草稿用 Soniox 自带翻译（核心快照的 `draftZh` / 每句 `zhDraft`），
+	 * 不再发 DeepSeek 草稿请求；定稿仍是 DeepSeek 整句替换（顺手修听错的词和术语）。
+	 */
+	sonioxZh?: boolean;
 }
 
 /** 翻译器往回推的两个出口（`Translator` 的构造依赖就是这两条）。 */
@@ -129,6 +134,8 @@ export class LiveSession {
 	#gate = new DraftGate();
 	/** 草稿槽此刻显示的中文（普通字段：封口时要读，别去读 $state 那份） */
 	#shownDraftZh = '';
+	/** Soniox 中文草稿模式：每句第一次看到 Soniox 中文的墙钟（毫秒），和 DeepSeek 首字比延迟 */
+	#sxAt = new Map<number, number>();
 	/** 复读环检测（2026-11-30）：整句附和词扎堆 = Soniox 陷进去了，重开识别流 */
 	#guard: LoopGuard = createLoopGuard();
 
@@ -304,13 +311,19 @@ export class LiveSession {
 				draftSeg = r.seg;
 				continue;
 			}
-			if (!this.#sealedAt.has(r.seg)) this.#newFinal(r.seg, r.en, r.t_s, r.spk ?? '');
+			if (!this.#sealedAt.has(r.seg)) this.#newFinal(r.seg, r.en, r.t_s, r.spk ?? '', r.zhDraft);
+			else if (this.#deps.sonioxZh && r.zhDraft) this.#growPh(r.seg, r.zhDraft.trim());
+		}
+		if (this.#deps.sonioxZh) {
+			const zh = vs.draftZh ?? '';
+			if (zh && !this.#sxAt.has(draftSegOf(vs))) this.#sxAt.set(draftSegOf(vs), Date.now());
+			if (zh !== this.#shownDraftZh) this.#onDraftZh(zh);
 		}
 		// 投机定稿翻译：句末标点刚出现就先发（必须在上面的封口之后 —— 同一拍封了上一句、又出了下一句候选）
 		if (vs.cand) this.#tr?.speculate(vs.cand);
 		if (draftEn !== this.draftEn) {
 			this.draftEn = draftEn;
-			if (draftEn.trim() !== '' && this.#gate.admit(draftSeg, draftEn, Date.now() / 1000)) {
+			if (!this.#deps.sonioxZh && draftEn.trim() !== '' && this.#gate.admit(draftSeg, draftEn, Date.now() / 1000)) {
 				this.#draftStartAt.set(draftSeg, Date.now());
 				void this.#tr?.draft(draftSeg, draftEn);
 			}
@@ -321,13 +334,16 @@ export class LiveSession {
 	}
 
 	/** 一句刚封口：记打点、排进翻译队列（串行，一句接一句）。 */
-	#newFinal(seg: number, en: string, t_s: number, spk = ''): void {
+	#newFinal(seg: number, en: string, t_s: number, spk = '', zhDraft?: string): void {
 		this.#sealedAt.set(seg, t_s);
 		// 封口时把正在看的草稿译文接过来当占位：中文那行不消失、不先变英文再重打（2026-11-20 实测每句都闪）。
 		// 草稿槽同时清空，免得同一句中文上下各一份。
-		const ph = this.#shownDraftZh.trim();
+		// Soniox 中文草稿模式：核心已经把属于这句的译文块交过来了（草稿槽里剩下的是下一句的，别清）。
+		const sx = this.#deps.sonioxZh;
+		const ph = (sx ? (zhDraft ?? '') : this.#shownDraftZh).trim();
+		if (sx && ph && !this.#sxAt.has(seg)) this.#sxAt.set(seg, Date.now());
 		this.#trRows.set(seg, { zh: '', en, state: 'none', ph, spk });
-		if (ph) this.#onDraftZh('');
+		if (ph && !sx) this.#onDraftZh('');
 		this.#samples.set(seg, {
 			// 段尾 → 封口：最后一次看到这句还是草稿的时刻（桌面 `seg_to_zh` 的拆分口径）
 			tAudioEnd: this.#draftStartAt.get(seg) ?? null,
@@ -419,6 +435,15 @@ export class LiveSession {
 		this.#render();
 	}
 
+	/** Soniox 中文草稿模式：句号后晚到的那块译文补进已封口那句的占位（定稿译文还没回来时才看得见） */
+	#growPh(seg: number, zh: string): void {
+		const r = this.#trRows.get(seg);
+		if (!r || r.ph === zh) return;
+		r.ph = zh;
+		if (!this.#sxAt.has(seg)) this.#sxAt.set(seg, Date.now());
+		this.#render();
+	}
+
 	#onDraftZh(zh: string): void {
 		this.#shownDraftZh = zh;
 		this.draftZh = zh;
@@ -446,12 +471,14 @@ export class LiveSession {
 	}
 
 	/** 一句的延迟拆分（毫秒；遥测逐句打点用，对齐桌面 `.live.jsonl`）。没这句 / 没译出的字段为 null。 */
-	sampleOf(seg: number): { seal_ms: number | null; zh_ms: number | null; total_ms: number | null } | null {
+	sampleOf(seg: number): { seal_ms: number | null; zh_ms: number | null; total_ms: number | null; sx_ms?: number } | null {
 		const s = this.#samples.get(seg);
 		if (!s) return null;
 		const zh = s.tZhFirst === null ? null : s.tZhFirst - s.tSealed;
 		const seal = s.tAudioEnd === null || s.tAudioEnd === undefined ? null : s.tSealed - s.tAudioEnd;
-		return { seal_ms: seal, zh_ms: zh, total_ms: zh === null ? null : zh + (seal ?? 0) };
+		// Soniox 中文第一次出现 → 封口（负数 = 封口前就有中文了）
+		const sx = this.#sxAt.get(seg);
+		return { seal_ms: seal, zh_ms: zh, total_ms: zh === null ? null : zh + (seal ?? 0), ...(sx !== undefined ? { sx_ms: sx - s.tSealed } : {}) };
 	}
 
 	#awaitRev(before: number, ms: number): Promise<void> {
@@ -501,4 +528,10 @@ export class LiveSession {
 			/* 本来就没起来 */
 		}
 	}
+}
+
+/** 快照里草稿行的段号（没有草稿行 = 下一句的段号） */
+function draftSegOf(vs: ViewState): number {
+	const d = vs.rows.find((r) => r.kind === 'draft');
+	return d ? d.seg : vs.rows.length + 1;
 }

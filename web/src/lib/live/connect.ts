@@ -78,7 +78,7 @@ function newSessionId(): string {
  * `course` 可以为空串（2026-11-19 起课名可下课后再填）：这时术语取草稿键 `cl.terms.__next`，
  * 同步开课时发服务端要的非空占位 `'未命名'`，课后页 `renameCourse` 再改成真课名。
  */
-export async function connectLive(course: string, opts: { diarize?: boolean } = {}): Promise<LiveHandle> {
+export async function connectLive(course: string, opts: { diarize?: boolean; sonioxZh?: boolean } = {}): Promise<LiveHandle> {
 	let diarize = opts.diarize === true;
 	const kv: KV | null = typeof localStorage === 'undefined' ? null : localStorage;
 	const locks = (typeof navigator !== 'undefined' ? ((navigator as unknown as { locks?: LockApi }).locks ?? null) : null) as LockApi | null;
@@ -111,6 +111,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean } = 
 		throw e;
 	}
 	ct.track('key_ok', { ms: Math.round(performance.now() - k0), region: first.region, max_session_s: first.max_session_s, web_rt_left_s: first.web_rt_left_s });
+	if (opts.sonioxZh) ct.track('sxzh_on'); // 实验：Soniox 中文草稿（逐句延迟在 tr 句子打点的 lat.sx_ms 里）
 	let quotaEndsAt = first.web_rt_left_s === null ? null : Date.now() + first.web_rt_left_s * 1000;
 	let spare: string | null = first.api_key;
 	const getKey = async () => {
@@ -215,10 +216,12 @@ export async function connectLive(course: string, opts: { diarize?: boolean } = 
 					url: first.ws_url || FALLBACK_WS,
 					context: sonioxContext,
 					diarize: () => diarize,
+					translateZh: opts.sonioxZh === true,
 					// 网断多久都自己接回来（≈2 分钟后每 15 s 试一次），不让学生因为断网重开课（2026-12-02）
 					persist: true,
 					createSocket: (u, pr) => ct.createSocket(u, pr)
 				}),
+			sonioxZh: opts.sonioxZh === true,
 			makeTranslator: (hooks) =>
 				new Translator({
 					prompt,

@@ -35,6 +35,19 @@ export {
 } from './web-session';
 
 export {
+	putCourseMeta,
+	putCourseNeg,
+	putSig,
+	getCoursePool,
+	getSigs,
+	type CourseMatchOptions,
+	type CoursePool,
+	type CourseSig,
+	type SigEntry,
+	type SigsResult
+} from './web-course';
+
+export {
 	getSummary,
 	getNote,
 	type ArtifactOptions,

@@ -117,3 +117,8 @@ export async function sharedTerms(course: string, opts: WebTermsOptions = {}): P
 		: [];
 	return { course_key: typeof res?.course_key === 'string' ? res.course_key : null, terms };
 }
+
+/** 术语本「删掉这个词」：把一个自动词移进墓碑（POST /v1/web/terms/auto-del）。只管自动词，手写的 text 不动。 */
+export async function deleteAutoTerm(course: string, en: string, opts: WebTermsOptions = {}): Promise<void> {
+	await request('/v1/web/terms/auto-del', { course, en }, { ...base(opts), method: 'POST' });
+}

@@ -106,3 +106,28 @@ test('搜索：一句中英都命中只算一次；空查询不出结果', () =>
 	assert.equal(searchLibrary([item('A')], () => ls, 'gdp')[0].count, 1);
 	assert.deepEqual(searchLibrary([item('A')], () => ls, '  '), []);
 });
+
+import { suggestionsFor } from '../../src/lib/library/library.ts';
+
+test('建议归课：只用 guess 档；否定过的课不再建议；没签名的节跳过', () => {
+	const econ = { instrument: 1, '2sls': 1, exclusion: 1, endogeneity: 1 };
+	const soc = { durkheim: 1, anomie: 1, weber: 1, bureaucracy: 1 };
+	const sigs = [
+		{ session_id: 's1', course: 'ECON10770', sig: econ },
+		{ session_id: 's2', course: 'SOC10020', sig: soc },
+		{ session_id: 's3', course: '', sig: { ...econ, gdp: 1 } }, // 像 ECON
+		{ session_id: 's4', course: '', sig: { ...econ } }, // 像 ECON，但用户否定过
+		{ session_id: 's5', course: '未命名', sig: { random: 1, words: 1 } } // 谁都不像
+	];
+	const loose = [
+		item('L3', { server: 's3', course: '' }),
+		item('L4', { server: 's4', course: '' }),
+		item('L5', { server: 's5', course: '' }),
+		item('L6', { server: null, course: '' })
+	];
+	const m = suggestionsFor(loose, sigs, { s4: ['ECON10770'] });
+	assert.deepEqual([...m.keys()], ['ECON10770']);
+	assert.deepEqual(m.get('ECON10770')!.items.map((i) => i.id), ['L3']);
+	assert.equal(m.get('ECON10770')!.terms.length, 3);
+	assert.ok(m.get('ECON10770')!.terms.every((t) => t in econ));
+});

@@ -4,7 +4,7 @@
 	// 搜索只搜这台电脑上的字幕和全部标题，不上传。版式照 docs/design/redesign-20261208/a3-library.png。
 	import { onMount, tick } from 'svelte';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
-	import { api } from '#lib/api/index.ts';
+	import { api, getSigs, putCourseNeg, type AutoTerm, type TermsCourse } from '#lib/api/index.ts';
 	import { marksOf } from '#lib/env.ts';
 	import { openStore, type LineStore } from '#lib/store/index.ts';
 	import { renameCourse } from '#lib/after/rename.ts';
@@ -12,7 +12,9 @@
 		dayParts,
 		libraryOf,
 		searchLibrary,
+		suggestionsFor,
 		type LibGroup,
+		type SigRow,
 		type LibItem,
 		type LocalRow,
 		type SearchLine,
@@ -50,8 +52,18 @@
 		const ms = await s.listSessions();
 		return ms.map((m) => ({ session_id: m.session_id, course: m.course, started_at: m.started_at, ended_at: m.ended_at }));
 	}
+	// 认课签名和术语本都是锦上添花：没拿到就不显示，不报错
+	let sigs = $state<{ sigs: SigRow[]; negatives: Record<string, string[]> } | null>(null);
+	let terms = $state<Record<string, TermsCourse> | null>(null);
 	async function reload() {
 		const s = store;
+		void getSigs()
+			.then((r) => (sigs = r))
+			.catch(() => (sigs = null));
+		void api
+			.getTerms()
+			.then((r) => (terms = r.courses))
+			.catch(() => (terms = null));
 		await Promise.all([
 			loadServer()
 				.then((r) => ((server = r), (serverErr = false)))
@@ -142,6 +154,60 @@
 			await reload();
 		} catch {
 			filing[it.id] = 'err';
+		}
+	}
+
+	// ---- 课页顶的建议：还没归课里像这门课的几节（只用 guess 档，归不归由人点） ----
+	const suggestions = $derived(loose && sigs ? suggestionsFor(loose.items, sigs.sigs, sigs.negatives) : null);
+	const hint = $derived(mode === 'course' && selected && !query.trim() ? (suggestions?.get(selected) ?? null) : null);
+	let hintState = $state<'' | 'busy' | 'err'>('');
+	async function acceptHint(course: string, items: LibItem[]) {
+		hintState = 'busy';
+		try {
+			for (const it of items) {
+				if (it.local && store) await renameCourse({ store, api, local_session_id: it.local, course });
+				else if (it.server) await api.renameSession(it.server, course);
+			}
+			hintState = '';
+			await reload();
+		} catch {
+			hintState = 'err';
+		}
+	}
+	async function rejectHint(course: string, items: LibItem[]) {
+		hintState = 'busy';
+		try {
+			for (const it of items) if (it.server) await putCourseNeg(it.server, course);
+			if (sigs) {
+				const neg = { ...sigs.negatives };
+				for (const it of items) if (it.server) neg[it.server] = [...(neg[it.server] ?? []), course];
+				sigs = { ...sigs, negatives: neg };
+			}
+			hintState = '';
+		} catch {
+			hintState = 'err';
+		}
+	}
+
+	// ---- 术语本：这门课下课后自动挑出的词，挑错的能删 ----
+	const courseTerms = $derived.by((): AutoTerm[] => {
+		if (!terms || !selected || mode !== 'course') return [];
+		const k = Object.keys(terms).find((c) => c.trim().toLowerCase() === selected.trim().toLowerCase());
+		return k ? (terms[k].auto ?? []) : [];
+	});
+	let termErr = $state('');
+	async function dropTerm(en: string) {
+		if (!terms || !selected) return;
+		const k = Object.keys(terms).find((c) => c.trim().toLowerCase() === selected.trim().toLowerCase());
+		if (!k) return;
+		const before = terms[k];
+		terms = { ...terms, [k]: { ...before, auto: (before.auto ?? []).filter((t) => t.en !== en) } };
+		termErr = '';
+		try {
+			await api.deleteAutoTerm(k, en);
+		} catch {
+			terms = { ...terms, [k]: before };
+			termErr = `「${en}」没删掉，再点一次`;
 		}
 	}
 
@@ -268,6 +334,25 @@
 					<p class="notice" role="status">服务器没连上：下面只有这台电脑上的课，别的电脑上的课网络好了刷新就会出来。</p>
 				{/if}
 
+				{#if hint && selected}
+					{@const course = selected}
+					{@const items = hint.items}
+					<aside class="hint" aria-label="可能是这门课的课">
+						<p>
+							{items.length > 2 ? `还没归课里有 ${items.length} 节` : `还没归课的 ${items.map((i) => dayParts(i.at, null).day).join('、')}那${items.length > 1 ? '两' : ''}节`}也讲到 <b>{hint.terms.join('、')}</b>，像是这门课的。
+							{#if hintState === 'err'}<span class="err">没弄成，再点一次。</span>{/if}
+						</p>
+						<div class="hint-do">
+							<button type="button" class="pill" disabled={hintState === 'busy'} onclick={() => acceptHint(course, items)}>
+								{items.length > 1 ? '都归进来' : '归进来'}
+							</button>
+							<button type="button" class="pill ghost" disabled={hintState === 'busy'} onclick={() => rejectHint(course, items)}>
+								不是
+							</button>
+						</div>
+					</aside>
+				{/if}
+
 				{#key `${mode}:${selected}`}
 					<ol class="rows">
 						{#each rows as it, i (it.id)}
@@ -301,6 +386,23 @@
 						{/each}
 					</ol>
 				{/key}
+
+				{#if courseTerms.length}
+					<section class="terms" aria-labelledby="terms-h">
+						<h2 id="terms-h">这门课的术语</h2>
+						<p class="scope">下课后从字幕里自动挑的词。挑错的点 × 删掉，以后不会再加回来。</p>
+						{#if termErr}<p class="err" role="status">{termErr}</p>{/if}
+						<ul>
+							{#each courseTerms as t (t.en)}
+								<li>
+									<span class="en">{t.en}</span>
+									{#if t.zh}<span class="zh">{t.zh}</span>{/if}
+									<button type="button" aria-label={`删掉 ${t.en}`} onclick={() => dropTerm(t.en)}>×</button>
+								</li>
+							{/each}
+						</ul>
+					</section>
+				{/if}
 			{/if}
 		</section>
 	</main>
@@ -510,6 +612,117 @@
 	.btn:focus-visible {
 		outline: 2px solid var(--t2);
 		outline-offset: 3px;
+	}
+
+	/* ---- 建议条：一句话 + 两个动作，不用卡片阴影 ---- */
+	.hint {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 12px 24px;
+		margin: 0 0 8px;
+		padding: 16px 20px;
+		border-radius: var(--radius);
+		background: var(--bg-2);
+	}
+	.hint p {
+		flex: 1 1 22em;
+		margin: 0;
+		color: var(--t2);
+		font-size: var(--fs-m);
+		line-height: var(--lh-body);
+	}
+	.hint b {
+		color: var(--t1);
+		font-weight: 500;
+	}
+	.hint-do {
+		display: flex;
+		gap: 8px;
+	}
+	.pill {
+		padding: 8px 18px;
+		border: 1px solid transparent;
+		border-radius: var(--radius-pill);
+		background: var(--t1);
+		color: var(--bg);
+		font: inherit;
+		font-size: var(--fs-s);
+		font-weight: 500;
+		cursor: pointer;
+		transition: transform var(--fast) var(--ease), opacity var(--fast) var(--ease);
+	}
+	.pill.ghost {
+		border-color: var(--line-2);
+		background: none;
+		color: var(--t2);
+	}
+	.pill:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	.pill:active:not(:disabled) {
+		transform: scale(0.97);
+	}
+	.pill:focus-visible,
+	.terms button:focus-visible {
+		outline: 2px solid var(--t2);
+		outline-offset: 2px;
+	}
+
+	/* ---- 术语本 ---- */
+	.terms {
+		margin-top: 48px;
+		padding-top: 32px;
+		border-top: 1px solid var(--line);
+	}
+	.terms h2 {
+		margin: 0 0 16px;
+		font-size: var(--fs-l);
+		font-weight: 700;
+	}
+	.terms .scope {
+		margin: -8px 0 16px;
+	}
+	.terms ul {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.terms li {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 8px;
+		padding: 6px 6px 6px 12px;
+		border-radius: var(--radius-s);
+		background: var(--bg-2);
+		font-size: var(--fs-s);
+	}
+	.terms .en {
+		color: var(--t1);
+	}
+	.terms .zh {
+		color: var(--t3);
+	}
+	.terms button {
+		width: 28px;
+		height: 28px;
+		margin: -3px 0;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: none;
+		color: var(--t3);
+		font: inherit;
+		line-height: 1;
+		cursor: pointer;
+		transition: color var(--fast) var(--ease), background-color var(--fast) var(--ease);
+	}
+	.terms button:hover {
+		background: var(--bg-3);
+		color: var(--t1);
 	}
 
 	.rows {

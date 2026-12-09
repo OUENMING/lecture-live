@@ -3,6 +3,8 @@
 // 为什么要并：服务器列表跟着通行码走（换电脑也在），但刚下课、还没同步上的课只在本机；
 // 两边的会话 id 不一样 —— 本机 id 开课时生成，服务器 id 由 live/sync.ts 存在 `cl.srv.<本机 id>`。
 
+import { decide } from '../course/decide';
+
 export interface ServerRow {
 	session_id: string;
 	course: string;
@@ -158,4 +160,50 @@ export function searchLibrary(
 	}
 	out.sort((a, b) => b.count - a.count || b.item.at - a.item.at);
 	return out.slice(0, max);
+}
+
+/** 认课签名（`GET /v1/web/sigs` 的一条） */
+export interface SigRow {
+	session_id: string;
+	course: string;
+	sig: Record<string, number>;
+}
+export interface Suggestion {
+	/** 还没归课、看着像这门课的节 */
+	items: LibItem[];
+	/** 共有的词（前 3 个，给人看「为什么像」） */
+	terms: string[];
+}
+
+/** 下课认课的占位课名（同 lib/course/end-match.ts）：不当候选 */
+const UNNAMED = '未命名';
+
+/**
+ * 还没归课的节里，哪些像某门已有的课。只用 guess 档（只猜一门、猜中率 ≥ 90% 那档）；
+ * 用户对这节点过「不是」的课（negatives）不再建议。只给建议，归不归由人点（Owen 12-09：跳过后不自动归课）。
+ */
+export function suggestionsFor(
+	loose: readonly LibItem[],
+	sigs: readonly SigRow[],
+	negatives: Readonly<Record<string, readonly string[]>>
+): Map<string, Suggestion> {
+	const bySid = new Map(sigs.map((s) => [s.session_id, s]));
+	const named = sigs.filter((s) => s.course.trim() && s.course.trim() !== UNNAMED);
+	const out = new Map<string, Suggestion>();
+	for (const it of loose) {
+		const own = it.server ? bySid.get(it.server) : undefined;
+		if (!own) continue;
+		const d = decide(
+			own.sig,
+			named.filter((s) => s.session_id !== own.session_id),
+			negatives[own.session_id] ?? []
+		);
+		if (d.tier !== 'guess') continue;
+		const course = d.candidates[0].course;
+		const g = out.get(course) ?? { items: [], terms: [] };
+		g.items.push(it);
+		for (const t of d.reason) if (g.terms.length < 3 && !g.terms.includes(t)) g.terms.push(t);
+		out.set(course, g);
+	}
+	return out;
 }

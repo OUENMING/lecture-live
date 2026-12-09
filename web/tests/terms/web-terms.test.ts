@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { apiBase } from '../../src/lib/api/http.ts';
 import { passcode } from '../../src/lib/api/identity.ts';
-import { getTerms, putTerms, sharedTerms } from '../../src/lib/api/web-terms.ts';
+import { deleteAutoTerm, getTerms, putTerms, sharedTerms } from '../../src/lib/api/web-terms.ts';
 
 const CODE = 'cl-owen-0123456789abcdef';
 
@@ -158,4 +158,18 @@ test('sharedTerms：W24 三层 tier 透传；缺失 / 未知 tier 当 course（�
 		['externality', 'elasticity', 'discount rate', 'legacy word', 'weird tier'],
 		'服务端给什么顺序就什么顺序，不重排'
 	);
+});
+
+test('deleteAutoTerm：POST /v1/web/terms/auto-del，body 带课名和英文词', async () => {
+	const f = fakeFetch(() => json(200, { course: 'ECON10770', deleted: true }));
+	await deleteAutoTerm('ECON10770', 'instrument', { fetch: f.fetch });
+	assert.equal(f.calls.length, 1);
+	assert.equal(f.calls[0].url, `${apiBase()}/v1/web/terms/auto-del`);
+	assert.equal(f.calls[0].method, 'POST');
+	assert.deepEqual(f.calls[0].body, { course: 'ECON10770', en: 'instrument' });
+});
+
+test('deleteAutoTerm：服务端出错往上抛（术语本据此把词放回去）', async () => {
+	const f = fakeFetch(() => json(503, { error: 'upstream' }));
+	await assert.rejects(deleteAutoTerm('ECON10770', 'x', { fetch: f.fetch }));
 });

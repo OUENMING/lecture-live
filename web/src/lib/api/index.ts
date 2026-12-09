@@ -64,6 +64,7 @@ import type { ArtifactOptions, LiveSummary } from './web-artifacts';
 export {
 	getTerms,
 	putTerms,
+	deleteAutoTerm,
 	sharedTerms,
 	type AutoTerm,
 	type PutTermsResult,
@@ -82,7 +83,7 @@ export {
 	type WebMaterialsOptions
 } from './web-materials';
 
-import { getTerms, putTerms, sharedTerms } from './web-terms';
+import { getTerms, putTerms, sharedTerms, deleteAutoTerm } from './web-terms';
 import { putMaterial, listMaterials } from './web-materials';
 import type { MaterialsList, WebMaterialsOptions } from './web-materials';
 import type {
@@ -146,6 +147,8 @@ export const api = {
 	deleteAll: (opts?: WebSessionOptions): Promise<void> => deleteAll(opts),
 	/** GET /v1/web/terms —— 这枚码名下全部课程的个人术语 */
 	getTerms: (opts?: WebTermsOptions): Promise<TermsAll> => getTerms(opts),
+	/** POST /v1/web/terms/auto-del —— 术语本删一个自动词 */
+	deleteAutoTerm: (course: string, en: string, opts?: WebTermsOptions): Promise<void> => deleteAutoTerm(course, en, opts),
 	/** PUT /v1/web/terms/:course —— 写一门课（空串 = 删）；share 决定进不进共享池 */
 	putTerms: (course: string, text: string, share: boolean, opts?: WebTermsOptions): Promise<PutTermsResult> =>
 		putTerms(course, text, share, opts),

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { playXmas, replayOk } from '#lib/ui/XmasIntro.svelte';
-	let { current = '' }: { current?: '' | 'about' | 'after' } = $props();
+	let { current = '' }: { current?: '' | 'about' | 'library' } = $props();
 	const tree = replayOk(); // 圣诞季才有 🎄（点了重播开场动画，同桌面标题行那颗）
 </script>
 
@@ -25,7 +25,7 @@
 		<span>ClassLive</span>
 	</a>
 	<nav>
-		<a href="/after" aria-current={current === 'after' ? 'page' : undefined}>我的课</a>
+		<a href="/library" aria-current={current === 'library' ? 'page' : undefined}>笔记库</a>
 		<a href="/about" aria-current={current === 'about' ? 'page' : undefined}>功能介绍</a>
 		<a href="/about#mac" class="mac">Mac 版</a>
 		<span class="links">
@@ -145,7 +145,7 @@
 		outline-offset: 4px;
 		border-radius: var(--radius-xs);
 	}
-	/* 窄屏让出「Mac 桌面版」，「我的课」是回到字幕的唯一入口，不能藏 */
+	/* 窄屏让出「Mac 桌面版」，「笔记库」是回到字幕的唯一入口，不能藏 */
 	@media (max-width: 520px) {
 		nav {
 			gap: 16px;

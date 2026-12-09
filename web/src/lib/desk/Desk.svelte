@@ -124,7 +124,7 @@
 			<p class="empty">老师在课上说到截止、考试、换教室，会记在这里。</p>
 		{/if}
 
-		<h2 class="h-notes">最近的笔记<a href="/after">我的课</a></h2>
+		<h2 class="h-notes">最近的笔记<a href="/library">笔记库</a></h2>
 		{#if sessions === null}
 			<div class="sk side-sk" aria-hidden="true"><i></i><i></i><i></i></div>
 		{:else if listErr}

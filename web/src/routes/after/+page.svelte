@@ -5,6 +5,9 @@
 	// 没出之前先给这节课的实时总结（服务端每 20 s 写的那份章节）垫着。服务端会话号存在 `cl.srv.<本机会话 id>`。
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { resolveSession } from '#lib/library/library.ts';
+	import { fetchRemote } from '#lib/library/remote.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { openStore, type Line, type LineStore, type SessionMeta } from '#lib/store/index.ts';
 	import { marksOf, clearLocalMarks, courseLabel } from '#lib/env.ts';
@@ -27,6 +30,10 @@
 	let meta = $state<SessionMeta | null>(null);
 	let loaded = $state(false);
 	let slow = $state(false);
+	/** 这节只在服务器上（换了电脑 / 清过浏览器）：字幕从服务器读，只读，不补译、不在这台电脑上改名 */
+	let remote = $state(false);
+	/** 本机没有、服务器也没拿到 */
+	let remoteErr = $state(false);
 	const sid = $derived(page.url.searchParams.get('session') ?? '');
 	/** 从上课页「下课」过来、已经自动下载过一份 */
 	const justSaved = $derived(page.url.searchParams.get('saved') === '1');
@@ -59,17 +66,35 @@
 		loaded = false;
 		meta = null;
 		lines = [];
+		remote = false;
+		remoteErr = false;
+		let all: SessionMeta[] = [];
 		try {
-			const all = await store.listSessions();
-			const m = all.find((s) => s.session_id === id) ?? null;
-			const ls = id && m ? await store.linesOf(id) : [];
-			if (my !== loadGen) return;
-			sessions = all;
-			meta = m;
-			lines = ls;
+			all = await store.listSessions();
 		} catch {
-			// 本机库读不出（被清 / 关了）：当「什么都没有」，别一直停在「正在读本机记录」
+			// 本机库读不出（被清 / 关了）：当本机什么都没有，下面照样去服务器找
+		}
+		if (my !== loadGen) return;
+		sessions = all;
+		// 地址里的可能是服务器 id（首页「最近的笔记」、笔记库里只在服务器的课）：先反查本机那份
+		const r = id ? resolveSession(id, all, srvOf) : { local: null, server: null };
+		try {
+			if (r.local) {
+				const m = all.find((s) => s.session_id === r.local) ?? null;
+				const ls = m ? await store.linesOf(m.session_id) : [];
+				if (my !== loadGen) return;
+				meta = m;
+				lines = ls;
+			} else if (r.server && /^s_[0-9a-f]{12}$/.test(r.server)) {
+				const got = await fetchRemote(api, r.server);
+				if (my !== loadGen) return;
+				meta = got.meta;
+				lines = got.lines;
+				remote = true;
+			}
+		} catch {
 			if (my !== loadGen) return;
+			remoteErr = !r.local;
 		}
 		loaded = true;
 	}
@@ -98,6 +123,11 @@
 	});
 
 	$effect(() => {
+		// 不带 ?session= 的老链接（以前这里列本机的课）：课都在笔记库了
+		if (!sid) {
+			void goto('/library', { replaceState: true });
+			return;
+		}
 		void load(sid);
 	});
 
@@ -109,7 +139,7 @@
 	$effect(() => {
 		const s = store;
 		const m = meta;
-		if (!s || !m || m.session_id !== sid || !m.ended_at || filledFor === m.session_id) return;
+		if (!s || !m || remote || !m.ended_at || filledFor === m.session_id) return;
 		if (!needsBackfill(lines).length) return;
 		filledFor = m.session_id;
 		void runBackfill(s, m, lines.slice());
@@ -162,7 +192,7 @@
 	let nameDraft = $state('');
 	let nameBusy = $state(false);
 	let nameNote = $state('');
-	const unnamed = $derived(!!meta && !meta.course.trim());
+	const unnamed = $derived(!!meta && !remote && !meta.course.trim());
 	function startNaming() {
 		nameDraft = meta?.course.trim() ?? '';
 		nameNote = '';
@@ -253,7 +283,7 @@
 			return null;
 		}
 	};
-	const serverId = $derived(meta ? srvOf(meta.session_id) : null);
+	const serverId = $derived(meta ? (remote ? meta.session_id : srvOf(meta.session_id)) : null);
 	const hasMeta = $derived(!!meta);
 	let noteStatus = $state<NoteStatus>('loading');
 	let noteHtml = $state('');
@@ -387,7 +417,7 @@
 
 <div class="page" data-surface={theme === 'dark' ? 'dark' : undefined}>
 	<div class="head-row">
-		<SiteHeader current="after" />
+		<SiteHeader current="library" />
 		<button
 			class="theme"
 			type="button"
@@ -414,9 +444,14 @@
 			<p class="muted" role="status">{slow ? '读本机记录比平时慢，刷新一下试试。' : '正在读本机记录…'}</p>
 		{:else if sid && !meta}
 			<header class="head">
-				<h1 class="serif">这节课不在这台电脑上</h1>
-				<p class="muted">字幕存在开课的那台电脑的浏览器里。换了电脑、换了浏览器，或者清过浏览器数据，这里就读不到。</p>
-				<div class="actions"><a class="btn" href="/after">看这台电脑上的课</a></div>
+				{#if remoteErr}
+					<h1 class="serif">这节课没读到</h1>
+					<p class="muted">这台电脑上没有这节，去服务器取也没成功。网络好了刷新一下；课都还在。</p>
+				{:else}
+					<h1 class="serif">找不到这节课</h1>
+					<p class="muted">这台电脑上没有，服务器上也没有。可能换过通行码，或者已经删掉了。</p>
+				{/if}
+				<div class="actions"><a class="btn" href="/library">回笔记库</a></div>
 			</header>
 		{:else if sid && meta}
 			<header class="head">
@@ -446,12 +481,12 @@
 				{/if}
 				<p class="muted meta-line">
 					{when(meta)} · {lines.length} 句
-					{#if !askName && !naming}· <button class="link" type="button" onclick={startNaming}>{unnamed ? '起名' : '改名'}</button>{/if}
+					{#if !askName && !naming && !remote}· <button class="link" type="button" onclick={startNaming}>{unnamed ? '起名' : '改名'}</button>{/if}
 				</p>
 				{#if nameNote}<p class="hint" role="status">{nameNote}</p>{/if}
 				{#if fillNote}<p class="hint" role="status">{fillNote}</p>{/if}
 				<p class="hint">
-					{#if justSaved}下课时已经把字幕下载了一份 Markdown，在「下载」文件夹。{/if}字幕存在这台电脑；{serverId
+					{#if justSaved}下课时已经把字幕下载了一份 Markdown，在「下载」文件夹。{/if}{remote ? '这节的字幕是从服务器读的；' : '字幕存在这台电脑；'}{serverId
 						? `字幕和笔记也存在服务器上${keepUntil ? `，保留到 ${keepUntil}` : ' 30 天'}。`
 						: '这节没传到服务器。'}
 				</p>

@@ -164,7 +164,14 @@
 		<aside class="side" aria-label="课">
 			<label class="search">
 				<span class="vh">搜索笔记和字幕</span>
-				<input type="search" placeholder="搜索笔记和字幕" bind:value={query} autocomplete="off" spellcheck="false" />
+				<input
+					type="search"
+					placeholder="搜索笔记和字幕"
+					bind:value={query}
+					autocomplete="off"
+					spellcheck="false"
+					onkeydown={(e) => e.key === 'Escape' && (query = '')}
+				/>
 			</label>
 
 			{#if !ready}
@@ -203,7 +210,7 @@
 				<div class="sk" aria-hidden="true"><i class="t"></i><i class="r"></i><i class="r"></i><i class="r"></i></div>
 			{:else if query.trim()}
 				<header class="head">
-					<h1>搜「{query.trim()}」</h1>
+					<h1 class="q">搜「{query.trim()}」</h1>
 					<p class="meta">
 						{indexing ? '正在读这台电脑上的字幕…' : `${hits.length} 节`}
 					</p>
@@ -229,9 +236,11 @@
 					<p class="empty">没搜到。换个词试试，英文中文都行。</p>
 				{/if}
 			{:else if !groups.length}
-				{#if serverErr && localErr}
+				{#if serverErr}
 					<h1 class="quiet">没读到你的课</h1>
-					<p class="empty">服务器没连上，这台电脑的记录也没读出来。网络好了刷新一下；课都还在。</p>
+					<p class="empty">
+						服务器没连上{localErr ? '，这台电脑的记录也没读出来' : '，这台电脑上也没有存着的课'}。网络好了刷新一下；课都还在服务器上。
+					</p>
 				{:else}
 					<h1 class="quiet">还没有课</h1>
 					<p class="empty">上完第一节，字幕和笔记会按课放在这里。</p>
@@ -332,6 +341,10 @@
 		font-size: var(--fs-m);
 		transition: border-color var(--fast) var(--ease);
 	}
+	/* 浏览器自带的清除叉是一颗粗白叉，和这页不搭；按 Esc 清空 */
+	.search input::-webkit-search-cancel-button {
+		appearance: none;
+	}
 	.search input::placeholder {
 		color: var(--t3);
 	}
@@ -415,6 +428,10 @@
 		line-height: var(--lh-tight);
 		letter-spacing: -0.02em;
 		overflow-wrap: anywhere;
+	}
+	.head h1.q {
+		font-size: var(--fs-xl);
+		font-weight: 500;
 	}
 	.meta {
 		margin: 0;
@@ -596,9 +613,27 @@
 		color: var(--t2);
 		font-size: var(--fs-s);
 	}
+	.file {
+		position: relative;
+		display: inline-flex;
+	}
+	/* 收起箭头自己画：系统那颗在深色底上是另一种灰 */
+	.file::after {
+		content: '';
+		position: absolute;
+		right: 14px;
+		top: 50%;
+		width: 6px;
+		height: 6px;
+		border-right: 1.5px solid var(--t3);
+		border-bottom: 1.5px solid var(--t3);
+		transform: translateY(-70%) rotate(45deg);
+		pointer-events: none;
+	}
 	.file select {
+		appearance: none;
 		height: 36px;
-		padding: 0 14px;
+		padding: 0 34px 0 16px;
 		border: 1px solid var(--line-2);
 		border-radius: var(--radius-pill);
 		background: var(--bg);
@@ -671,6 +706,8 @@
 			overflow-x: auto;
 			margin-top: 16px;
 			scrollbar-width: none;
+			/* 右边缘渐隐：告诉人还能往右滑 */
+			mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
 		}
 		.sel {
 			display: none;

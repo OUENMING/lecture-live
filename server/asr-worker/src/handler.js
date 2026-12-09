@@ -120,7 +120,7 @@ import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, coursePool
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
 import { RECAP_KINDS, attachSessionTitles, matchRecapPath, webRecapRoute } from "./web-recap.js";
-import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, withTimeout } from "./runner-routes.js";
+import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, webLinesGetRoute, withTimeout } from "./runner-routes.js";
 import { KEY_TTL_S, PROBE_MAX_SESSION_S, REGION_NAMES, STT_RT_MODEL, configuredRegions, collectUsage,
          maxSessionS, mintTempKey, pickRegion, regionKey, webRef, wsUrl } from "./soniox-core.js";
 
@@ -1538,7 +1538,12 @@ function webMatch(method, path) {
 
 function matchSessionPath(method, path) {
   let m = path.match(WEB_LINES);
-  if (m) return method === "PUT" ? { kind: "lines", id: m[1] } : null;
+  if (m) {
+    // PUT = 上课推送；GET = 网页读逐句（2026-12-09，下载字幕用；实现在 runner-routes 的 webLinesGetRoute）
+    if (method === "PUT") return { kind: "lines", id: m[1] };
+    if (method === "GET") return { kind: "lines_get", id: m[1] };
+    return null;
+  }
   m = path.match(WEB_END);
   if (m) return method === "POST" ? { kind: "end", id: m[1] } : null;
   m = path.match(WEB_SIG);
@@ -1583,8 +1588,8 @@ async function webRoute(request, env, ctx, ev, path) {
   const coursePool = hit.kind === "course_pool";
   const artifact = hit.kind === "note" || hit.kind === "summary";
   // 测试数据只写 R2（WEB_DATA），不碰会话账本：没绑 WEB_SESSIONS 也照收（它不影响上课，少收才是损失）。
-  if (!terms && !data && !mats && !artifact && !recap && !coursePool && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
-  if ((data || artifact || mats || recap) && !env.WEB_DATA) return json(503, { error: "upstream", detail: "web_data" });
+  if (!terms && !data && !mats && !artifact && !recap && !coursePool && hit.kind !== "lines_get" && !env.WEB_SESSIONS) return json(503, { error: "upstream", detail: "web_sessions" });
+  if ((data || artifact || mats || recap || hit.kind === "lines_get") && !env.WEB_DATA) return json(503, { error: "upstream", detail: "web_data" });
   ev.name = code.split("-")[1];
   ev.call_class = terms ? "web-terms" : data ? "web-data" : mats ? "web-materials"
     : recap ? "web-recap" : coursePool ? "web-course" : "web-session";
@@ -1602,6 +1607,11 @@ async function webRoute(request, env, ctx, ev, path) {
 
   // 课前回顾 + 一些事儿（2026-12-08）：duties.json 合并写 / 同课最近一节 recap.json。
   if (recap) return webRecapRoute(request, env, hit, { hash });
+
+  // 网页读逐句（2026-12-09）：鉴权 / 查码已过，只读 R2 + 问一下账本在不在（runner-routes 那条）。
+  if (hit.kind === "lines_get") {
+    return webLinesGetRoute(env, hash, hit.id, new URL(request.url).searchParams);
+  }
 
   // 测试数据（W20）：判完码就直接落 R2（不碰会话账本、不需要 WEB_SESSIONS 绑定）。
   if (data) return dataRoute(request, env, hit, ev.name);

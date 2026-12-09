@@ -182,6 +182,33 @@ async function completeRoute(request, env) {
 // 要稳稳待在免费档的 1000 以内。
 export const LINES_PAGE = 500;
 
+// R2 一页的读法（runner `/v1/runner/lines` 与网页 `GET /v1/web/session/:id/lines` 共用这一段，
+// 别另写一套解析）：list `lines-<seq>.json` 批 → 并行 get → 只留 seq>after → Map(seq→row)
+// （同 seq 后写的批赢，去重）。`pageLimit` 可压小（网页那条要一请求跑两页，见下）。
+export async function fetchLinesPage(env, { hash, sid, after, cursor, pageLimit = LINES_PAGE }) {
+  const page = await env.WEB_DATA.list({
+    prefix: `web/${hash}/sessions/${sid}/lines-`, limit: pageLimit, cursor,
+  });
+  // OCR E1：一页也不少，串行 get 会超 runner 的 30 s → 每 16 个一组并行；get 回 null（刚被删）跳过
+  const texts = [];
+  for (let i = 0; i < page.objects.length; i += 16) {
+    texts.push(...await Promise.all(page.objects.slice(i, i + 16).map(async (o) => {
+      const obj = await env.WEB_DATA.get(o.key);
+      return obj ? obj.text() : "";
+    })));
+  }
+  const rows = new Map();
+  for (const text of texts) {
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      let row;
+      try { row = JSON.parse(line); } catch { continue; }
+      if (Number.isInteger(row.seq) && row.seq > after) rows.set(row.seq, row);
+    }
+  }
+  return { rows, cursor: page.truncated && page.cursor ? String(page.cursor) : undefined };
+}
+
 // 拉逐句：该课 `lines-<seq>.json` 批按 **cursor 分页** 列出来，本页的合并、只留 seq>after、升序、
 // 同 seq 后写的批赢（去重）。课在不在 / 删没删问每码 DO（/state 的 404 / 410 语义正好复用）。
 //
@@ -207,33 +234,66 @@ async function linesRoute(env, url) {
   if (st.status !== 200) return err("upstream", 502);
   await st.body?.cancel?.();
 
-  const page = await env.WEB_DATA.list({
-    prefix: `web/${hash}/sessions/${sid}/lines-`, limit: LINES_PAGE, cursor: cursorIn,
-  });
-  // OCR E1：一页也不少，串行 get 会超 runner 的 30 s → 每 16 个一组并行；get 回 null（刚被删）跳过
-  const texts = [];
-  for (let i = 0; i < page.objects.length; i += 16) {
-    texts.push(...await Promise.all(page.objects.slice(i, i + 16).map(async (o) => {
-      const obj = await env.WEB_DATA.get(o.key);
-      return obj ? obj.text() : "";
-    })));
-  }
-  const rows = new Map();
-  for (const text of texts) {
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      let row;
-      try { row = JSON.parse(line); } catch { continue; }
-      if (Number.isInteger(row.seq) && row.seq > after) rows.set(row.seq, row);
-    }
-  }
+  const { rows, cursor } = await fetchLinesPage(env, { hash, sid, after, cursor: cursorIn });
   const nd = [...rows.keys()].sort((a, b) => a - b).map((k) => JSON.stringify(rows.get(k))).join("\n");
   const headers = { "content-type": "application/x-ndjson" };
   // 还有下一页才带这个头；不带 = 客户端可以停了（没有它就一直翻，会死循环）
-  if (page.truncated && page.cursor) headers["x-lines-cursor"] = String(page.cursor);
+  if (cursor) headers["x-lines-cursor"] = cursor;
   return new Response(nd ? `${nd}\n` : "", { status: 200, headers });
 }
 
+// 网页读逐句（2026-12-09）：GET /v1/web/session/:id/lines?after=<seq>&limit=<n> —— 用户「下载字幕和翻译」
+// 时本机没有就从这取。鉴权同其它 /v1/web/*（上层 webRoute 已过）；只能读本码的节，
+// 账本 404 / 410 同 GET /v1/web/session/:id（sessionState 同一条）。只回已确认的句（R2 里本来就只有 final），
+// 按 seq 升序。复用 fetchLinesPage（同 runner 那条的分页与解析），跨页同 seq 后页覆盖（同一语义）。
+// 字段映射（写清楚，别猜）：R2 行 {seq, t(课内秒), en, zh, src} → 回 {seq, en, zh, t_ms=round(t*1000)}；
+// 批里存过的 speaker（目前还没人写）原样透传。
+//
+// 子请求预算：免费档 1000/次。两页封顶：1(DO) + 2(list) + ≤980(get) = 983 —— 网页那条一请求
+// 要跨 R2 页才能把 `limit` 凑齐，页宽压到 490（runner 那条一次只跑一页，保持 500）。
+// ⚠️ 超过 980 个批对象、且 seq>after 的行都在预算外的极长课：本页拿不到任何 seq>after 时不给
+// next_after（客户端会停）；拿得到就给，至少不静默丢已拿到的行。真到那体量该走 runner 那条的 cursor 协议。
+const WEB_LINES_PAGE = 490;
+const WEB_LINES_PAGES = 2;
+const WEB_LINES_MAX = 1000;
+
+export async function webLinesGetRoute(env, hash, sid, params) {
+  if (!env.WEB_DATA || !env.WEB_SESSIONS) return err("upstream", 503, "web_data");
+  const afterRaw = params.get("after");
+  const after = afterRaw === null || afterRaw === "" ? 0 : Number(afterRaw);
+  const limitRaw = params.get("limit");
+  let limit = limitRaw === null || limitRaw === "" ? 500 : Number(limitRaw);
+  if (!Number.isInteger(after) || after < 0 || !Number.isInteger(limit) || limit < 1) {
+    return err("bad_body", 400);
+  }
+  limit = Math.min(limit, WEB_LINES_MAX);
+  const st = await sessionState(env, hash, sid);
+  if (st.status === 404) return err("not_found", 404);
+  if (st.status === 410) return err("session_deleted", 410);
+  if (st.status !== 200) return err("upstream", 502);
+  await st.body?.cancel?.();
+
+  const rows = new Map();
+  let cursor, fetched = 0;
+  while (fetched < WEB_LINES_PAGES) {
+    const page = await fetchLinesPage(env, { hash, sid, after, cursor, pageLimit: WEB_LINES_PAGE });
+    fetched++;
+    for (const [k, v] of page.rows) rows.set(k, v);
+    cursor = page.cursor;
+    if (!cursor || rows.size >= limit) break;
+  }
+  const sorted = [...rows.keys()].sort((a, b) => a - b).map((k) => rows.get(k));
+  const lines = sorted.slice(0, limit).map((r) => {
+    const o = { seq: r.seq, en: r.en, zh: r.zh };
+    if (typeof r.t === "number" && Number.isFinite(r.t)) o.t_ms = Math.round(r.t * 1000);
+    if (r.speaker !== undefined && r.speaker !== null) o.speaker = r.speaker;
+    return o;
+  });
+  // 还有下一页才给 next_after（= 本页最后一条的 seq，客户端拿它接着翻）；没有就停
+  const out = { lines };
+  if (lines.length && (sorted.length > limit || cursor)) out.next_after = lines.at(-1).seq;
+  return json(out);
+}
 // 拉本课上下文（2026-12-08，docs/PLAN-web-notes-materials-20261208.md）：runner 领到笔记任务后调，
 // 拿该课术语（个人 + 共享）与课件文字。课名以**会话账本**为准（课后改名就用新名）；
 // 会话 404 / 410 的语义同 linesRoute。术语 / 课件全 fail-soft：DO 或 R2 读不到就给空数组，

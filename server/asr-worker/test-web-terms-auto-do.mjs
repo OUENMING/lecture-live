@@ -38,9 +38,10 @@ test("DO /auto → /all：merged text = text ∪ auto；updated_at 只在真变�
   assert.deepEqual(wr.body, { course: "ECON10770", added: 1, bumped: 0, dup_sid: false, share: true },
     "码级 share 没记录过 = 默认开（与客户端默认一致）");
   all = await j(await call(d, "/all"));
-  assert.equal(all.body.courses.ECON10770.text, "边际效用\nShutdown Price", "text 在前、auto 补在后");
+  assert.equal(all.body.courses.ECON10770.text, "边际效用", "返工 C：text 只回手写原文，不并 auto");
+  assert.deepEqual(all.body.courses.ECON10770.auto,
+    [{ en: "Shutdown Price", zh: "停业价格", n: 1 }], "auto 另附：已减墓碑、只带 en/zh/n");
   assert.equal(all.body.courses.ECON10770.updated_at, T0 + 100, "并入动了 updated_at（pull 才拉得到）");
-  assert.equal(all.body.courses.ECON10770.auto[0].zh, "停业价格");
   assert.deepEqual(all.body.courses.ECON10770.auto_del, []);
 
   // 同 sid 重并：幂等，updated_at 不动
@@ -57,8 +58,8 @@ test("DO /put 不抹 auto 层：旧 PUT 行为（响应形状）不变，auto/au
   const wr = await j(await call(d, "/put", { course: "微观", text: "手写", share: true, updated_at: T0 + 10 }));
   assert.deepEqual(wr.body, { course: "微观", updated_at: T0 + 10 }, "PUT 响应一字不差");
   const all = await j(await call(d, "/all"));
-  assert.equal(all.body.courses.微观.text, "手写\nA", "手写在前");
-  assert.equal(all.body.courses.微观.auto.length, 1);
+  assert.equal(all.body.courses.微观.text, "手写", "手写原文原样");
+  assert.equal(all.body.courses.微观.auto.length, 1, "auto 层照在");
   // 同 text 幂等 PUT：也不动 auto
   const wr2 = await j(await call(d, "/put", { course: "微观", text: "手写", share: true, updated_at: T0 + 20 }));
   assert.equal(wr2.body.updated_at, T0 + 10, "幂等不刷新");
@@ -73,12 +74,12 @@ test("DO /auto-del：删自动词 → 墓碑立住、/all 不再回它、重并�
   const wr = await j(await call(d, "/auto-del", { course: "ECON10770", en: "a", now: T0 + 5 }));
   assert.deepEqual(wr.body, { course: "ECON10770", deleted: 1 });
   let all = await j(await call(d, "/all"));
-  assert.equal(all.body.courses.ECON10770.text, "B");
+  assert.deepEqual(all.body.courses.ECON10770.auto, [{ en: "B", zh: "乙", n: 1 }], "删掉的从 auto 里拿掉");
   assert.deepEqual(all.body.courses.ECON10770.auto_del, ["a"]);
   // 同一节重并（改名路径）：A 已是墓碑 → 不复活；B 的 sid 已见过 → 不双计
   await call(d, "/auto", { course: "ECON10770", sid: "s_2", now: T0 + 6, terms: [{ en: "A" }] });
   all = await j(await call(d, "/all"));
-  assert.equal(all.body.courses.ECON10770.text, "B");
+  assert.deepEqual(all.body.courses.ECON10770.auto, [{ en: "B", zh: "乙", n: 1 }]);
   // 重复 auto-del：不动写也不报错
   const wr2 = await j(await call(d, "/auto-del", { course: "ECON10770", en: "a", now: T0 + 7 }));
   assert.deepEqual(wr2.body, { course: "ECON10770", deleted: 0 });

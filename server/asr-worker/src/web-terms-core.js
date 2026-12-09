@@ -274,22 +274,33 @@ export function isUnnamed(course) {
 }
 
 /**
- * 一门课的个人术语（**读端唯一口径**，2026-12-09）：`text` 在前、auto 按 n 降序（同 n 保持进层顺序）、
- * 减 auto_del、与 text 撞词（termKey）的不重复出现。`max` 截断让拼出的 text 永远过 parseTermsText
- * 的 500 条闸 —— /all 的 merged text 还要被 runner context / 管理统计再 parse 一遍，超闸会整单变空。
- * 纯函数；所有读个人层的地方（DO /all、handler personalTerms → /v1/runner/context）都走它，不各拼一遍。
+ * auto 层视图（2026-12-09 返工 C，读端共用）：减 auto_del、按 n 降序（同 n 保持进层顺序）。
+ * /all 的 `auto` 字段与 personalTerms 都走它 —— 排序 / 减墓碑只有这一处，别处不再各拼一遍。
+ */
+export function autoRows(entry) {
+  const del = new Set((Array.isArray(entry?.auto_del) ? entry.auto_del : []).map(termKey));
+  return (Array.isArray(entry?.auto) ? entry.auto : [])
+    .filter((a) => a && typeof a.en === "string" && !del.has(termKey(a.en)))
+    .slice()
+    .sort((x, y) => (Number(y?.n) || 0) - (Number(x?.n) || 0));   // Node 的 sort 稳定
+}
+
+/**
+ * 一门课的个人术语（**合并口径**，2026-12-09）：`text` 在前、auto 按 n 降序、
+ * 减 auto_del、与 text 撞词（termKey）的不重复出现。`max` 截断到 500 条（TERMS_MAX_LINES）。
+ * 读端两处：handler personalTerms（→ /v1/runner/context 的 personal，上课预写 glossary 用）；
+ * 网页客户端的同名纯函数（web/src/lib/terms/personal.ts）与本函数**同口径**，表驱动测试两边
+ * 同一组数（web/tests/terms/personal-cases.json）—— 改口径要连它一起改。
  */
 export function personalTerms(entry, { max = TERMS_MAX_LINES } = {}) {
   const text = parseTermsText(typeof entry?.text === "string" ? entry.text : "").lines || [];
   const out = [...text];
   const seen = new Set(text.map(termKey));
-  const del = new Set((Array.isArray(entry?.auto_del) ? entry.auto_del : []).map(termKey));
-  const auto = (Array.isArray(entry?.auto) ? entry.auto : [])
-    .filter((a) => a && typeof a.en === "string" && !del.has(termKey(a.en)) && !seen.has(termKey(a.en)));
-  auto.sort((x, y) => (Number(y?.n) || 0) - (Number(x?.n) || 0));   // Node 的 sort 稳定：同 n 保持进层顺序
-  for (const a of auto) {
+  for (const a of autoRows(entry)) {
     if (out.length >= max) break;
-    seen.add(termKey(a.en));
+    const k = termKey(a.en);
+    if (seen.has(k)) continue;
+    seen.add(k);
     out.push(a.en);
   }
   return out;

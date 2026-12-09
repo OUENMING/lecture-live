@@ -1,13 +1,19 @@
 // 2026-12-09 判据：每节课笔记术语自动存回（docs/PLAN-web-terms-auto-20261209.md）——
-// 纯规则表驱动测试（mergeAuto / personalTerms / isUnnamed / checkAutoTerms）。
+// 纯规则表驱动测试（mergeAuto / personalTerms / autoRows / isUnnamed / checkAutoTerms）。
 // DO / 咨询行 / 路由的端到端用例在 test-web-terms-auto-http.mjs（第 2、3 步补）。
 //   cd server/asr-worker && node --test test-web-terms-auto.mjs
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   AUTO_MAX, AUTO_SIDS_MAX, AUTO_ZH_MAX, SESSION_TERMS_MAX, UNNAMED_COURSE,
-  checkAutoTerms, isUnnamed, mergeAuto, personalTerms,
+  autoRows, checkAutoTerms, isUnnamed, mergeAuto, personalTerms,
 } from "./src/web-terms-core.js";
+
+// ⭐ 2026-12-09 返工 C：personalTerms 与网页客户端的同名纯函数（web/src/lib/terms/personal.ts）
+//    **同口径**，两边跑同一组数 —— 这份 JSON 是唯一真源，网页侧的 personal.test.ts 读同一份。
+const SHARED_CASES = JSON.parse(readFileSync(
+  new URL("../../web/tests/terms/personal-cases.json", import.meta.url), "utf8"));
 
 const T0 = 1_000_000;
 
@@ -116,7 +122,17 @@ test("mergeAuto：auto_sids FIFO 封顶；没有变化就不动 updated_at", () 
   assert.equal(r2.entry.auto_sids.at(-1), "s_new");
 });
 
-// ---------- personalTerms ----------
+// ---------- personalTerms / autoRows ----------
+test("autoRows：减墓碑、按 n 降序（同 n 保持进层顺序）、没有 en 的丢", () => {
+  const rows = autoRows({
+    auto: [{ en: "C", n: 1 }, { en: "B", n: 5 }, { en: "Y", n: 2 }, { en: "X", n: 2 },
+      { en: "D", n: 9 }, { zh: "没有 en" }],
+    auto_del: ["d"],
+  });
+  assert.deepEqual(rows.map((a) => a.en), ["B", "Y", "X", "C"]);
+  assert.deepEqual(autoRows({}), [], "空 entry → 空数组");
+});
+
 test("personalTerms：text 在前、auto 按 n 降序、减 auto_del、撞 text 的不重复", () => {
   const entry = {
     text: "边际效用\n机会成本",
@@ -132,6 +148,14 @@ test("personalTerms：text 在前、auto 按 n 降序、减 auto_del、撞 text 
   assert.deepEqual(personalTerms({ text: "x", auto: [{ en: "x" }] }), ["x"], "auto 与 text 撞词只留 text 那份");
   // max 截断：text 就够长时 auto 一条都不进（/all 拼的 text 永远过 500 条闸）
   assert.deepEqual(personalTerms({ text: "a\nb", auto: [{ en: "z", n: 9 }] }, { max: 2 }), ["a", "b"]);
+});
+
+// ⭐ 返工 C：与网页客户端 personalTerms(text, auto) 同一组数（web/tests/terms/personal-cases.json）
+test("personalTerms：与网页客户端同口径 —— 两边同一组表（personal-cases.json）", () => {
+  for (const c of SHARED_CASES) {
+    assert.deepEqual(personalTerms({ text: c.text, auto: c.auto, auto_del: c.auto_del }),
+      c.want, c.name);
+  }
 });
 
 // ---------- checkAutoTerms ----------

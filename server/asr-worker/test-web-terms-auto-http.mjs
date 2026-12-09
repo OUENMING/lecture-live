@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "./src/handler.js";
+import { termKey } from "./src/web-terms-core.js";
 import { PassCore } from "./src/passes-core.js";
 import { QuotaCore } from "./src/quota-core.js";
 import { WebSessions } from "./src/web-session.js";
@@ -120,8 +121,9 @@ test("PUT session-terms：有课名 → 存 R2 + 并入 auto 层 + 进共享池�
   const raw = JSON.parse(h.env.WEB_DATA.map.get(`web/${hash}/sessterms/${sid}.json`));
   assert.deepEqual(raw, { course: "ECON10770", terms: [{ en: "Shutdown Price", zh: "停业价格" }, { en: "边际效用" }] });
   const a = await h.all(code);
-  assert.equal(a.courses["ECON10770"].text, "Shutdown Price\n边际效用", "并进 auto 层（text ∪ auto）");
-  assert.equal(a.courses["ECON10770"].auto[0].n, 1);
+  assert.equal(a.courses["ECON10770"].text, "", "返工 C：text 只回手写原文（没写过就是空）");
+  assert.deepEqual(a.courses["ECON10770"].auto,
+    [{ en: "Shutdown Price", zh: "停业价格", n: 1 }, { en: "边际效用", zh: "", n: 1 }]);
   // 共享池贡献：照个人术语同一条路（share:<课号>:<hash>），增量不覆盖
   const poolMap = h.env.WEB_TERMS_POOL.instances.get("terms-pool-v1").storage.map;
   assert.equal(poolMap.get(`share:ECON10770:${hash}`).text, "Shutdown Price\n边际效用");
@@ -143,7 +145,8 @@ test("无课名（空 / 未命名）→ 只存 R2，不并；改课名后 PATCH 
   assert.equal(rr.status, 200);
   await h.drain();
   const a = await h.all(code);
-  assert.equal(a.courses["ECON10740"].text, "Deadweight Loss", "改名后并进新课名");
+  assert.deepEqual(a.courses["ECON10740"].auto, [{ en: "Deadweight Loss", zh: "无谓损失", n: 1 }],
+    "改名后并进新课名");
   // 同一节重复 PATCH（改名幂等重发）：auto_sids 挡住，n 不双计
   await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "PATCH", body: { course: "ECON10740" } }));
   await h.drain();
@@ -160,15 +163,15 @@ test("auto-del：删掉自动词 → 不再回来；手写 text 不受影响", a
   const d = await h.send(h.web("/v1/web/terms/auto-del", { code, body: { course: "ECON10770", en: "beta" } }));
   assert.deepEqual(await d.json(), { course: "ECON10770", deleted: 1 });
   const a = await h.all(code);
-  assert.equal(a.courses["ECON10770"].text, "Shutdown Price", "删掉的不再出现在 merged text");
+  assert.ok(!a.courses["ECON10770"].auto.some((x) => termKey(x.en) === "beta"), "删掉的不再出现在 auto 里");
   // 下一节又抽到同一个词：墓碑挡住，不复活
   const sid2 = await h.open(code, "ECON10770");
   await h.sessterms(code, sid2, { course: "ECON10770", terms: [{ en: "Beta", zh: "新译" }, { en: "Gamma" }] });
-  assert.equal((await h.all(code)).courses["ECON10770"].text, "Shutdown Price\nGamma");
-  // 手写层照旧能写（PUT 行为不变）
-  await h.send(h.web("/v1/web/terms/ECON10770", { code, method: "PUT", body: { text: "手写词" } }));
+  assert.ok(!(await h.all(code)).courses["ECON10770"].auto.some((x) => termKey(x.en) === "beta"));
+  // 手写层照旧能写（PUT 行为不变）；text 只有手写词 —— 自动词不会被升格
+  await h.send(h.web("/v1/web/terms/ECON10770", { code, method: "PUT", body: { text: "手写词", share: true } }));
   const a2 = await h.all(code);
-  assert.equal(a2.courses["ECON10770"].text, "手写词\nShutdown Price\nGamma");
+  assert.equal(a2.courses["ECON10770"].text, "手写词", "自动词不升格进手写 text");
   assert.ok(a2.courses["ECON10770"].auto.some((x) => x.en === "Gamma"), "PUT 不抹 auto 层");
 });
 

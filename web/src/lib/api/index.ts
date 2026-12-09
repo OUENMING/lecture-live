@@ -48,6 +48,7 @@ export {
 	getTerms,
 	putTerms,
 	sharedTerms,
+	type AutoTerm,
 	type PutTermsResult,
 	type SharedTerm,
 	type SharedTermsResult,

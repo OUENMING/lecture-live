@@ -1,0 +1,139 @@
+[
+ {
+  "name": "空 → 空",
+  "text": "",
+  "auto": [],
+  "auto_del": [],
+  "want": []
+ },
+ {
+  "name": "text 在前、auto 按 n 降序、同 n 保持进层顺序",
+  "text": "边际效用\n机会成本",
+  "auto": [
+   {
+    "en": "C",
+    "zh": "丙",
+    "n": 1
+   },
+   {
+    "en": "B",
+    "zh": "乙",
+    "n": 5
+   },
+   {
+    "en": "A",
+    "zh": "甲",
+    "n": 3
+   },
+   {
+    "en": "Y",
+    "n": 2
+   },
+   {
+    "en": "X",
+    "n": 2
+   }
+  ],
+  "auto_del": [],
+  "want": [
+   "边际效用",
+   "机会成本",
+   "B",
+   "A",
+   "Y",
+   "X",
+   "C"
+  ]
+ },
+ {
+  "name": "auto 撞 text（大小写 + 折叠空白）→ 只留 text 那份",
+  "text": "Game  Theory\n边际效用",
+  "auto": [
+   {
+    "en": "game theory",
+    "n": 9
+   },
+   {
+    "en": " 边际效用 ",
+    "n": 4
+   },
+   {
+    "en": "D",
+    "n": 1
+   }
+  ],
+  "auto_del": [],
+  "want": [
+   "Game  Theory",
+   "边际效用",
+   "D"
+  ]
+ },
+ {
+  "name": "墓碑减掉（大小写折叠）；不在 auto 里的墓碑无副作用",
+  "text": "a",
+  "auto": [
+   {
+    "en": "D",
+    "n": 9
+   },
+   {
+    "en": "E",
+    "n": 2
+   }
+  ],
+  "auto_del": [
+   "d",
+   "nope"
+  ],
+  "want": [
+   "a",
+   "E"
+  ]
+ },
+ {
+  "name": "auto 行没有 en → 丢；n 缺省当 0 照排",
+  "text": "",
+  "auto": [
+   {
+    "zh": "只有中文"
+   },
+   {
+    "en": "F",
+    "n": 0
+   }
+  ],
+  "auto_del": [],
+  "want": [
+   "F"
+  ]
+ },
+ {
+  "name": "手写 text 单条超 80 → 整单拒（auto 照并）",
+  "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "auto": [
+   {
+    "en": "A",
+    "n": 1
+   }
+  ],
+  "auto_del": [],
+  "want": [
+   "A"
+  ]
+ },
+ {
+  "name": "手写 text 超 500 条 → 整单拒（auto 照并）",
+  "text": "t0\nt1\nt2\nt3\nt4\nt5\nt6\nt7\nt8\nt9\nt10\nt11\nt12\nt13\nt14\nt15\nt16\nt17\nt18\nt19\nt20\nt21\nt22\nt23\nt24\nt25\nt26\nt27\nt28\nt29\nt30\nt31\nt32\nt33\nt34\nt35\nt36\nt37\nt38\nt39\nt40\nt41\nt42\nt43\nt44\nt45\nt46\nt47\nt48\nt49\nt50\nt51\nt52\nt53\nt54\nt55\nt56\nt57\nt58\nt59\nt60\nt61\nt62\nt63\nt64\nt65\nt66\nt67\nt68\nt69\nt70\nt71\nt72\nt73\nt74\nt75\nt76\nt77\nt78\nt79\nt80\nt81\nt82\nt83\nt84\nt85\nt86\nt87\nt88\nt89\nt90\nt91\nt92\nt93\nt94\nt95\nt96\nt97\nt98\nt99\nt100\nt101\nt102\nt103\nt104\nt105\nt106\nt107\nt108\nt109\nt110\nt111\nt112\nt113\nt114\nt115\nt116\nt117\nt118\nt119\nt120\nt121\nt122\nt123\nt124\nt125\nt126\nt127\nt128\nt129\nt130\nt131\nt132\nt133\nt134\nt135\nt136\nt137\nt138\nt139\nt140\nt141\nt142\nt143\nt144\nt145\nt146\nt147\nt148\nt149\nt150\nt151\nt152\nt153\nt154\nt155\nt156\nt157\nt158\nt159\nt160\nt161\nt162\nt163\nt164\nt165\nt166\nt167\nt168\nt169\nt170\nt171\nt172\nt173\nt174\nt175\nt176\nt177\nt178\nt179\nt180\nt181\nt182\nt183\nt184\nt185\nt186\nt187\nt188\nt189\nt190\nt191\nt192\nt193\nt194\nt195\nt196\nt197\nt198\nt199\nt200\nt201\nt202\nt203\nt204\nt205\nt206\nt207\nt208\nt209\nt210\nt211\nt212\nt213\nt214\nt215\nt216\nt217\nt218\nt219\nt220\nt221\nt222\nt223\nt224\nt225\nt226\nt227\nt228\nt229\nt230\nt231\nt232\nt233\nt234\nt235\nt236\nt237\nt238\nt239\nt240\nt241\nt242\nt243\nt244\nt245\nt246\nt247\nt248\nt249\nt250\nt251\nt252\nt253\nt254\nt255\nt256\nt257\nt258\nt259\nt260\nt261\nt262\nt263\nt264\nt265\nt266\nt267\nt268\nt269\nt270\nt271\nt272\nt273\nt274\nt275\nt276\nt277\nt278\nt279\nt280\nt281\nt282\nt283\nt284\nt285\nt286\nt287\nt288\nt289\nt290\nt291\nt292\nt293\nt294\nt295\nt296\nt297\nt298\nt299\nt300\nt301\nt302\nt303\nt304\nt305\nt306\nt307\nt308\nt309\nt310\nt311\nt312\nt313\nt314\nt315\nt316\nt317\nt318\nt319\nt320\nt321\nt322\nt323\nt324\nt325\nt326\nt327\nt328\nt329\nt330\nt331\nt332\nt333\nt334\nt335\nt336\nt337\nt338\nt339\nt340\nt341\nt342\nt343\nt344\nt345\nt346\nt347\nt348\nt349\nt350\nt351\nt352\nt353\nt354\nt355\nt356\nt357\nt358\nt359\nt360\nt361\nt362\nt363\nt364\nt365\nt366\nt367\nt368\nt369\nt370\nt371\nt372\nt373\nt374\nt375\nt376\nt377\nt378\nt379\nt380\nt381\nt382\nt383\nt384\nt385\nt386\nt387\nt388\nt389\nt390\nt391\nt392\nt393\nt394\nt395\nt396\nt397\nt398\nt399\nt400\nt401\nt402\nt403\nt404\nt405\nt406\nt407\nt408\nt409\nt410\nt411\nt412\nt413\nt414\nt415\nt416\nt417\nt418\nt419\nt420\nt421\nt422\nt423\nt424\nt425\nt426\nt427\nt428\nt429\nt430\nt431\nt432\nt433\nt434\nt435\nt436\nt437\nt438\nt439\nt440\nt441\nt442\nt443\nt444\nt445\nt446\nt447\nt448\nt449\nt450\nt451\nt452\nt453\nt454\nt455\nt456\nt457\nt458\nt459\nt460\nt461\nt462\nt463\nt464\nt465\nt466\nt467\nt468\nt469\nt470\nt471\nt472\nt473\nt474\nt475\nt476\nt477\nt478\nt479\nt480\nt481\nt482\nt483\nt484\nt485\nt486\nt487\nt488\nt489\nt490\nt491\nt492\nt493\nt494\nt495\nt496\nt497\nt498\nt499\nt500",
+  "auto": [
+   {
+    "en": "A",
+    "n": 1
+   }
+  ],
+  "auto_del": [],
+  "want": [
+   "A"
+  ]
+ }
+]

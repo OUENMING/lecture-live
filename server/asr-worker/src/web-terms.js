@@ -7,7 +7,7 @@
 import { MAX_BODY_BYTES } from "./web-session-core.js";
 import {
   FIELD_PREFIXES, SHARED_FIELD_MAX, SHARED_LIST_MAX, SHARED_MAX, SHARED_MIN_USERS, SHARED_SEED_MAX, SHARED_SUBJECT_MAX,
-  TERM_MAX_LEN, TERMS_MAX_LINES, checkPut, courseKeyOf, fieldOf, isUnnamed, mergeAuto, mergeTiers,
+  TERM_MAX_LEN, TERMS_MAX_LINES, autoRows, checkPut, courseKeyOf, fieldOf, isUnnamed, mergeAuto, mergeTiers,
   normalizeCourse, parseTermsText, personalTerms as personalLines, poolStats, seedKeyOf, subjectOf, termKey, termsAllSummary,
 } from "./web-terms-core.js";
 import { codeHashHex } from "./web-session-core.js";
@@ -49,15 +49,21 @@ export class WebTerms extends DurableObjectBase {
     return json({ error: "not_found" }, 404);
   }
 
-  // ⭐ 2026-12-09：读端唯一口径 —— 回的 text 是 `personalTerms(entry)` 拼的 merged 视图
-  //    （text ∪ auto − auto_del）。**存的 text 一字不动**；auto/auto_del 另附在行上给页面用
-  //    （没有 auto 的老课不加字段，旧客户端零感知）。updated_at 的变化（/auto 也刷它）
-  //    会让网页 pull 把 merged text 落进本机 → 下节上课 termsForClass 自然带得上。
+  // ⭐ 2026-12-09 返工 C：text 只回**手写原文**；auto 另附成 `[{en, zh, n}]`（autoRows：
+  //    已减 auto_del、按 n 降序）。合并口径在两端各有一份纯函数 —— handler 的 personalTerms
+  //    （/v1/runner/context 的 personal）与网页客户端的 personalTerms(text, auto)，同组表驱动。
+  //    之前 /all 回 merged text 会让自动词在用户下一次整段 PUT 时「升格」进手写 text
+  //    （之后 auto-del 管不到、n 丢、术语本分不出哪些是自动的）。没有 auto 的老课不加字段。
   async #all() {
     const courses = {};
     for (const [k, v] of await this.storage.list({ prefix: "course:" })) {
-      const row = { text: personalLines(v).join("\n"), updated_at: v.updated_at };
-      if (Array.isArray(v.auto) && v.auto.length) { row.auto = v.auto; row.auto_del = v.auto_del ?? []; }
+      const row = { text: typeof v.text === "string" ? v.text : "", updated_at: v.updated_at };
+      if (Array.isArray(v.auto) && v.auto.length) {
+        row.auto = autoRows(v).map((a) => ({
+          en: a.en, zh: typeof a.zh === "string" ? a.zh : "", n: Number(a.n) || 0,
+        }));
+        row.auto_del = v.auto_del ?? [];
+      }
       courses[k.slice("course:".length)] = row;
     }
     return json({ courses });
@@ -370,8 +376,9 @@ function courseKeyHit(courses, course) {
   return hits.length === 1 ? courses[hits[0]] : null;
 }
 
-/** 一枚码该课的个人术语（拆行后）：DO 读不到 / 课名没有 → []。2026-12-08 起 runner 的
- *  GET /v1/runner/context 也用它 —— 两边同一口径，别处不再手抄「/all 再取该课」。 */
+/** 一枚码该课的个人术语（**合并口径**拆行后）：DO 读不到 / 课名没有 → []。2026-12-08 起
+ *  runner 的 GET /v1/runner/context 也用它。⭐ 2026-12-09 返工 C：/all 的 text 是手写原文，
+ *  这里合上 auto —— 上课 / 预写 glossary 用的仍是 text ∪ auto − auto_del。 */
 export async function personalTerms(env, hash, course) {
   const personal = stubOf(env.WEB_TERMS, hash);
   if (!personal || !course) return [];
@@ -379,8 +386,7 @@ export async function personalTerms(env, hash, course) {
     const body = await (await call(personal, "/all")).json();
     const courses = body?.courses && typeof body.courses === "object" ? body.courses : {};
     const hit = courseKeyHit(courses, course);
-    const parsed = parseTermsText(typeof hit?.text === "string" ? hit.text : "");
-    return parsed.lines || [];
+    return personalLines({ text: hit?.text ?? "", auto: hit?.auto, auto_del: hit?.auto_del });
   } catch {
     console.log(JSON.stringify({ terms: "personal_read_failed", course: String(course).slice(0, 40) }));
     return [];

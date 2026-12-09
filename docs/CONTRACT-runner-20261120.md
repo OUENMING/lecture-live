@@ -59,6 +59,7 @@ runner 调模型：走 Worker 的 /v1/chat/completions、/v1/jev，用专用通�
 | `PUT /v1/runner/summary?hash=&session_id=` | JSON（§5 形状），≤ 1 MiB | `204`；写 R2 `web/<hash>/sessions/<session_id>/summary.json` |
 | `GET /v1/runner/context?hash=&session_id=` | — | `200 {course, terms:{personal, shared}, materials:[{name, text}], duties:[§5 条目+decision], prev_recap:{session_id, date, recap}\|null}`。课名以会话账本为准；术语 / 课件 / duties / prev_recap 全 fail-soft（拿不到 = 空 / null，不拦任务）；404 / 410 同 `lines`。`duties.decision: "keep"\|"ignore"\|""`（"" = 还没定，来自 `duties.json`）；`prev_recap` = 同码同课名（去空白不分大小写）、不是本节、最近一节有 `recap.json` 的（2026-12-08） |
 | `PUT /v1/runner/recap?hash=&session_id=` | JSON（`recap.build` 的产物），≤ 64 KiB | `204`；写 R2 `web/<hash>/sessions/<session_id>/recap.json`（下一节开课 `GET /v1/web/recap` 读的就是它）；课不存在 `404`、已删 `410`（2026-12-08） |
+| `PUT /v1/runner/session-terms?hash=&session_id=` | `{course, terms:[{en, zh?}]}`，≤ 60 条 / body ≤ 16 KiB | `204`；写 R2 `web/<hash>/sessterms/<session_id>.json`（存根：无课名时等改课名补并用）；有课名（非空、非「未命名」）→ 同时并进 `WebTerms` 该课 auto 层 + 共享池贡献（增量，不碰手写层）。课不存在 `404`、已删 `410`；形状不对 `400 bad_body`、超 60 条 `413 too_large`、body > 16 KiB `413`。`course` 允许空 / 「未命名」—— runner 照原样报，并不并不 Worker 决（2026-12-09） |
 
 `complete` 成功写的 R2 对象：`web/<hash>/sessions/<session_id>/note.md`、`note.html`、`note.meta.json`（meta 原样 + `attempt`、`finished_at`）。
 
@@ -70,7 +71,7 @@ runner 调模型：走 Worker 的 /v1/chat/completions、/v1/jev，用专用通�
 - `PUT /v1/web/session/:id/duties` body `{id, action:"keep"|"ignore"}` → `204`；`id` 不在本节 summary 的 duties 里 → `404`（别人猜不到 id，也不许给别的课写决定）。按 id 合并写 R2 `web/<hash>/sessions/<id>/duties.json`（后写覆盖；`GET /v1/runner/context` 拿它的决定合成 `decision`）（2026-12-08）。
 - `GET /v1/web/recap?course=<课名>` → `200 {session_id, date, recap}` / `404 {"error":"not_ready"}`。找法同 context 的 `prev_recap`（同码同课名、去空白不分大小写），但**不排除任何一节**、只挑有 `recap.json` 的最近一节；没课名 / 没有都 → `404`（2026-12-08）。
 
-`DELETE /v1/web/data` 删的前缀 `web/<hash>/` 覆盖 `summary.json` / `recap.json` / `duties.json`（测试钉住）。
+`DELETE /v1/web/data` 删的前缀 `web/<hash>/` 覆盖 `summary.json` / `recap.json` / `duties.json` / `sessterms/<sid>.json`（测试钉住）。
 
 ## 5. summary.json 形状（W24 写、浏览器读）
 
@@ -108,6 +109,7 @@ runner 调模型：走 Worker 的 /v1/chat/completions、/v1/jev，用专用通�
       def lines(self, hash: str, session_id: str, after: int = 0) -> list[dict]   # 404/410 抛 SessionGone
       def live(self) -> list[dict]
       def put_summary(self, hash: str, session_id: str, doc: dict) -> None
+      def put_session_terms(self, hash: str, session_id: str, course: str, terms: list) -> None  # 2026-12-09
   class LeaseLost(Exception): ...
   class SessionGone(Exception): ...
   ```

@@ -5,21 +5,22 @@
 // install + 查码），路由匹配 matchArtifactPath 挂在 webMatch；这里只读 R2，不碰别的。
 // hub 调用助手（hubFetch / hubSend / withTimeout）也在这里 —— handler.js 的四个通知点（§2 表）用它。
 import { SESSION_ID_RE } from "./web-session-core.js";
-import { courseKeyOf } from "./web-terms-core.js";
-import { personalTerms, sharedMerged } from "./web-terms.js";
+import { checkAutoTerms, courseKeyOf, isUnnamed } from "./web-terms-core.js";
+import { mergeAutoTerms, personalTerms, sesstermsKey, sharedMerged } from "./web-terms.js";
 import { listSessionMaterials, sessionState } from "./web-materials.js";
 import { contextDuties, findRecap, recapKey } from "./web-recap.js";
 
 const COMPLETE_MAX = 8 * 1024 * 1024;   // 契约 §4.3：产物合计 8 MiB 上限
 const SUMMARY_MAX = 1024 * 1024;        // 契约 §3：summary.json ≤ 1 MiB
 const SMALL_MAX = 64 * 1024;
+const SESTTERMS_MAX = 16 * 1024;       // 契约：一节术语 ≤ 16 KiB（≤ 60 条，判在 checkAutoTerms）
 const HASH_RE = /^[0-9a-f]{16}$/;
 // hub 出错码 -> HTTP 状态（同 handler.js 的 DO_ERROR_STATUS 立场：认得的照翻，认不得的 502）。
 const HUB_STATUS = { bad_body: 400, not_found: 404, lease_mismatch: 409, stale_attempt: 409, session_deleted: 410 };
 const RUNNER_METHODS = {
   "/v1/runner/claim": "POST", "/v1/runner/heartbeat": "POST", "/v1/runner/complete": "POST",
   "/v1/runner/lines": "GET", "/v1/runner/live": "GET", "/v1/runner/summary": "PUT",
-  "/v1/runner/context": "GET", "/v1/runner/recap": "PUT",
+  "/v1/runner/context": "GET", "/v1/runner/recap": "PUT", "/v1/runner/session-terms": "PUT",
 };
 
 const json = (obj, status = 200) =>
@@ -130,6 +131,7 @@ export async function runnerRoute(request, env, path) {
   if (path === "/v1/runner/lines") return linesRoute(env, url);
   if (path === "/v1/runner/context") return contextRoute(env, url);
   if (path === "/v1/runner/recap") return recapRoute(request, env, url);
+  if (path === "/v1/runner/session-terms") return sessionTermsRoute(request, env, url);
   return summaryRoute(request, env, url);
 }
 
@@ -304,6 +306,43 @@ async function recapRoute(request, env, url) {
   await st.body?.cancel?.();
   await env.WEB_DATA.put(recapKey(hash, sid), text,
     { httpMetadata: { contentType: "application/json" } });
+  return new Response(null, { status: 204 });
+}
+
+// 存一节的笔记术语（2026-12-09，docs/PLAN-web-terms-auto-20261209.md）：
+// ① 落 R2 `web/<hash>/sessterms/<sid>.json`（≤ 60 条 / body ≤ 16 KiB，DELETE /v1/web/data 一起删）；
+// ② 有课名（不空、不是占位）→ 并进 WebTerms 该课的 auto 层 + 共享池（失败只记日志，sessterms
+//       还在 R2 里，以后 PATCH 改课名还能补并）。课不在 / 已删同 recap 的 404 / 410。
+async function sessionTermsRoute(request, env, url) {
+  const hash = url.searchParams.get("hash") || "";
+  const sid = url.searchParams.get("session_id") || "";
+  if (!HASH_RE.test(hash) || !SESSION_ID_RE.test(sid)) return err("bad_body", 400);
+  if (!env.WEB_DATA) return err("upstream", 503, "web_data");
+  if (Number(request.headers.get("content-length")) > SESTTERMS_MAX) return err("too_large", 413);
+  const blob = await readCapped(request.body, SESTTERMS_MAX);
+  if (!blob) return err("too_large", 413);
+  const text = await blob.text();
+  let b;
+  try { b = JSON.parse(text); } catch { return err("bad_body", 400, "json"); }
+  const checked = checkAutoTerms(b);
+  if (checked.error) return err(checked.error, checked.error === "too_large" ? 413 : 400, checked.detail);
+  const st = await sessionState(env, hash, sid);
+  if (st.status === 404) return err("not_found", 404);
+  if (st.status === 410) return err("session_deleted", 410);
+  if (st.status !== 200) return err("upstream", 502);
+  await st.body?.cancel?.();
+  await env.WEB_DATA.put(sesstermsKey(hash, sid),
+    JSON.stringify({ course: checked.course, terms: checked.terms }),
+    { httpMetadata: { contentType: "application/json" } });
+  if (!isUnnamed(checked.course)) {
+    try {
+      const r = await mergeAutoTerms(env, hash, checked.course, checked.terms, sid);
+      if (!r.merged) console.log(JSON.stringify({ runner: "sessterms_not_merged", hash, sid }));
+    } catch (e) {
+      console.log(JSON.stringify({ runner: "sessterms_merge_failed", hash, sid,
+        msg: String(e?.message || e).slice(0, 120) }));
+    }
+  }
   return new Response(null, { status: 204 });
 }
 

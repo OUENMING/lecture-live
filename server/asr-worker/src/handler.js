@@ -116,7 +116,7 @@ import {
 } from "./web-session-core.js";
 import { UPSTREAMS, defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from "./routes.js";
 import { adminTail } from "./admin-tail.js";
-import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, matchTermsPath, termsRoute } from "./web-terms.js";
+import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
 import { RECAP_KINDS, matchRecapPath, webRecapRoute } from "./web-recap.js";
@@ -1703,6 +1703,9 @@ async function webRoute(request, env, ctx, ev, path) {
     const rr = await call("/rename", { session_id: hit.id, course });
     // hub 通知点⑤（Claude 11-20）：课名「下课再起」，排队中的笔记要用新名字；不阻塞，丢了 claim 时还会从账本补
     if (rr.status === 200) ctx?.waitUntil?.(hubSend(env, "/rename", { hash, session_id: hit.id, course }));
+    // 2026-12-09：这节交过的笔记术语并进新课名的 auto 层（没课名时存着的那批在这里补并）；
+    // 后台跑、失败只记日志 —— 改名本身不许被加分项挡住。
+    if (rr.status === 200) ctx?.waitUntil?.(mergeSessionTerms(env, hash, hit.id, course));
     return relay(rr);
   }
 

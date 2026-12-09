@@ -343,6 +343,7 @@ def _recap_fn_for(*, key, raw: bool, day, ctx: dict | None, log, capture: list):
     def recap_fn(payload: dict) -> dict:
         try:
             data = payload if isinstance(payload, dict) else {}
+            chs = ((data.get("chapters") or {}).get("chapters") or [])
             duties = _recap.merge_duties(
                 (prev_data or {}).get("duties"),
                 _recap.duties_from_items(data.get("duties"), day=day),
@@ -358,11 +359,15 @@ def _recap_fn_for(*, key, raw: bool, day, ctx: dict | None, log, capture: list):
             out = _recap.build(
                 course=data.get("course") or "", date=data.get("date") or "",
                 session=data.get("session") or "",
-                chapters=(data.get("chapters") or {}).get("chapters") or [],
+                chapters=chs,
                 keypoints=data.get("keypoints") or [],
                 lost=[x for x in (data.get("lost") or [])],
                 duties=duties, tail=data.get("tail") or "", chat=chat)
             if out:
+                # 2026-12-09 开课台要「上一节标题」：第一章中文标题（title_zh 优先 → title → ""）。
+                # 桌面 recap.py 不改，在 runner 侧补字段；老 recap.json 没 title，Worker / 前端各自兜底。
+                first = chs[0] if isinstance(chs, list) and chs and isinstance(chs[0], dict) else {}
+                out.setdefault("title", str((first.get("title_zh") or first.get("title")) or ""))
                 capture.append(out)
             return out
         except Exception as e:                          # noqa: BLE001

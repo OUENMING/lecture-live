@@ -357,6 +357,25 @@ class NoteJobTest(unittest.TestCase):
         self.assertEqual(len(c.recaps), 1)
         self.assertEqual(c.recaps[0][2]["points"], [])
 
+    def test_recap_title_first_chapter(self):
+        # 2026-12-09 开课台「上一节标题」：recap 交回带 title = 第一章中文标题
+        # （title_zh 优先 → title → ""）；桌面 recap.py 不改，只在 runner 侧补字段。
+        cap: list = []
+        fn = note_job._recap_fn_for(key=None, raw=True, day="2026-12-09",
+                                    ctx=None, log=self.logs.append, capture=cap)
+        payload = {"course": "ECON10770", "date": "2026-12-09", "duties": [],
+                   "chapters": {"chapters": [
+                       {"title": "Intro", "title_zh": "导论", "status": "final"},
+                       {"title_zh": "第二章", "status": "final"}]}}
+        out = fn(payload)
+        self.assertEqual(out["title"], "导论")
+        self.assertEqual(cap[0]["title"], "导论")
+        # title_zh 没有 → 落回 title；两个都没有 → ""；没章也是 "" 不是缺字段
+        self.assertEqual(fn({"chapters": {"chapters": [{"title": "Supply"}]}})["title"], "Supply")
+        self.assertEqual(fn({"chapters": {"chapters": [{"t0": "00:00"}]}})["title"], "")
+        self.assertEqual(fn({})["title"], "")
+        self.assertEqual(self.calls, [], "raw 档不调模型")
+
     def test_context_unsafe_course_skips_materials(self):
         # 课名带 .. → 课件不落盘（不许跑出 courses/）；术语课名不安全也只记日志
         ctx = {"course": "../evil",

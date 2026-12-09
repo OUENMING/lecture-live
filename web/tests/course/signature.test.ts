@@ -11,16 +11,15 @@ import { SIG_MAX, sharedTerms, signature, similarity } from '../../src/lib/cours
 const fixture = JSON.parse(
 	readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixture.json'), 'utf8')
 ) as {
-	pool: Record<string, number>;
-	sessions: { id: string; course: string; lines: string[]; sig: Record<string, number> }[];
+	sessions: { id: string; course: string; pool: Record<string, number>; lines: string[]; sig: Record<string, number> }[];
 	pairs: { a: string; b: string; sim: number }[];
 };
 
 const EPS = 1e-9;
 
-test('P0 对拍：三节真课的签名逐数一致（命中集、idf 权重、前 80 截断）', () => {
+test('留一对拍：四节真课的签名逐数一致（各用自己的留一池，命中集、idf 权重、前 80 截断）', () => {
 	for (const s of fixture.sessions) {
-		const sig = signature(s.lines, fixture.pool);
+		const sig = signature(s.lines, s.pool);
 		assert.deepEqual(Object.keys(sig).sort(), Object.keys(s.sig).sort(), s.id);
 		for (const [w, v] of Object.entries(s.sig)) {
 			assert.ok(Math.abs(sig[w] - v) < EPS, `${s.id} ${w}: ${sig[w]} vs ${v}`);
@@ -38,7 +37,7 @@ test('P0 对拍：两两相似度逐数一致', () => {
 
 test('空输入：没池 / 没句子都给空签名；两份空签名相似度 0', () => {
 	assert.deepEqual(signature(['hello world'], {}), {});
-	assert.deepEqual(signature([], fixture.pool), {});
+	assert.deepEqual(signature([], fixture.sessions[0].pool), {});
 	assert.equal(similarity({}, {}), 0);
 });
 

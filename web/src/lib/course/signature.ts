@@ -1,11 +1,11 @@
 // lib/course/signature.ts —— 按内容认课的「节签名」与两签名的相似度（纯函数，不碰网络 / 存储）。
 //
-// 口径 = P0 实测定案（docs/experiments/course-match-20261208/eval_sigs.py，2026-12-08）：
-//   签名①（选定）：本节全文命中共享池词表的术语，按 idf 降序截前 80（平手按字典序）；
-//   相似度 = idf 加权 Jaccard（交集 min / 并集 max）。45 节语料上：最像的节同课 37/44，
-//   T_act=0.14 / M=0.03 高档 33 节零错，T_ask=0.14 中档候选含真课 8/10。
-// 池（term → idf）由调用方注入——浏览器下课时从哪取池是页面层的事，这一层只管算。
-// TS 与 P0 的 Python 在 tests/course 的 fixture 上逐数对过（两边同一组数）。
+// 口径 = 留一实测定案（docs/experiments/course-match-20261208/eval_sigs.py）：
+//   签名 = 本节全文命中共享池词表的术语，按 idf 降序截前 80（平手按字典序）；
+//   相似度 = idf 加权 Jaccard（交集 min / 并集 max）。45 节语料留一：最像同课 38/44（含术语表）/
+//   35/44（不含，= 网页用户现状）；前 3 候选含真课 42/44。
+// 池（term → idf）由调用方注入——比对这节时，池里不该有这节自己贡献的术语（留一）；
+// 池从哪取是页面层的事，这一层只管算。TS 与 Python 在 tests/course 的 fixture 上逐数对过。
 
 /** 签名 / 池：术语 → idf 权重（同一形状：池是全量，签名是截断后的前 80） */
 export type Sig = Record<string, number>;
@@ -74,7 +74,7 @@ export function similarity(a: Sig, b: Sig): number {
 	return den > 0 ? num / den : 0;
 }
 
-/** 双方共有的术语，按权重（取 a 侧的 idf）降序取前 n——高档「直接归课」的理由用 */
+/** 双方共有的术语，按权重（取 a 侧的 idf）降序取前 n——guess 档「这节像是 X」的理由用 */
 export function sharedTerms(a: Sig, b: Sig, n = 3): string[] {
 	const shared = Object.keys(a).filter((w) => b[w] !== undefined);
 	shared.sort((x, y) => a[y] - a[x] || (x < y ? -1 : x > y ? 1 : 0));

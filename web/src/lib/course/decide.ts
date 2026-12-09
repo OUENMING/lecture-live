@@ -1,16 +1,16 @@
-// lib/course/decide.ts —— 三档判定（Horvitz 混合主动：直接归课 / 弹候选问 / 先不动）与未起名分组。
-// 门槛是 P0 实测定案（docs/PLAN-web-course-match-20261208.md「P0 结果」）：
-//   高档零错 T_act=0.14、M=0.03；中档 T_ask=0.14（= T_act，不设死区：缺口不足但够强的节归中档问候选）。
+// lib/course/decide.ts —— 三档判定（只猜一门 / 给候选问 / 先不动）与未起名分组。
+// 门槛是留一实测定案（docs/PLAN-web-course-match-20261208.md「P0 结果」）：
+//   T_ASK=0.14 存候选（前 3）；T_GUESS=0.22 + M_GUESS=0.02 弹窗只猜一门（猜中率 ≥ 90% 里覆盖最大）。
 // 纯函数：others / negatives 全由调用方注入，这一层不知道 Worker 与页面。
+// **跳过后永不自动归课**：这里只产建议（guess / ask / none），归不归课只由用户点。
 
 import { sharedTerms, similarity, type Sig } from './signature.ts';
 
-/** 高档：最像的课 ≥ T_act 且比第二名高出 ≥ M —— 直接归课，零错门槛（P0） */
-export const T_ACT = 0.14;
-/** 高档的缺口要求 */
-export const M_GAP = 0.03;
-/** 中档：≥ T_ask 给 2–3 个候选（P0 定 = T_ACT，缺口不足的节都归这里） */
+/** ask 档：最像的课 ≥ T_ASK → 弹窗给 2–3 个候选 */
 export const T_ASK = 0.14;
+/** guess 档：最像的课 ≥ T_GUESS 且比第二名高出 ≥ M_GUESS → 弹窗只猜一门 */
+export const T_GUESS = 0.22;
+export const M_GUESS = 0.02;
 
 /** 别的节：课名（空串 = 还没起名，判定时跳过）+ 它的签名 */
 export interface OtherSession {
@@ -18,20 +18,22 @@ export interface OtherSession {
 	sig: Sig;
 }
 
-/** 中档的候选课：课名 + 这节的签名与该课最好一节的相似度 */
+/** 候选课：课名 + 这节的签名与该课最好一节的相似度 */
 export interface Candidate {
 	course: string;
 	score: number;
 }
 
 export type Decision =
-	| { tier: 'act'; course: string; candidates: Candidate[]; reason: string[] }
-	| { tier: 'ask'; course: null; candidates: Candidate[]; reason: string[] }
-	| { tier: 'none'; course: null; candidates: Candidate[]; reason: string[] };
+	| { tier: 'guess'; candidates: Candidate[]; reason: string[] }
+	| { tier: 'ask'; candidates: Candidate[]; reason: string[] }
+	| { tier: 'none'; candidates: Candidate[]; reason: string[] };
 
 /**
  * 三档判定。negatives = 用户对**这一节**点过「不是 / 不对」的课名（否定表，server 端按 (节, 课) 存），
  * 命中的课整门剔除，不再建议。每门课的得分 = 与该课各节相似度的最大值（P0 同口径）。
+ * guess：candidates 只有那一门，reason = 双方共有的前 3 个术语；ask：candidates 前 3 名带分数；
+ * none：不提。猜错只是多点一下，guess 的门槛按「只猜一门时猜中率 ≥ 90%」定（P0）。
  */
 export function decide(
 	sig: Sig,
@@ -48,25 +50,28 @@ export function decide(
 		const cur = per.get(course);
 		if (!cur || s > cur.score) per.set(course, { score: s, sig: o.sig });
 	}
-	if (per.size === 0) return { tier: 'none', course: null, candidates: [], reason: [] };
+	if (per.size === 0) return { tier: 'none', candidates: [], reason: [] };
 	const rank = [...per.entries()].sort(
 		(a, b) => b[1].score - a[1].score || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
 	);
 	const top = rank[0][1].score;
 	const second = rank.length > 1 ? rank[1][1].score : 0;
-	if (top >= T_ACT && top - second >= M_GAP) {
+	if (top >= T_GUESS && top - second >= M_GUESS) {
 		// 理由 = 与那门课最好一节共有的前 3 个术语（按 idf 降序）
-		return { tier: 'act', course: rank[0][0], candidates: [], reason: sharedTerms(sig, rank[0][1].sig) };
+		return {
+			tier: 'guess',
+			candidates: [{ course: rank[0][0], score: top }],
+			reason: sharedTerms(sig, rank[0][1].sig)
+		};
 	}
 	if (top >= T_ASK) {
 		return {
 			tier: 'ask',
-			course: null,
 			candidates: rank.slice(0, 3).map(([course, v]) => ({ course, score: v.score })),
 			reason: []
 		};
 	}
-	return { tier: 'none', course: null, candidates: [], reason: [] };
+	return { tier: 'none', candidates: [], reason: [] };
 }
 
 /** 未起名的一节：id + 签名（groupUnnamed 的输入） */
@@ -83,7 +88,7 @@ export interface UnnamedGroup {
 }
 
 /**
- * 低档兜底：没起名的节里，≥3 节两两相似度都 ≥ threshold 的抱成一组。
+ * none 档兜底：没起名的节里，≥3 节两两相似度都 ≥ threshold 的抱成一组。
  * 贪心：按输入序，能整组加入的第一个组就进（与组内全部成员 ≥ threshold）；进不去就开新组。
  * 确定性：同输入同输出；输入按时间序给，组就是时间上连续的簇。
  */

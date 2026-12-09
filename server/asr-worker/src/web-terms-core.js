@@ -389,3 +389,41 @@ export function checkAutoTerms(body) {
   if (!terms.length) return { error: "bad_body", detail: "terms" };
   return { course, terms };
 }
+
+// ---- 认课词池（2026-12-09，PLAN-web-course-match-20261208「留给页面的三件事」①）----
+// 文档 = 一份术语集合，与 P0 口径一致（eval_sigs.py 的 pool_docs）：共享池每条「码×课」贡献一份、
+// 每门课种子一份；本码每节 sessterms 一份、WebTerms 每门课一份（text ∪ auto − auto_del，personalTerms）。
+// 浏览器端 idf = log(1 + n_docs / df)，与 eval_sigs.py 同式 —— df 只给计数，idf 不在服务端算。
+export const COURSE_POOL_MAX = 5000;   // 回包 df 条数上限（按 df 降序再字母序；体积护栏）
+export const SESSTERMS_POOL_MAX = 40;  // course-pool 最多读几节的 sessterms（子请求预算：免费档 50/请求）
+
+/**
+ * df 合并 + 截断（纯函数，GET /v1/web/course-pool 的口径；池 DO /pool 与 handler 共用）。
+ * base = 共享池那份 {n_docs, df}（每条贡献 / 每门课种子各一份，术语已折叠）；docs = 本码的份
+ * （每门 WebTerms 一份、每节 sessterms 一份），术语按 termKey 折叠（小写 + 折空白）。
+ * 空集合的份不计数：对 df 无贡献，计进 n_docs 只会把全部 idf 虚抬一截。
+ * 只回 df ≥ 1 的前 COURSE_POOL_MAX 条（df 降序、平手字母序）。n_docs 不受截断影响。
+ */
+export function coursePoolDf(base, docs) {
+  const df = new Map();
+  for (const [k, c] of Object.entries(base?.df ?? {})) {
+    const v = Math.floor(Number(c));
+    if (k && Number.isFinite(v) && v >= 1) df.set(String(k), v);
+  }
+  let n = Math.floor(Number(base?.n_docs)) || 0;
+  if (n < 0) n = 0;
+  for (const terms of Array.isArray(docs) ? docs : []) {
+    const set = new Set();
+    for (const t of Array.isArray(terms) ? terms : []) {
+      const k = termKey(t);
+      if (k) set.add(k);
+    }
+    if (!set.size) continue;
+    n += 1;
+    for (const k of set) df.set(k, (df.get(k) || 0) + 1);
+  }
+  const top = [...df.entries()]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .slice(0, COURSE_POOL_MAX);
+  return { n_docs: n, df: Object.fromEntries(top) };
+}

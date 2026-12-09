@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _HOME = os.environ.get("CLASSLIVE_RUNNER_TEST_HOME") or tempfile.mkdtemp(
     prefix="cl-runner-test-")
@@ -29,15 +30,18 @@ _TEST_KEY = "sk-test-runner-key"
 class FakeClient:
     """假 Worker client：只要 lines / context / complete_ok / complete_fail。"""
 
-    def __init__(self, rows=None, err=None, ctx=None, ctx_err=None, recap_err=None):
+    def __init__(self, rows=None, err=None, ctx=None, ctx_err=None, recap_err=None,
+                 terms_err=None):
         self.rows = rows or []
         self.err = err
         self.ctx = ctx
         self.ctx_err = ctx_err
         self.recap_err = recap_err
+        self.terms_err = terms_err
         self.oks: list = []
         self.fails: list = []
         self.recaps: list = []          # (hash, session_id, doc) —— PUT /v1/runner/recap
+        self.terms_uploads: list = []   # (hash, session_id, course, terms) —— PUT /v1/runner/session-terms
         self.lines_calls = 0
         self.context_calls: list = []
 
@@ -63,6 +67,11 @@ class FakeClient:
         if self.recap_err:
             raise self.recap_err
         self.recaps.append((hash, session_id, doc))
+
+    def put_session_terms(self, hash, session_id, course, terms):
+        if self.terms_err:
+            raise self.terms_err
+        self.terms_uploads.append((hash, session_id, course, terms))
 
 
 def _fake_chat(calls):
@@ -370,6 +379,113 @@ class NoteJobTest(unittest.TestCase):
         self.assertEqual(len(c.oks), 1)
         self.assertEqual(c.fails, [])
         self.assertTrue(any("拉上下文抛了" in str(x) for x in self.logs), self.logs)
+
+    # ---- 2026-12-09：每节课笔记术语自动存回（docs/PLAN-web-terms-auto-20261209.md）----
+
+    def test_session_terms_helper_diff_and_zh(self):
+        # 差集 + zh 拑取的纯逻辑：注释行不算、已存在的词不算新、占位释义不算译名。
+        work = self.home / "jobs" / "t_terms"
+        gdir = work / "glossary"
+        gdir.mkdir(parents=True, exist_ok=True)
+        (gdir / "ECON10770.txt").write_text(
+            "# ECON10770\n边际效用\n", encoding="utf-8")
+        before = note_job._glossary_dir_terms(work)
+        (gdir / "ECON10770.txt").write_text(
+            "# ECON10770\n边际效用\nShutdown Price\nDeadweight Loss\n", encoding="utf-8")
+        md = ("- **Shutdown Price** — 停业价格 · 术语库　`00:12`\n"
+              "- **Deadweight Loss** — （本课术语）\n"
+              "- **边际效用** — 无谓增益　`00:30`\n")
+        self.assertEqual(note_job._session_terms(before, work, md),
+                         [{"en": "Shutdown Price", "zh": "停业价格"},
+                          {"en": "Deadweight Loss"}])
+        before2 = note_job._glossary_dir_terms(work)      # 下一节：这份词已在表里
+        self.assertEqual(note_job._session_terms(before2, work, md), [],
+                         "管道没加新词 → 空，不调接口")
+        shutil.rmtree(work, ignore_errors=True)           # 别给 jobs/ 留垃圾（别的测试钉着它空）
+
+    def test_session_terms_uploaded(self):
+        # 有新词 → 完成后交回：course 用 context 回的、zh 从笔记术语行拑、顺序照文件。
+        ctx = {"course": "ECON10770",
+               "terms": {"personal": ["边际效用"], "shared": []}, "materials": []}
+        c = FakeClient(rows=fakes.sample_lines(), ctx=ctx)
+
+        def fake_run(session_path, *, home, key, raw, log, glossary_path=None, recap_fn=None):
+            for p in (Path(home) / "glossary").glob("*.txt"):   # 模拟 note_glossary.append
+                with open(p, "a", encoding="utf-8") as f:
+                    f.write("Shutdown Price\nDeadweight Loss\n")
+            md = Path(home) / "note.md"
+            md.write_text("- **Shutdown Price** — 停业价格\n", encoding="utf-8")
+            html = md.with_suffix(".html")
+            html.write_text("<p>x</p>", encoding="utf-8")
+            return {"md": md, "html": html, "stats": {}, "msg": ""}
+
+        with mock.patch.object(note_job, "_run_pipeline", fake_run):
+            note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1, self.logs)
+        self.assertEqual(len(c.terms_uploads), 1)
+        hash_, sid, course, terms = c.terms_uploads[0]
+        self.assertEqual((hash_, sid), ("0123456789abcdef", "s_1"))
+        self.assertEqual(course, "ECON10770", "课名以 context 回的为准")
+        self.assertEqual(terms, [{"en": "Shutdown Price", "zh": "停业价格"},
+                                 {"en": "Deadweight Loss"}])
+
+    def test_session_terms_none_not_called_and_empty_course(self):
+        # 没新词 → 不调接口；没有 context 时空课名照原样报（不用 "LECTURE" 兑底）。
+        c = FakeClient(rows=fakes.sample_lines(), ctx=None)
+        job = self._job(course="")
+
+        def fake_run(session_path, *, home, key, raw, log, glossary_path=None, recap_fn=None):
+            md = Path(home) / "note.md"
+            md.write_text("- **A** — 甲\n", encoding="utf-8")
+            html = md.with_suffix(".html")
+            html.write_text("<p>x</p>", encoding="utf-8")
+            return {"md": md, "html": html, "stats": {}, "msg": ""}
+
+        with mock.patch.object(note_job, "_run_pipeline", fake_run):
+            note_job.run_note(c, job, home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1)
+        self.assertEqual(c.terms_uploads, [], "管道没加词 → 不调")
+        # 空 course + 有新词：照原样报空（并不并不由 Worker 决）
+        c2 = FakeClient(rows=fakes.sample_lines(), ctx=None)
+
+        def fake_run2(session_path, *, home, key, raw, log, glossary_path=None, recap_fn=None):
+            # ctx 没有 → 术语表是管道自己建的那份：直接出现就算「管道前后差集」的新词
+            g = Path(home) / "glossary" / "ECON10770.txt"
+            g.parent.mkdir(parents=True, exist_ok=True)
+            g.write_text("New Term\n", encoding="utf-8")
+            md = Path(home) / "note.md"
+            md.write_text("- **New Term** — 新词\n", encoding="utf-8")
+            html = md.with_suffix(".html")
+            html.write_text("<p>x</p>", encoding="utf-8")
+            return {"md": md, "html": html, "stats": {}, "msg": ""}
+
+        with mock.patch.object(note_job, "_run_pipeline", fake_run2):
+            note_job.run_note(c2, job, home=self.home, log=self.logs.append)
+        self.assertEqual(c2.terms_uploads, [("0123456789abcdef", "s_1", "",
+                                             [{"en": "New Term", "zh": "新词"}])])
+
+    def test_session_terms_upload_fail_note_ok(self):
+        # 上报失败 → 只记日志，笔记照常交回（同 recap 的立场）。
+        ctx = {"course": "ECON10770",
+               "terms": {"personal": ["边际效用"], "shared": []}, "materials": []}
+        c = FakeClient(rows=fakes.sample_lines(), ctx=ctx,
+                       terms_err=RuntimeError("boom"))
+
+        def fake_run(session_path, *, home, key, raw, log, glossary_path=None, recap_fn=None):
+            for p in (Path(home) / "glossary").glob("*.txt"):
+                with open(p, "a", encoding="utf-8") as f:
+                    f.write("Shutdown Price\n")
+            md = Path(home) / "note.md"
+            md.write_text("- **Shutdown Price** — 停业价格\n", encoding="utf-8")
+            html = md.with_suffix(".html")
+            html.write_text("<p>x</p>", encoding="utf-8")
+            return {"md": md, "html": html, "stats": {}, "msg": ""}
+
+        with mock.patch.object(note_job, "_run_pipeline", fake_run):
+            note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1, self.logs)
+        self.assertEqual(c.fails, [])
+        self.assertTrue(any("术语交回失败" in str(x) for x in self.logs), self.logs)
 
 
 if __name__ == "__main__":

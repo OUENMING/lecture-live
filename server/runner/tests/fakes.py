@@ -156,6 +156,11 @@ class _Handler(BaseHTTPRequestHandler):
             with self.fw.lock:
                 self.fw.recaps.append((q, self._body()))
             self._send(204)
+        elif u.path == "/v1/runner/session-terms":
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            with self.fw.lock:
+                self.fw.sessterms.append((q, self._body()))
+            self._send(204)
         else:
             self._send(404, {"error": "not_found"})
 
@@ -172,6 +177,7 @@ class FakeWorker:
         self.heartbeats: list = []
         self.summaries: list = []
         self.recaps: list = []      # (query, body) —— PUT /v1/runner/recap
+        self.sessterms: list = []   # (query, body) —— PUT /v1/runner/session-terms
         self.lines_store: dict = {}
         self.deleted: set = set()
         self.lines_page: int = 10**9      # 默认一页装完；分页测试显式改小

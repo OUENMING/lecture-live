@@ -147,6 +147,18 @@ class ClientTest(unittest.TestCase):
         self.c.put_recap("h", "s", {})
         self.assertEqual(len(self.fw.recaps), 2)
 
+    def test_put_session_terms(self):
+        # 2026-12-09：交回本节新术语 —— PUT /v1/runner/session-terms，204 即成；course 原样带空
+        self.c.put_session_terms("h", "s", "", [{"en": "A", "zh": "甲"}])
+        q, body = self.fw.sessterms[-1]
+        self.assertEqual((q["hash"], q["session_id"]), ("h", "s"))
+        self.assertEqual(body, {"course": "", "terms": [{"en": "A", "zh": "甲"}]})
+        # 5xx 重试后照成（同 put_recap 那条路）
+        self.fw.fail_next[("PUT", "/v1/runner/session-terms")] = 1
+        self.c.put_session_terms("h", "s", "未命名", [{"en": "A"}])
+        self.assertEqual(len(self.fw.sessterms), 2)
+        self.assertEqual(self.fw.sessterms[-1][1]["course"], "未命名")
+
     def test_5xx_retries_then_ok(self):
         self.fw.fail_next[("POST", "/v1/runner/claim")] = 2
         sleeps = []

@@ -89,9 +89,9 @@ test("P1 三种来源各算一份 + 大小写折叠；本码 WebTerms 只算本�
   // 份：seed 1 + shareAmy 1 + shareBob 1 + amy 个人 ECON10770 1 + amy sessterms 1 = 5
   assert.equal(j.n_docs, 5, `n_docs 按份计，实际 ${JSON.stringify(j)}`);
   assert.equal(j.df["game theory"], 3, "Game  Theory / game theory 折叠成一个词：shareAmy + shareBob + amy 个人");
-  assert.equal(j.df["shutdown price"], 3, "shareAmy（auto 增量进了同一条贡献）+ 个人 auto + sessterms");
+  assert.equal(j.df["shutdown price"], 2, "只有 amy 写过：池贡献那份被隐私闸挡掉（<2 枚码），剩个人 auto + sessterms");
   assert.equal(j.df["seed term"], 1);
-  assert.equal(j.df.beta, 1, "bob 的词只经共享池算一份；bob 的个人层不进 amy 的池");
+  assert.equal(j.df.beta, undefined, "只有 bob 写过的词不许经词池发给 amy（隐私闸：≥2 枚码才放）");
 });
 
 test("P2 DELETE /v1/web/data：本码 sessterms 那部分消失；个人层 / 池贡献不动", async () => {

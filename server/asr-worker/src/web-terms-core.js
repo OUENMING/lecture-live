@@ -427,3 +427,24 @@ export function coursePoolDf(base, docs) {
     .slice(0, COURSE_POOL_MAX);
   return { n_docs: n, df: Object.fromEntries(top) };
 }
+
+/**
+ * 词池出口的隐私闸（2026-12-09，Claude 审 end-match 时加）：共享池里**别人**的贡献只放出
+ * 「≥ SHARED_MIN_USERS 枚码都写过」的词 —— 与 `sharedTerms` 的共享口径一致；seed 层（作者从已同意的转录里提的）照放。
+ * 不过闸的话 `/v1/web/course-pool` 会把只有一个人写过的词（人名、私事）原样发给任何一枚码。
+ * 入：`[{hash|null, lines}]`（hash=null 表示 seed）；出：每份过闸后的词表（份数不变，空份由 coursePoolDf 跳过）。
+ */
+export function poolDocsShareable(docs, minUsers = SHARED_MIN_USERS) {
+  const who = new Map();
+  for (const d of docs) {
+    for (const t of d.lines || []) {
+      const k = termKey(t);
+      if (!k) continue;
+      if (!who.has(k)) who.set(k, { seed: false, hashes: new Set() });
+      const w = who.get(k);
+      if (d.hash === null) w.seed = true; else w.hashes.add(d.hash);
+    }
+  }
+  const ok = (t) => { const w = who.get(termKey(t)); return !!w && (w.seed || w.hashes.size >= minUsers); };
+  return docs.map((d) => (d.lines || []).filter(ok));
+}

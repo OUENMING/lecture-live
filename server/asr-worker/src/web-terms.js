@@ -7,7 +7,7 @@
 import { MAX_BODY_BYTES } from "./web-session-core.js";
 import {
   FIELD_PREFIXES, SHARED_FIELD_MAX, SHARED_LIST_MAX, SHARED_MAX, SHARED_MIN_USERS, SHARED_SEED_MAX, SHARED_SUBJECT_MAX,
-  SESSTERMS_POOL_MAX, TERM_MAX_LEN, TERMS_MAX_LINES, autoRows, checkPut, courseKeyOf, coursePoolDf, fieldOf, isUnnamed, mergeAuto, mergeTiers,
+  SESSTERMS_POOL_MAX, TERM_MAX_LEN, TERMS_MAX_LINES, autoRows, checkPut, courseKeyOf, coursePoolDf, poolDocsShareable, fieldOf, isUnnamed, mergeAuto, mergeTiers,
   normalizeCourse, parseTermsText, personalTerms as personalLines, poolStats, seedKeyOf, subjectOf, termKey, termsAllSummary,
 } from "./web-terms-core.js";
 import { codeHashHex } from "./web-session-core.js";
@@ -219,12 +219,13 @@ export class WebTermsPool extends DurableObjectBase {
         if (!page.size) break;
         for (const [k, v] of page) {
           after = k;
-          docs.push(parseTermsText(typeof v?.text === "string" ? v.text : "").lines || []);
+          const lines = parseTermsText(typeof v?.text === "string" ? v.text : "").lines || [];
+          docs.push({ hash: prefix === "seed:" ? null : keyOfShareHash(k), lines });
         }
         if (page.size < 1000) break;
       }
     }
-    return json(coursePoolDf({}, docs));
+    return json(coursePoolDf({}, poolDocsShareable(docs)));
   }
 
   // 一批**存储前缀**的全部贡献 → `{ entries: [{key, text}] }`；汇总 / 挡码 / 排序全在 core 的纯函数里。

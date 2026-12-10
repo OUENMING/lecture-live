@@ -72,7 +72,7 @@ function callByName(p: PromptBuilder, name: string, a: readonly unknown[]): unkn
 		case 'build_request':
 			return p.final(String(a[0]), a[1] as string[], a[2] as never);
 		case 'build_draft_request':
-			return p.draft(String(a[0]), a[1] as string[], a[2] as never);
+			return p.draft(String(a[0]), a[1] as string[], a[2] as never, a[3] as string | undefined);
 		case 'draft_begin':
 			return p.draftBegin(Number(a[0]), String(a[1]));
 		case 'draft_accept':

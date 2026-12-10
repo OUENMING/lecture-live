@@ -88,6 +88,24 @@ class RouterHint(unittest.TestCase):
         self.assertEqual(self._router(Ok()).hint(["a"]), "一句话")
 
 
+class RouterDraftBias(unittest.TestCase):
+    """偏置重译（2026-12-10）：main 的草稿 lambda 会带 prev_zh 调 `EngineRouter.translate_draft`，
+    Router 必须收下并原样转给云端 —— 漏了就是每次同句重译都 TypeError、被吞成空串（草稿静默消失）。"""
+
+    def test_prev_zh_forwarded_and_absent_keeps_old_call(self):
+        seen = []
+
+        class Cloud:
+            def translate_draft(self, en, on_zh=None, context=None, **kw):
+                seen.append(kw)
+                return "译"
+
+        r = main_mod.EngineRouter(Cloud(), "cloud")
+        self.assertEqual(r.translate_draft("a b", None, context=[], prev_zh="上一版"), "译")
+        self.assertEqual(r.translate_draft("a b", None, context=[]), "译")
+        self.assertEqual(seen, [{"prev_zh": "上一版"}, {}], "无 prev_zh 时仍走三参老调用")
+
+
 class OverlayHint(unittest.TestCase):
     def _overlay(self, **kw):
         try:

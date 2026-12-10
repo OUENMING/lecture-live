@@ -295,7 +295,7 @@ def t_no_term_lost():
             assert t in u, f"chunk={chunk} 丢了术语 {t}"
 
 
-def _capture_draft_msgs(tr, en, context=None):
+def _capture_draft_msgs(tr, en, context=None, prev_zh=None):
     got = {}
 
     def fake(messages, max_tokens):
@@ -303,7 +303,7 @@ def _capture_draft_msgs(tr, en, context=None):
         return iter(["中"])
 
     tr._stream_chat = fake
-    tr.translate_draft(en, None, context)
+    tr.translate_draft(en, None, context, prev_zh)
     return got["m"]
 
 
@@ -343,6 +343,65 @@ def t_draft_ctx_on_order():
         assert "do not translate" in u.lower() and "mid-sentence" in u.lower(), u
         bare = CT.CloudTranslator("k", "m")
         assert _capture_draft_msgs(bare, "hello")[1]["content"] == "hello"
+    finally:
+        os.environ.pop("CLASSLIVE_DRAFT_CONTEXT", None)
+
+
+# ---------------------------------------------------------------- 偏置重译（2026-12-10，A/B 4）
+BIAS = ("Previous draft translation of this same sentence (reuse its wording where it is still correct; "
+        "change only what the new English requires, and append the rest):\n")
+HEAD = "Current speech (may stop mid-sentence; translate only what is there):\n"
+
+
+@case("⭐ 偏置重译：prev_zh 插在 Current speech 那段之前，措辞一字不改（实验脚本 call_b 的原文）")
+def t_draft_bias_position_and_wording():
+    import os
+    os.environ.pop("CLASSLIVE_DRAFT_CONTEXT", None)
+    try:
+        m = _capture_draft_msgs(_ct(0), "the price of", context=["prev sentence."], prev_zh="价格")
+        u = m[1]["content"]
+        want = BIAS + "价格" + "\n\n" + HEAD + "the price of"
+        assert want in u, f"偏置段不在 Current speech 之前：{u!r}"
+        assert u.index(want) > u.index("prev sentence."), "该在上一句（含译名段）之后、本句之前"
+    finally:
+        os.environ.pop("CLASSLIVE_DRAFT_CONTEXT", None)
+
+
+@case("⭐ 偏置重译：三样皆空时 prev_zh 兑换成「偏置段 + Current speech」两段，一字不多")
+def t_draft_bias_bare_layout():
+    import os
+    import cloud_translator as CT
+    os.environ.pop("CLASSLIVE_DRAFT_CONTEXT", None)
+    try:
+        bare = CT.CloudTranslator("k", "m")
+        u = _capture_draft_msgs(bare, "hello", prev_zh="你好")[1]["content"]
+        assert u == BIAS + "你好" + "\n\n" + HEAD + "hello", f"空配置下的偏置消息被改了：{u!r}"
+    finally:
+        os.environ.pop("CLASSLIVE_DRAFT_CONTEXT", None)
+
+
+@case("⭐⭐ 偏置重译：不带 prev_zh（None / 空串）时 user 消息与老版逐字相同")
+def t_draft_no_prev_identical():
+    import os
+    os.environ.pop("CLASSLIVE_DRAFT_CONTEXT", None)
+    try:
+        tr = _ct(0)
+        old = _capture_draft_msgs(tr, "the price of", context=["prev sentence."])[1]["content"]
+        again = _capture_draft_msgs(tr, "the price of", context=["prev sentence."], prev_zh=None)[1]["content"]
+        empty = _capture_draft_msgs(tr, "the price of", context=["prev sentence."], prev_zh="")[1]["content"]
+        assert again == old and empty == old, f"不带 prev_zh 却改了消息：{again!r} / {empty!r}"
+        assert BIAS not in old, "没带上一版却出现了偏置段"
+    finally:
+        os.environ.pop("CLASSLIVE_DRAFT_CONTEXT", None)
+
+
+@case("⭐ 偏置重译：CLASSLIVE_DRAFT_CONTEXT=0 只关上下文段，偏置段独立照插（自定口径，锁住）")
+def t_draft_bias_ctx_off():
+    import os
+    os.environ["CLASSLIVE_DRAFT_CONTEXT"] = "0"
+    try:
+        u = _capture_draft_msgs(_ct(0), "the price of", prev_zh="价格")[1]["content"]
+        assert u == BIAS + "价格" + "\n\n" + HEAD + "the price of", f"ctx 关时偏置消息不对：{u!r}"
     finally:
         os.environ.pop("CLASSLIVE_DRAFT_CONTEXT", None)
 

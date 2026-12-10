@@ -116,6 +116,8 @@ interface DraftJob {
 	gen: number;
 	en: string;
 	ctl: AbortController;
+	/** 本句上一版显示的中文（偏置重译，2026-12-10）；空 = 不带 */
+	prevZh: string;
 }
 
 /** 软失败（回显 / 空包 / 4xx / 提示词拼装失败）最多试几次（桌面：`fix_and_translate_stream` 失败由调用方兜底；这里多给一次重试）。 */
@@ -321,7 +323,9 @@ export class Translator {
 		}
 		// 只译最新一条：在途的旧请求一律取消
 		this.#cancelDraft();
-		const job: DraftJob = { seq: b.seq, seg, gen: b.gen, en, ctl: new AbortController() };
+		// ⭐ 偏置重译：此刻屏上的草稿中文就是本句上一版 —— clear 为真时上面已经清空（新句不带），
+		//    所以这里非空 = 判据说过「同一句接着长」；上一版没译出来也是空串，同样不带。
+		const job: DraftJob = { seq: b.seq, seg, gen: b.gen, en, ctl: new AbortController(), prevZh: this.#draftZh };
 		this.#draft = job;
 		void this.#runDraft(job);
 	}
@@ -382,7 +386,7 @@ export class Translator {
 				...(e !== undefined ? errOf(e) : {})
 			});
 		try {
-			prompt = await this.#deps.prompt.draft(job.en, ctx, this.#deps.cfg);
+			prompt = await this.#deps.prompt.draft(job.en, ctx, this.#deps.cfg, job.prevZh);
 		} catch (e) {
 			done('prompt', e);
 			return; // 拼请求失败不值得打扰用户：草稿是锦上添花

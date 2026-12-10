@@ -47,6 +47,15 @@ DRAFT_SYSTEM_CLOUD = ("You are a real-time subtitle translator. "
                       "Translate the user's English speech into Chinese. "
                       "Output ONLY the Chinese translation, no labels, no explanation.")
 
+#: 草稿 user 消息里本句那段的抬头（`_draft_user` 与 ctx 关掉时的偏置兜底共用；冻结布局测试钉着）。
+DRAFT_CURRENT_HEAD = "Current speech (may stop mid-sentence; translate only what is there):\n"
+#: ⭐ 偏置重译（2026-12-10 Owen 定上线，A/B 4）：同一句的草稿重译时，user 消息里带上上一版
+#: 草稿译文，让云端沿用措辞、只改新英文要求改的。措辞与 A/B 实验脚本
+#: `lecture-live 仓库 docs/design/redesign-20261208/ab/biased_class_ab.py` 的 `BIAS` 一字不改 ——
+#: 实验测的就是这段话，改一个字结论就作废。插在 `DRAFT_CURRENT_HEAD` 那段之前。
+DRAFT_BIAS_HEAD = ("Previous draft translation of this same sentence (reuse its wording where it is still correct; "
+                   "change only what the new English requires, and append the rest):\n")
+
 # 只矫正、不翻译。同样用英文 prompt(与 SYSTEM_PROMPT_CLOUD 同理由: 首字更快)。
 FIX_SYSTEM_CLOUD = """You are an ASR transcript corrector for university lectures.
 The user gives one utterance of English lecture speech transcribed by ASR, the course title,
@@ -577,11 +586,18 @@ class CloudTranslator:
             parser.feed(delta)
         return parser.result(en)
 
-    def translate_draft(self, en: str, on_zh=None, context: list[str] | None = None) -> str:
+    def translate_draft(self, en: str, on_zh=None, context: list[str] | None = None,
+                        prev_zh: str | None = None) -> str:
         # 默认开（2026-10-11 Owen 看过 40 条对比后定：例 "perfect competition" 不再译成「完美的比赛」）。
-        # `CLASSLIVE_DRAFT_CONTEXT=0` 关：关时消息与老版逐字相同。
+        # `CLASSLIVE_DRAFT_CONTEXT=0` 关掉的只是上下文那几段：无 prev_zh 时消息与老版逐字相同；
+        # prev_zh（偏置重译）独立于这条开关 —— 它不是上下文，是本句自己的上一版。
         use_ctx = os.environ.get("CLASSLIVE_DRAFT_CONTEXT", "1") != "0"
-        user = self._draft_user(en, context or []) if use_ctx else en
+        if use_ctx:
+            user = self._draft_user(en, context or [], prev_zh or "")
+        elif prev_zh:
+            user = DRAFT_BIAS_HEAD + prev_zh + "\n\n" + DRAFT_CURRENT_HEAD + en
+        else:
+            user = en
         msgs = [{"role": "system", "content": DRAFT_SYSTEM_CLOUD},
                 {"role": "user", "content": user}]
         buf = []
@@ -592,10 +608,12 @@ class CloudTranslator:
             on_zh(text)
         return text
 
-    def _draft_user(self, en: str, context: list[str]) -> str:
-        """草稿的 user 消息: 稳定内容在前(领域 → 课程术语), 随句变的在后(上一句 → 本句) ——
+    def _draft_user(self, en: str, context: list[str], prev_zh: str = "") -> str:
+        """草稿的 user 消息: 稳定内容在前(领域 → 课程术语), 随句变的在后(上一句 → 上一版译文 → 本句) ——
         前缀缓存只认从头逐字相同的那段。三样都没有时返回 `en` 原文(与旧行为逐字相同)。
-        ⭐ #4 B2：译名段随句变 → 放在上一句之后、本句之前；无命中 → 不加。"""
+        ⭐ #4 B2：译名段随句变 → 放在上一句之后、本句之前；无命中 → 不加。
+        ⭐ 偏置重译（2026-12-10）：`prev_zh` 非空 = 同一句上一版草稿译文（屏上正显示的那版），
+           插在 Current speech 之前（`DRAFT_BIAS_HEAD` 措辞见该常量的注释，一字不改）。"""
         parts = []
         dom = domain_block(self._domain).strip()
         if dom:
@@ -608,9 +626,11 @@ class CloudTranslator:
         zh = term_zh_block(en, self._term_zh).strip()
         if zh:
             parts.append(zh)
+        if prev_zh:
+            parts.append(DRAFT_BIAS_HEAD + prev_zh)
         if not parts:
             return en
-        parts.append(f"Current speech (may stop mid-sentence; translate only what is there):\n{en}")
+        parts.append(DRAFT_CURRENT_HEAD + en)
         return "\n\n".join(parts)
 
 

@@ -287,6 +287,55 @@ test('草稿：只译最新一条，在途的旧请求被取消（旧的译文�
 	assert.deepEqual(drafts.filter((d) => d !== ''), ['第二份草稿的译文'], '只有最新的那份上屏');
 });
 
+test('偏置重译：同句第二版草稿的请求带上第一版的中文，措辞与桌面一字不改', async () => {
+	const p = await prompt();
+	const ff = fakeFetch([{ sse: sseText(['第一版中文']) }, { sse: sseText(['第一版中文又长了']) }]);
+	const drafts: string[] = [];
+	const tr = new Translator({
+		prompt: p,
+		endpoint: () => ({ url: 'https://example.test/v1/chat/completions', headers: {} }),
+		chat: (opts) => streamChat({ ...opts, fetch: ff.fetch }),
+		onFinal: () => {},
+		onDraft: (ev) => drafts.push(ev.zh)
+	});
+	tr.draft(1, 'The midterm covers');
+	await new Promise<void>((r) => setTimeout(r, 60));
+	tr.draft(1, 'The midterm covers chapters one to three');
+	await new Promise<void>((r) => setTimeout(r, 120));
+
+	assert.equal(ff.calls.length, 2);
+	const first = ff.calls[0].body.messages[1].content as string;
+	const second = ff.calls[1].body.messages[1].content as string;
+	assert.ok(!first.includes('Previous draft translation'), '首版不该带偏置段');
+	const head =
+		'Previous draft translation of this same sentence (reuse its wording where it is still correct; ' +
+		'change only what the new English requires, and append the rest):\n';
+	assert.ok(second.includes(head + '第一版中文'), '第二版该带上一版中文（措辞一字不改）');
+	assert.ok(
+		second.indexOf(head + '第一版中文') < second.indexOf('Current speech'),
+		'偏置段该在 Current speech 之前'
+	);
+	assert.deepEqual(drafts, ['第一版中文', '第一版中文又长了']);
+});
+
+test('偏置重译：换句（判据判 clear）不带上一版', async () => {
+	const p = await prompt();
+	const ff = fakeFetch([{ sse: sseText(['第一版中文']) }, { sse: sseText(['新句的中文']) }]);
+	const tr = new Translator({
+		prompt: p,
+		endpoint: () => ({ url: 'https://example.test/v1/chat/completions', headers: {} }),
+		chat: (opts) => streamChat({ ...opts, fetch: ff.fetch }),
+		onFinal: () => {},
+		onDraft: () => {}
+	});
+	tr.draft(1, 'The midterm covers');
+	await new Promise<void>((r) => setTimeout(r, 60));
+	tr.draft(1, 'A completely different sentence begins'); // 文本不接着长 → clear → 不带
+	await new Promise<void>((r) => setTimeout(r, 120));
+	const second = ff.calls[1].body.messages[1].content as string;
+	assert.ok(!second.includes('Previous draft translation'), '换句后不该带上一版');
+});
+
 test('草稿：这段定稿后，在途的草稿译文不许再贴回来', async () => {
 	const p = await prompt();
 	const ff = fakeFetch([{ sse: sseText(['晚到的草稿译文']) }]);

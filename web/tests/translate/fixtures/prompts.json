@@ -5,6 +5,7 @@
    "en": "The midterm covers chapters one to three.",
    "context": [],
    "cfg": {},
+   "prev_zh": "",
    "final": {
     "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
     "user": "Course terms:\n(none)\n\nRecent context (already corrected):\n(none)\n\nExtra terms possibly relevant to this utterance:\n(none)\n\nASR utterance:\nThe midterm covers chapters one to three.\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
@@ -33,6 +34,7 @@
     ],
     "term_zh": {}
    },
+   "prev_zh": "",
    "final": {
     "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
     "user": "Course: Introduction to Economics\nCourse terms:\nBrightspace\ntutorial\nutility\n\nRecent context (already corrected):\n(none)\n\nExtra terms possibly relevant to this utterance:\nmidterm\n\nASR utterance:\nThe midterm covers chapters one to three.\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
@@ -56,6 +58,7 @@
     "ctx_chunk": 0,
     "max_context": 1
    },
+   "prev_zh": "",
    "final": {
     "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
     "user": "Course terms:\n(无特定术语)\n\nRecent context (already corrected):\n(none)\n\nTerm translations for this utterance (prefer these Chinese renderings):\nmidterm — 期中考试\n\nASR utterance:\nThe midterm covers chapters one to three.\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
@@ -72,6 +75,7 @@
     "Today we start with supply."
    ],
    "cfg": {},
+   "prev_zh": "",
    "final": {
     "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
     "user": "Course terms:\n(none)\n\nRecent context (already corrected):\n- Hello everyone.\n- Today we start with supply.\n\nExtra terms possibly relevant to this utterance:\n(none)\n\nASR utterance:\nThe midterm covers chapters one to three.\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
@@ -103,6 +107,7 @@
     ],
     "term_zh": {}
    },
+   "prev_zh": "",
    "final": {
     "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
     "user": "Course: Introduction to Economics\nCourse terms:\nBrightspace\ntutorial\nutility\n\nRecent context (already corrected):\n- Hello everyone.\n- Today we start with supply.\n\nExtra terms possibly relevant to this utterance:\nmidterm\n\nASR utterance:\nThe midterm covers chapters one to three.\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
@@ -129,6 +134,7 @@
     "ctx_chunk": 0,
     "max_context": 1
    },
+   "prev_zh": "",
    "final": {
     "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
     "user": "Course terms:\n(无特定术语)\n\nRecent context (already corrected):\n- Today we start with supply.\n\nTerm translations for this utterance (prefer these Chinese renderings):\nmidterm — 期中考试\n\nASR utterance:\nThe midterm covers chapters one to three.\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
@@ -144,6 +150,7 @@
     "It is a solid at room temperature."
    ],
    "cfg": {},
+   "prev_zh": "",
    "final": {
     "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
     "user": "Course terms:\n(none)\n\nRecent context (already corrected):\n- It is a solid at room temperature.\n\nExtra terms possibly relevant to this utterance:\n(none)\n\nASR utterance:\nwe're max chocolate properties\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
@@ -174,6 +181,7 @@
     ],
     "term_zh": {}
    },
+   "prev_zh": "",
    "final": {
     "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
     "user": "Course: Introduction to Economics\nCourse terms:\nBrightspace\ntutorial\nutility\n\nRecent context (already corrected):\n- It is a solid at room temperature.\n\nExtra terms possibly relevant to this utterance:\n(none)\n\nASR utterance:\nwe're max chocolate properties\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
@@ -199,6 +207,7 @@
     "ctx_chunk": 0,
     "max_context": 1
    },
+   "prev_zh": "",
    "final": {
     "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
     "user": "Course terms:\n(无特定术语)\n\nRecent context (already corrected):\n- It is a solid at room temperature.\n\nASR utterance:\nwe're max chocolate properties\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
@@ -206,6 +215,146 @@
    "draft": {
     "system": "You are a real-time subtitle translator. Translate the user's English speech into Chinese. Output ONLY the Chinese translation, no labels, no explanation.",
     "user": "Previous sentence (context only, do not translate):\nIt is a solid at room temperature.\n\nCurrent speech (may stop mid-sentence; translate only what is there):\nwe're max chocolate properties"
+   }
+  },
+  {
+   "en": "The midterm covers chapters one to three",
+   "context": [
+    "Hello everyone."
+   ],
+   "cfg": {},
+   "prev_zh": "期中考试涵盖第一章到第三章",
+   "final": {
+    "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
+    "user": "Course terms:\n(none)\n\nRecent context (already corrected):\n- Hello everyone.\n\nExtra terms possibly relevant to this utterance:\n(none)\n\nASR utterance:\nThe midterm covers chapters one to three\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
+   },
+   "draft": {
+    "system": "You are a real-time subtitle translator. Translate the user's English speech into Chinese. Output ONLY the Chinese translation, no labels, no explanation.",
+    "user": "Previous sentence (context only, do not translate):\nHello everyone.\n\nPrevious draft translation of this same sentence (reuse its wording where it is still correct; change only what the new English requires, and append the rest):\n期中考试涵盖第一章到第三章\n\nCurrent speech (may stop mid-sentence; translate only what is there):\nThe midterm covers chapters one to three"
+   }
+  },
+  {
+   "en": "The midterm covers chapters one to three",
+   "context": [
+    "Hello everyone."
+   ],
+   "cfg": {
+    "domain": "Introduction to Economics",
+    "terms": [
+     "midterm",
+     "supply",
+     "demand"
+    ],
+    "core": [
+     "Brightspace",
+     "tutorial"
+    ],
+    "always": [
+     "utility"
+    ],
+    "term_zh": {}
+   },
+   "prev_zh": "期中考试涵盖第一章到第三章",
+   "final": {
+    "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
+    "user": "Course: Introduction to Economics\nCourse terms:\nBrightspace\ntutorial\nutility\n\nRecent context (already corrected):\n- Hello everyone.\n\nExtra terms possibly relevant to this utterance:\nmidterm\n\nASR utterance:\nThe midterm covers chapters one to three\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
+   },
+   "draft": {
+    "system": "You are a real-time subtitle translator. Translate the user's English speech into Chinese. Output ONLY the Chinese translation, no labels, no explanation.",
+    "user": "Course: Introduction to Economics\n\nCourse terms: utility\n\nPrevious sentence (context only, do not translate):\nHello everyone.\n\nPrevious draft translation of this same sentence (reuse its wording where it is still correct; change only what the new English requires, and append the rest):\n期中考试涵盖第一章到第三章\n\nCurrent speech (may stop mid-sentence; translate only what is there):\nThe midterm covers chapters one to three"
+   }
+  },
+  {
+   "en": "The midterm covers chapters one to three",
+   "context": [
+    "Hello everyone."
+   ],
+   "cfg": {
+    "domain": "",
+    "terms": [],
+    "core": [],
+    "always": [],
+    "term_zh": {
+     "midterm": "期中考试"
+    },
+    "ctx_chunk": 0,
+    "max_context": 1
+   },
+   "prev_zh": "期中考试涵盖第一章到第三章",
+   "final": {
+    "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
+    "user": "Course terms:\n(无特定术语)\n\nRecent context (already corrected):\n- Hello everyone.\n\nTerm translations for this utterance (prefer these Chinese renderings):\nmidterm — 期中考试\n\nASR utterance:\nThe midterm covers chapters one to three\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
+   },
+   "draft": {
+    "system": "You are a real-time subtitle translator. Translate the user's English speech into Chinese. Output ONLY the Chinese translation, no labels, no explanation.",
+    "user": "Previous sentence (context only, do not translate):\nHello everyone.\n\nTerm translations for this utterance (prefer these Chinese renderings):\nmidterm — 期中考试\n\nPrevious draft translation of this same sentence (reuse its wording where it is still correct; change only what the new English requires, and append the rest):\n期中考试涵盖第一章到第三章\n\nCurrent speech (may stop mid-sentence; translate only what is there):\nThe midterm covers chapters one to three"
+   }
+  },
+  {
+   "en": "we're max chocolate properties again",
+   "context": [],
+   "cfg": {},
+   "prev_zh": "我们在讨论宏观性质",
+   "final": {
+    "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
+    "user": "Course terms:\n(none)\n\nRecent context (already corrected):\n(none)\n\nExtra terms possibly relevant to this utterance:\n(none)\n\nASR utterance:\nwe're max chocolate properties again\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
+   },
+   "draft": {
+    "system": "You are a real-time subtitle translator. Translate the user's English speech into Chinese. Output ONLY the Chinese translation, no labels, no explanation.",
+    "user": "Previous draft translation of this same sentence (reuse its wording where it is still correct; change only what the new English requires, and append the rest):\n我们在讨论宏观性质\n\nCurrent speech (may stop mid-sentence; translate only what is there):\nwe're max chocolate properties again"
+   }
+  },
+  {
+   "en": "we're max chocolate properties again",
+   "context": [],
+   "cfg": {
+    "domain": "Introduction to Economics",
+    "terms": [
+     "midterm",
+     "supply",
+     "demand"
+    ],
+    "core": [
+     "Brightspace",
+     "tutorial"
+    ],
+    "always": [
+     "utility"
+    ],
+    "term_zh": {}
+   },
+   "prev_zh": "我们在讨论宏观性质",
+   "final": {
+    "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
+    "user": "Course: Introduction to Economics\nCourse terms:\nBrightspace\ntutorial\nutility\n\nRecent context (already corrected):\n(none)\n\nExtra terms possibly relevant to this utterance:\n(none)\n\nASR utterance:\nwe're max chocolate properties again\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
+   },
+   "draft": {
+    "system": "You are a real-time subtitle translator. Translate the user's English speech into Chinese. Output ONLY the Chinese translation, no labels, no explanation.",
+    "user": "Course: Introduction to Economics\n\nCourse terms: utility\n\nPrevious draft translation of this same sentence (reuse its wording where it is still correct; change only what the new English requires, and append the rest):\n我们在讨论宏观性质\n\nCurrent speech (may stop mid-sentence; translate only what is there):\nwe're max chocolate properties again"
+   }
+  },
+  {
+   "en": "we're max chocolate properties again",
+   "context": [],
+   "cfg": {
+    "domain": "",
+    "terms": [],
+    "core": [],
+    "always": [],
+    "term_zh": {
+     "midterm": "期中考试"
+    },
+    "ctx_chunk": 0,
+    "max_context": 1
+   },
+   "prev_zh": "我们在讨论宏观性质",
+   "final": {
+    "system": "You are a simultaneous interpreter for university lectures.\nThe user gives one utterance of English lecture speech (already transcribed by ASR),\nthe course title, the course terminology, and recent context.\n\nOutput exactly two lines and nothing else:\nZH: <fluent, accurate Chinese translation OF THE CORRECTED SENTENCE>\nEN: <the same sentence with ASR mishearings fixed>\n\nRules:\n1) Silently fix mishearings FIRST, then translate the fixed reading. If you change a word\n   on the EN line, the ZH line must reflect the fix — never translate an uncorrected\n   garble literally.\n2) Fix only clear ASR mishearings (homophones, missing words, proper nouns, technical\n   terms). When a word is close in sound to a course term, it is almost certainly a\n   mishearing — use the term. Examples:\n   \"we're max chocolate properties\" -> \"we're macroscopic properties\";\n   \"how we measure the stalcy\" -> \"how we measure the statistics\";\n   \"average on the lacker level\" -> \"average on the lattice level\".\n3) Keep wording that is already correct and not close to any term exactly as-is.\n   Do NOT rewrite, polish, reorder or summarise it (guard against over-correction).\n4) Render technical terms the way Chinese textbooks do.\n5) If the input is just a list of terms or syllabus keywords, translate them word by word;\n   never output a summary heading like \"课程术语\" or \"翻译\". ",
+    "user": "Course terms:\n(无特定术语)\n\nRecent context (already corrected):\n(none)\n\nASR utterance:\nwe're max chocolate properties again\n\nNow translate the ASR utterance above into Chinese and output exactly:\nZH: <Chinese translation of the CORRECTED sentence>\nEN: <same utterance with ASR mishearings fixed>\nDo not repeat the course-terms list. No headings."
+   },
+   "draft": {
+    "system": "You are a real-time subtitle translator. Translate the user's English speech into Chinese. Output ONLY the Chinese translation, no labels, no explanation.",
+    "user": "Previous draft translation of this same sentence (reuse its wording where it is still correct; change only what the new English requires, and append the rest):\n我们在讨论宏观性质\n\nCurrent speech (may stop mid-sentence; translate only what is there):\nwe're max chocolate properties again"
    }
   }
  ]

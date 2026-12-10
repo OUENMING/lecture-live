@@ -20,11 +20,31 @@ TAIL = (
     "EN: <same utterance with ASR mishearings fixed>\n"
     "Do not repeat the course-terms list. No headings."
 )
+# 偏置重译（2026-12-10）：同一句草稿重译带上上一版译文。这两段与桌面逐字相同 ——
+# 桌面拼装层 `cloud_translator.DRAFT_BIAS_HEAD / DRAFT_CURRENT_HEAD`（本仓库）与网页拼装层
+# `rt.py` 各自有一份（prompt_core 纯函数层不带这段），fixture 在这里照抄一份，
+# 与 TAIL 同一待遇：tests/translate/prompt.test.ts 拿它钉 rt.py 的输出。
+BIAS = ("Previous draft translation of this same sentence (reuse its wording where it is still correct; "
+        "change only what the new English requires, and append the rest):\n")
+CURRENT = "Current speech (may stop mid-sentence; translate only what is there):\n"
+
+
+def _draft_bias(user: str, en: str, prev_zh: str) -> str:
+    if CURRENT in user:
+        head, cur = user.split(CURRENT, 1)
+        return head + BIAS + prev_zh + "\n\n" + CURRENT + cur
+    return BIAS + prev_zh + "\n\n" + CURRENT + en
+
 
 CASES = [
     {"en": "The midterm covers chapters one to three.", "context": []},
     {"en": "The midterm covers chapters one to three.", "context": ["Hello everyone.", "Today we start with supply."]},
     {"en": "we're max chocolate properties", "context": ["It is a solid at room temperature."]},
+    # 偏置重译：同一句的第二版草稿，屏上已有上一版中文。两条各盖一个分支：
+    # 有上下文/译名段（消息里已有 Current speech 抬头）与三样皆空（消息 = 原文，补齐两段）。
+    {"en": "The midterm covers chapters one to three", "context": ["Hello everyone."],
+     "prev_zh": "期中考试涵盖第一章到第三章"},
+    {"en": "we're max chocolate properties again", "context": [], "prev_zh": "我们在讨论宏观性质"},
 ]
 
 
@@ -53,8 +73,12 @@ def main() -> int:
                 max_context=max_context, zh=True)
             draft = pc.draft_user(cfg.get("domain", ""), cfg.get("always", []),
                                   cfg.get("term_zh", {}), c["en"], c["context"])
+            prev_zh = c.get("prev_zh", "")
+            if prev_zh:
+                draft = _draft_bias(draft, c["en"], prev_zh)
             cases.append({
                 "en": c["en"], "context": c["context"], "cfg": cfg,
+                "prev_zh": prev_zh,
                 "final": {"system": pc.SYSTEM_PROMPT_CLOUD, "user": user},
                 "draft": {"system": pc.DRAFT_SYSTEM_CLOUD, "user": draft},
             })

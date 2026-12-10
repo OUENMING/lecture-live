@@ -231,7 +231,8 @@ class DraftView:
 class DraftTranslator:
     """只留最新一条待译草稿(maxsize=1, 新的顶掉旧的), 后台线程逐条译。
 
-    translate(text, on_zh, context)  译一条; 流式回调 on_zh(部分中文)
+    translate(text, on_zh, context[, prev_zh])  译一条; 流式回调 on_zh(部分中文);
+                  同句重译时第 4 个参数带上一版显示的中文（偏置重译，空则不传 → 老签名不受影响）
     output(seq, seg, zh)             译文送出去(主线程那头的队列)
     mode_ok()                        翻译模式是否开着
     should_yield()                   本地引擎且定稿在排队/在跑 -> 让开(不和定稿抢 MLX 锁)
@@ -249,6 +250,12 @@ class DraftTranslator:
         self._q: queue.Queue = queue.Queue(maxsize=1)
         self._lock = {"seg": None, "en": "", "zh": "", "last": ""}   # 本段已封口的英文 / 锁住的中文 / 最后一句
         self._gen: int | None = None                     # 当前句子代次；变了就作废封口锁
+        #: ⭐ 偏置重译（2026-12-10）：本句上一版**送翻**的英文 / 屏上正显示的那版中文。
+        #: 同一句接着长时把它带给云端沿用措辞（`translate` 的第 4 个可选参数）；
+        #: 换句 / clear（代次变）/ 中文为空 / 英文没接着长 → 都不带。
+        #: ⚠️ 记的是「本句自己的那截」：封口锁住的前几句不在内（那几段由 lk["zh"] 拼，不重译）。
+        self._prev_en = ""
+        self._prev_zh = ""
         self._pool = ThreadPoolExecutor(max_workers=1)    # 新封口那句与尾巴并发时，封口句走这条
         self._stopped = False
         #: 被 `clip_tail` 裁过的送翻序号（复盘用：`live.jsonl` 的 draft_zh 带 `clipped`）。只留最近一小撮，防无限涨。
@@ -338,37 +345,72 @@ class DraftTranslator:
         ⚠️ 新封口那句没译出来 → **不锁**，这一轮按整段译（宁可闪，不许漏）。
         ⚠️ 前文：封口句用"上一句已锁的英文"（段首那句用定稿前文），尾巴用"刚封口的那句" ——
            `translate_draft` 的前文槽就是「上一句」（`cloud_translator._draft_user`）。
+        ⭐ 偏置重译（2026-12-10）：刚封口那句 = 同一句的重译（上一版是它没说完时的草稿）→ 带上一版；
+           尾巴是**新句**的第一版 → 不带，详情见 `_bias_for`。
         """
         lk = self._lock
         if gen is not None and gen != self._gen:
-            # 新一代句子：上一句的封口锁不能拿来拼新句（同 seg 也一样）
+            # 新一代句子：上一句的封口锁不能拿来拼新句（同 seg 也一样）；上一版译文也一并作废
             self._gen = gen
             lk.update(seg=seg, en="", zh="", last="")
+            self._prev_en = self._prev_zh = ""
         if lk["seg"] != seg or not text.startswith(lk["en"]):
             lk.update(seg=seg, en="", zh="", last="")
         sealed = sealed_prefix(text)
         if len(sealed) > len(lk["en"]):
             new_en = sealed[len(lk["en"]):].strip()
             tail = self._clip(seq, text[len(sealed):].strip())   # 封口句整句译整句锁，只裁没说完的尾巴
-            f_new = self._pool.submit(self._once, new_en, [lk["last"]] if lk["last"] else self._context())
+            f_new = self._pool.submit(self._once, new_en, [lk["last"]] if lk["last"] else self._context(),
+                                      self._bias_for(new_en))
             zh_tail = self._once(tail, [new_en]) if tail else ""
             zh_new = f_new.result()
             if zh_new:
                 lk.update(en=sealed, zh=lk["zh"] + zh_new, last=new_en)
                 self._output(seq, seg, lk["zh"] + zh_tail)
+                # 没说完的新句从尾巴这版起算：上一版 = 这截尾巴的送翻英文与它显示的中文
+                self._prev_en, self._prev_zh = tail, zh_tail
                 return
             lk.update(en="", zh="", last="")
         if not lk["en"]:
-            self._translate(self._clip(seq, text), lambda d: self._output(seq, seg, d), self._context())
+            self._send(seq, seg, self._clip(seq, text), lambda d: self._output(seq, seg, d), self._context())
             return
         rest = self._clip(seq, text[len(lk["en"]):].strip())
         if not rest:
             self._output(seq, seg, lk["zh"])
             return
         zh = lk["zh"]
-        self._translate(rest, lambda d: self._output(seq, seg, zh + d), [lk["last"]])
+        self._send(seq, seg, rest, lambda d: self._output(seq, seg, zh + d), [lk["last"]])
 
-    def _once(self, en: str, context) -> str:
+    def _send(self, seq: int, seg: int, sent: str, out, context) -> None:
+        """发一次草稿翻译：同句接着长就带上上一版显示的中文（偏置重译），回调到了记下这版中文。
+
+        `sent` 是这次真送翻的那截英文（裁过尾巴的也算它）；`out` 收这句自己的那份中文
+        （封口锁住的前几句由调用方拼，不重译也不记）。不带偏置时只调三参 —— 老注入的
+        `translate` 老签名不会因空偏置而被打破。
+        """
+        bias = self._bias_for(sent)
+
+        def cb(d: str) -> None:
+            self._prev_en, self._prev_zh = sent, d
+            out(d)
+
+        if bias:
+            self._translate(sent, cb, context, bias)
+        else:
+            self._translate(sent, cb, context)
+
+    def _bias_for(self, sent_en: str) -> str:
+        """这句上一版显示的中文；换句 / clear / 为空 / 英文没接着长 → ""（不带）。
+
+        判「同一句」用现有的 `continues()`（判据复用，含词边界与 head 容差），比的是**送翻的**
+        英文（裁过尾巴的也是它）：上一版译文对应的正是上一版送翻的那截，对齐才沿得上；
+        尾巴窗口滑动那一轮英文开头对不上 → 不带，下一轮对齐了再带。
+        """
+        if self._prev_zh and continues(self._prev_en, sent_en):
+            return self._prev_zh
+        return ""
+
+    def _once(self, en: str, context, prev_zh: str = "") -> str:
         """译一条、只要最终那份中文（`translate` 的约定是走回调；云端只回调一次，本地也是）。
 
         ⚠️ **自己接住异常、返回空**：封口句和尾巴是并发的两次，一次抛了不许把另一次已经译好的连坐丢掉
@@ -376,8 +418,15 @@ class DraftTranslator:
            封口句空 = 这一轮不锁（下面整段重译那条路照旧会抛、由 `step` 计数）；尾巴空 = 只上锁住的那截。
         """
         got: list = []
+
+        def cb(d: str) -> None:
+            got.__setitem__(slice(None), [d])
+
         try:
-            self._translate(en, lambda d: got.__setitem__(slice(None), [d]), context)
+            if prev_zh:
+                self._translate(en, cb, context, prev_zh)
+            else:
+                self._translate(en, cb, context)
         except Exception:                                  # noqa: BLE001
             self.stats["errors"] += 1
             return ""

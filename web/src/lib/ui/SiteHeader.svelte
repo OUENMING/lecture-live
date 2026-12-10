@@ -62,6 +62,7 @@
 
 <style>
 	.top {
+		view-transition-name: site-header; /* 换页时顶栏原地不动，只有下面的内容换（layout.css） */
 		display: flex;
 		align-items: center;
 		justify-content: space-between;

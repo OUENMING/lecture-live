@@ -31,7 +31,7 @@
 
 	function close() {
 		if (rels[0]) markSeen(rels[0].ver);
-		rels = [];
+		// 不清空 rels：关掉的 <dialog> 留在 DOM 里（display:none，不占地方），退场动效才放得完
 		dlg?.close();
 	}
 	const tel = pageTracker();
@@ -146,29 +146,42 @@
 			-webkit-backdrop-filter: none;
 		}
 	}
-	/* 进场只说一件事「浮到最上面了」：从略小、略低处 200ms 落定（Linear 那类工具 100–200ms、不回弹） */
-	.wn[open] {
-		animation: rise var(--move) var(--ease) both;
+	/* 进出场用 transition 而不是 keyframes：中途关掉能从当前位置倒回去，不会跳回起点。
+	   进场 200ms 从略小略低处落定；退场 150ms 更快（走的东西别抢注意力）。都是 ease-out、不回弹。
+	   display / overlay 要跟着过渡（allow-discrete），否则一 close() 就瞬间消失、退场看不见 */
+	.wn,
+	.wn::backdrop {
+		opacity: 0;
+		transition-property: opacity, transform, display, overlay;
+		transition-duration: 150ms;
+		transition-timing-function: var(--ease);
+		transition-behavior: allow-discrete;
 	}
+	.wn {
+		transform: translateY(4px) scale(0.98);
+	}
+	.wn[open],
 	.wn[open]::backdrop {
-		animation: dim var(--move) var(--ease) both;
+		opacity: 1;
+		transition-duration: var(--move);
+	}
+	.wn[open] {
+		transform: none;
+	}
+	@starting-style {
+		.wn[open],
+		.wn[open]::backdrop {
+			opacity: 0;
+		}
+		.wn[open] {
+			transform: translateY(6px) scale(0.98);
+		}
 	}
 	/* 背后压暗再微微糊开：卡浮起来，首页的字退到后面 */
 	.wn::backdrop {
 		background: rgb(6 6 8 / 0.5);
 		-webkit-backdrop-filter: blur(4px);
 		backdrop-filter: blur(4px);
-	}
-	@keyframes rise {
-		from {
-			opacity: 0;
-			transform: translateY(6px) scale(0.98);
-		}
-	}
-	@keyframes dim {
-		from {
-			opacity: 0;
-		}
 	}
 	.card {
 		display: flex;
@@ -343,9 +356,9 @@
 		outline-offset: 2px;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.wn[open],
-		.wn[open]::backdrop {
-			animation: none;
+		.wn,
+		.wn[open] {
+			transform: none;
 		}
 		.go:hover svg {
 			transform: none;

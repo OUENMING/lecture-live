@@ -2519,11 +2519,16 @@ class TestSession:
         # ⭐ 报告内容：**唯一构建点**是 `report_payload`（课中那份临时快照也用它，
         #    见 `_snapshot_report`）。⚠️ 先把课中那个快照线程收干净 —— 它写的也是
         #    这个路径，别让"临时的"盖掉"正式的"。
+        self._finish_snapshots()
         # ⭐⭐ 2026-12-10：上课上传的账（`blocks.upload_live`）—— 段数 / 字节 /
         #    用时 / 平均速率。接上了就写（一场没发也是如实记零）。
+        # ⚠️ 2026-12-10 审查 #5：这行必须在 `_finish_snapshots()` **之后** —— 它是收尾里
+        #    唯一动 `self._extra` 的地方，快照线程可能正在 `report_payload(provisional=True)`
+        #    里遍历 `_extra` 的键，并发写有机会抛「dictionary changed size during
+        #    iteration」且被静默吞掉 → 课中那份临时报告静默消失。挪后即消掉，
+        #    仍在 `report_payload` 之前，语义不变。
         if getattr(self, "_live", None) is not None:
             self.note_block("upload_live", self.live_upload_summary())
-        self._finish_snapshots()
         report = self.report_payload(vad_report=vad_report, note_path=note_path)
         out = str(self.stem) + ".report.json"
         # ⚠️ 与快照线程**同一把锁**（见 `_finish_snapshots`）—— 正式的这份必须是

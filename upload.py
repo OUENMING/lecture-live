@@ -334,10 +334,16 @@ class UploadQueue:
                 have = list(it.get("files") or [])
                 new = [f for f in add if f not in have]
                 if new:
-                    it["files"] = have + new
+                    # ⭐ 2026-12-10 审查 #11：新并进来的**非音频**（report / 逐字稿 /
+                    #    诊断包）排在已有音频段**前面** —— pump 碰到第一个失败就整条
+                    #    break，音频在前时一段发不出去，报告与逐字稿这一轮全被跳过。
+                    it["files"] = ([f for f in new if not _is_audio_seg(f)] + have
+                                   + [f for f in new if _is_audio_seg(f)])
                     self._save()
                 return len(new)
-            self._items.append({"stem": str(stem), "key": key, "files": add,
+            self._items.append({"stem": str(stem), "key": key,
+                                "files": ([f for f in add if not _is_audio_seg(f)]
+                                          + [f for f in add if _is_audio_seg(f)]),
                                 "tries": 0, "next_at": 0.0, "created": self._now()})
             self._save()
             self._save_ledger(stem, key)
@@ -496,6 +502,11 @@ class UploadQueue:
                             pass
                 if not good:
                     ok = False
+                    # ⭐ 2026-12-10 审查 #10：**收摊中**（stop 已置位）失败的这一次不记退避 ——
+                    #    `make_due` 在这轮 pump 之前刚跑过，若在这里把 next_at 推 60 s，
+                    #    下课那条全速 pump 会因退避跳过本节（连 report / 逐字稿一起跳过）。
+                    if stop is not None and stop():
+                        stopped = True               # 收摊中失败：不算败、不动 next_at
                     break                                     # 这条先放下，下次从缺的那个接着
                 with self._lock:                              # ⚠️ 立刻落盘 —— 传到一半被杀才接得上
                     if it in self._items:
@@ -534,6 +545,15 @@ class UploadQueue:
     def items(self) -> list:
         """只读快照（判据用）。⚠️ 别再往里写。"""
         return [dict(i) for i in self._items]
+
+
+def _is_audio_seg(name: str) -> bool:
+    """是不是一段课堂录音（`<stem>.NNN.opus` / `.NNN.wav`，与 `_remote_name` 同口径）。
+
+    收尾 `add_files` 合并时靠它把**非音频**（report / 逐字稿 / 诊断包）排到音频段
+    **前面** —— 弱网下一段音频发不出去，报告这一轮也还能先上去（审查 #11）。
+    """
+    return bool(re.search(r"\.\d{3}\.(opus|wav)$", pathlib.Path(name).name))
 
 
 def _remote_name(local: pathlib.Path) -> str:
@@ -847,7 +867,10 @@ def make_http_send(base_url: str, token: str, *, timeout: float = 60.0,
         except Exception:                                         # noqa: BLE001
             return False
         aborted = [False]
-        t0 = time.monotonic()
+        # ⚠️ 2026-12-10 审查 #9：基准要等**真正开始吐第一块**再取（生成器内惰性初始化）。
+        #    httpx 是先建连（DNS / TCP / TLS）再迭代 content；t0 取早了的话整段握手
+        #    耗时都被算进「累计落后」—— 弱网下第一块就被误判堵塞止损（aborted）。
+        t0: list[float | None] = [None]
 
         def gen():
             sent = 0
@@ -856,7 +879,9 @@ def make_http_send(base_url: str, token: str, *, timeout: float = 60.0,
                     blk = f.read(LIVE_UPLOAD_CHUNK_B)
                     if not blk:
                         return
-                    due = t0 + sent / rate
+                    if t0[0] is None:
+                        t0[0] = time.monotonic()          # 第一块开始吐才取基准
+                    due = t0[0] + sent / rate
                     now_ = time.monotonic()
                     if now_ < due:
                         time.sleep(due - now_)                   # 控节奏：匀速吐小块
@@ -864,7 +889,7 @@ def make_http_send(base_url: str, token: str, *, timeout: float = 60.0,
                     sent += len(blk)
                     # ⭐ 堵塞止损：`yield` 回来得越晚 = 对面消费得越慢（慢读 / 网络堵）。
                     #    「累计落后」= 实际时刻 − 按速率该到的时刻；超过阈值就别等了。
-                    if time.monotonic() - (t0 + sent / rate) > stall_lag_s:
+                    if time.monotonic() - (t0[0] + sent / rate) > stall_lag_s:
                         aborted[0] = True
                         raise RuntimeError("upload stall: 对面太慢，止损放弃这次发送")
 
@@ -996,15 +1021,25 @@ class LiveUploader:
 
     def sent_local_paths(self) -> set:
         """上课中**已传成**的本地文件路径 —— 收尾的 `upload_files` 别再列它们
-        （重复传 = 一段 2.7 MB 白传，判据 T-U7 钉着）。"""
+        （重复传 = 一段 2.7 MB 白传，判据 T-U7 钉着）。
+        ⚠️ 只认**本节**的记录（`key` 前缀，审查 #3/#4）—— 顺带补旧条目那几次发送
+           不算（路径本来不重合，过滤只是同一口径）。"""
         with self._mu:
-            return {r["local"] for r in self.records if r["ok"] and not r["aborted"]}
+            _p = self._key + "/"
+            return {r["local"] for r in self.records
+                    if r["ok"] and not r["aborted"]
+                    and str(r.get("key") or "").startswith(_p)}
 
     def summary(self) -> dict:
         """`blocks.upload_live` 的内容。⚠️ 只写计数 / 字节 / 用时 / 速率 ——
-        `local` / `key` 不进报告（文件名本来就不进上传 key；`key` 收件端自己看得见）。"""
+        `local` / `key` 不进报告（文件名本来就不进上传 key；`key` 收件端自己看得见）。
+        ⚠️ 只统计**本节**的发送（`key` 前缀，2026-12-10 审查 #3/#4）：`_run` 顺带补
+           旧条目的那几次也进 `records`，混进来会把别的会话的上传算成「这节课
+           边上课边传了多少」—— 那正是这个块登记的语义。"""
         with self._mu:
-            recs = list(self.records)
+            _p = self._key + "/"
+            recs = [r for r in self.records
+                    if str(r.get("key") or "").startswith(_p)]
         bytes_ok = sum(r["bytes"] for r in recs if r["ok"] and not r["aborted"])
         secs = sum(r["s"] for r in recs)
         return {
@@ -1063,8 +1098,26 @@ class LiveUploader:
                                  stop=self._stop_ev.is_set)
                 if not (r.get("sent") or r.get("failed")):
                     # 本节没得发（传完 / 退避中）→ 顺带补**别的**旧条目（pump 自己尊重 next_at）。
-                    r = self._q.pump(max_items=1, send=self._send_logged,
-                                     stop=self._stop_ev.is_set)
+                    # ⚠️ 2026-12-10 审查 #12：每轮只让旧条目发**一个**文件 —— 一条旧条目
+                    #    可能是一整节的残段（2.7 MB/段 × N，64 kbps 下整条发完要几十分钟），
+                    #    这条唯一的发送线程被占住时本节新转好的段全被饿着。发完一个就
+                    #    回来先看本节（旧条目剩下的留给下轮接着发）。
+                    _ok_n = [0]
+                    _orig_send = self._send_logged
+
+                    def _send_one(local, key):
+                        okk = _orig_send(local, key)
+                        if okk:
+                            _ok_n[0] += 1
+                        return okk
+
+                    def _old_stop() -> bool:
+                        if self._stop_ev.is_set():
+                            return True                  # 真叫停永远优先
+                        return _ok_n[0] >= 1            # 发成一个旧文件就停（失败不算）
+
+                    r = self._q.pump(max_items=1, send=_send_one,
+                                     stop=_old_stop)
                 if not (r.get("sent") or r.get("failed")):
                     # 谁都没轮到：等叫醒（新一段转好）或定期醒来看退避到点没有。
                     if self._wake.wait(self._poll_s):

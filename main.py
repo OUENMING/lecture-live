@@ -452,11 +452,16 @@ def start_upload(tester) -> dict:
         import upload as _up
 
         def _end_pump(_q=q, _k=_up.session_key(_stem)):
+            # ⚠️ 2026-12-10 审查 #2：两次各自 try —— 第一条炸了第二条「补旧」也不能
+            #    一起被吞掉（那正是旧残段被饿死的形状）；且各留一行日志，不许静默。
             try:
                 _q.pump(max_items=1, key=_k)
+            except Exception as e:                    # noqa: BLE001
+                print(f"⚠ 收尾上传本节没推成（{type(e).__name__}）", flush=True)
+            try:
                 _q.pump(max_items=1)
-            except Exception:                         # noqa: BLE001
-                pass
+            except Exception as e:                    # noqa: BLE001
+                print(f"⚠ 收尾补传旧条目没推成（{type(e).__name__}）", flush=True)
         th = threading.Thread(target=_end_pump, daemon=True,
                               name="cl-upload")
         th.start()
@@ -537,9 +542,12 @@ def _session_course_date(sess, text: str) -> tuple:
     return "", ""
 
 
-def _rebuild_lost_explain(course: str):
+def _rebuild_lost_explain(course: str, glossary: str | None = None):
     """补笔记那条路的 ❓ 讲解（同收尾的 `_lost_explain_for`；2026-12-08 网页课上标记靠它进笔记）。
-    fail-soft：没 key / 出错 → `[]`，`_lost_items` 照常列出那几句、只是没有 💡 讲解。"""
+    fail-soft：没 key / 出错 → `[]`，`_lost_items` 照常列出那几句、只是没有 💡 讲解。
+    ⚠️ `glossary`（2026-12-10 审查 #7）：与 `ObsidianWriter(glossary_path=…)` 同一术语表
+       口径，由 `rebuild_note_for` 把同一个解析结果传进来 —— runner 把术语表指到每任务
+       工作目录时，❓ 讲解别再绕回仓库根 `glossary.txt`（网页用户课名相撞会串数据）。"""
     def fn(blocks):
         try:
             import polish
@@ -548,7 +556,10 @@ def _rebuild_lost_explain(course: str):
             key = load_api_key(None)
             if not key:
                 return []
-            gl = str(pathlib.Path(__file__).with_name("glossary.txt"))
+            # ⚠️ 与 ObsidianWriter 同一术语表口径（审查 #7）：runner 传了 glossary_path
+            #    就用它，没传保持原行为（仓库根 glossary.txt）。
+            gl = str(glossary) if glossary else str(
+                pathlib.Path(__file__).with_name("glossary.txt"))
             return polish.explain_lost(blocks, key, "deepseek-flash",
                                        course_term_list(gl, course), course_title(gl, course))
         except Exception:                                     # noqa: BLE001
@@ -608,15 +619,18 @@ def rebuild_note_for(session_path, *, vault=None, polish=False, log=None, desk_h
         v = vault or _ow.resolve_vault(None)
         import keypoints as _kp
         from cloud_translator import load_api_key
+        # ⭐ 同一口径（审查 #7）：术语表只解析一次，笔记正文与 ❓ 讲解用同一份。
+        _gl = str(glossary_path or pathlib.Path(__file__).with_name("glossary.txt"))
         w = _ow.ObsidianWriter(vault=v, course=course, mode="no",
                                # raw 纯转录档：恢复时也不许发模型请求（复习层/Jev）。
                                api_key=(None if raw else load_api_key(None)),
                                model="deepseek-flash",
-                               glossary_path=str(glossary_path or pathlib.Path(__file__).with_name(
-                                   "glossary.txt")),
+                               glossary_path=_gl,
                                polish=polish,
                                keypoints_fn=(None if raw else _kp.pick),
-                               lost_explain_fn=(None if raw else _rebuild_lost_explain(course)),
+                               lost_explain_fn=(None if raw else
+                                                _rebuild_lost_explain(course,
+                                                                      glossary=_gl)),
                                recap_fn=recap_fn,
                                desk=True, desk_home=desk_home)
         # 接管成「已跑完的一节」——同脚本：不新建会话文件，指到既有那份上。

@@ -1390,6 +1390,51 @@ def main() -> int:
         else:
             os.environ["CLASSLIVE_UPLOAD"] = _saved_up24
 
+    print("\n--- T25 ⭐⭐ upload_live 的账在快照线程收干净**之后**才动 _extra（审查 #5）---")
+    import json as _json25
+    import tempfile as _tf25
+    import shutil as _sh25
+    _d25 = pathlib.Path(_tf25.mkdtemp(prefix="cl_tm_live_"))
+    try:
+        _t25 = tm.TestSession(_d25 / "live.md", wall_clock=time.time)
+
+        class _Live25:
+            def summary(self):
+                return {"seg_sent": 1}
+
+        _t25._live = _Live25()
+        _order25: list = []
+        _fin25 = _t25._finish_snapshots
+        _nb25 = _t25.note_block
+
+        def _fin_wrap():
+            _order25.append("finish_snapshots")
+            return _fin25()
+
+        def _nb_wrap(name, data):
+            _order25.append(f"note_block:{name}")
+            return _nb25(name, data)
+
+        _t25._finish_snapshots = _fin_wrap
+        _t25.note_block = _nb_wrap
+        _rep25 = _json25.loads(pathlib.Path(
+            _t25.finish(bundle=False)).read_text(encoding="utf-8"))
+        # 变异验证：把那行挪回 `_finish_snapshots()` 之前（原来那样）->
+        #   upload_live 在快照线程收干净前动 `_extra`，这条红。
+        check("⭐⭐ upload_live 的 note_block 排在 `_finish_snapshots()` 之后",
+              "finish_snapshots" in _order25
+              and "note_block:upload_live" in _order25
+              and _order25.index("finish_snapshots")
+              < _order25.index("note_block:upload_live"),
+              str(_order25))
+        # 语义不变：账照写进报告（`_live` 接上了就如实记）。
+        check("⭐⭐ 账本身照写（blocks.upload_live 还在报告里）",
+              _rep25["blocks"].get("upload_live") == {"seg_sent": 1}
+              and not [e for e in _rep25["events"] if e["kind"] == "bad_block"],
+              str(_rep25["blocks"].get("upload_live")))
+    finally:
+        _sh25.rmtree(_d25, ignore_errors=True)
+
     bad = [n for n, ok, _ in RESULTS if not ok]
     print("\n" + "=" * 60)
     print(f"{len(RESULTS) - len(bad)}/{len(RESULTS)} 通过")

@@ -139,13 +139,6 @@
 			background: #1c1d21;
 		}
 	}
-	@media (prefers-reduced-transparency: reduce) {
-		.wn {
-			background: #1c1d21;
-			backdrop-filter: none;
-			-webkit-backdrop-filter: none;
-		}
-	}
 	/* 进出场用 transition 而不是 keyframes：中途关掉能从当前位置倒回去，不会跳回起点。
 	   进场 200ms 从略小略低处落定；退场 150ms 更快（走的东西别抢注意力）。都是 ease-out、不回弹。
 	   display / overlay 要跟着过渡（allow-discrete），否则一 close() 就瞬间消失、退场看不见 */
@@ -182,6 +175,35 @@
 		background: rgb(6 6 8 / 0.5);
 		-webkit-backdrop-filter: blur(4px);
 		backdrop-filter: blur(4px);
+	}
+	/* 系统「降低透明度」：卡和背后都不虚化（放在基础规则后面才盖得住） */
+	@media (prefers-reduced-transparency: reduce) {
+		.wn {
+			background: #1c1d21;
+			backdrop-filter: none;
+			-webkit-backdrop-filter: none;
+		}
+		.wn::backdrop {
+			backdrop-filter: none;
+			-webkit-backdrop-filter: none;
+			background: rgb(6 6 8 / 0.7);
+		}
+	}
+	/* 增强对比度：实心底 + 一圈看得清的边，阴影只留一层 */
+	@media (prefers-contrast: more) {
+		.wn {
+			background: #1c1d21;
+			backdrop-filter: none;
+			-webkit-backdrop-filter: none;
+			box-shadow:
+				inset 0 0 0 1px var(--line-2),
+				0 24px 48px rgb(0 0 0 / 0.5);
+		}
+		.wn::backdrop {
+			backdrop-filter: none;
+			-webkit-backdrop-filter: none;
+			background: rgb(6 6 8 / 0.7);
+		}
 	}
 	.card {
 		display: flex;

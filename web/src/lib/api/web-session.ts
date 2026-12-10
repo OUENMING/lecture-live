@@ -225,5 +225,11 @@ export async function deleteAll(opts: WebSessionOptions = {}): Promise<void> {
 	await request('/v1/web/data', undefined, { ...base(opts), method: 'DELETE' });
 }
 
+/** 申请删除全部数据（Owen 12-10：不自动删，服务器只记申请并通知作者，作者手动删）。返回申请时间（毫秒） */
+export async function requestDelete(opts: WebSessionOptions = {}): Promise<number | null> {
+	const r = (await request('/v1/web/data/delete-request', {}, { ...base(opts), method: 'POST' })) as { requested_at?: number } | undefined;
+	return typeof r?.requested_at === 'number' ? r.requested_at : null;
+}
+
 /** 界面 / 同步层判断「要不要再试」只看 kind，不看状态码 */
 export type { ApiErrorKind } from './http';

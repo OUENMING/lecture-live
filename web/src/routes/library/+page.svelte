@@ -5,7 +5,7 @@
 	import { onMount, tick } from 'svelte';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { api, getSigs, putCourseNeg, type AutoTerm, type TermsCourse } from '#lib/api/index.ts';
-	import { marksOf, clearLocalMarks } from '#lib/env.ts';
+	import { marksOf } from '#lib/env.ts';
 	import { openStore, type LineStore } from '#lib/store/index.ts';
 	import { renameCourse } from '#lib/after/rename.ts';
 	import {
@@ -211,11 +211,21 @@
 		}
 	}
 
-	// ---- 删除所有数据：服务器先删、再清这台电脑；点两次才删 ----
+	// ---- 申请删除全部数据（Owen 12-10：不自动删）：服务器只记申请、通知作者，作者手动删；点两次才发 ----
+	const WIPE_KEY = 'cl.deleteRequested';
 	let wipeState = $state<'' | 'armed' | 'busy' | 'err' | 'done'>('');
+	let wipeAt = $state<number | null>(null);
 	let wipeTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const v = Number(localStorage.getItem(WIPE_KEY));
+		if (v) {
+			wipeAt = v;
+			wipeState = 'done';
+		}
+	});
+	const wipeDate = $derived(wipeAt ? `${new Date(wipeAt).getMonth() + 1} 月 ${new Date(wipeAt).getDate()} 日` : '');
 	async function wipe() {
-		if (wipeState === '' || wipeState === 'err' || wipeState === 'done') {
+		if (wipeState === '' || wipeState === 'err') {
 			wipeState = 'armed';
 			clearTimeout(wipeTimer);
 			wipeTimer = setTimeout(() => wipeState === 'armed' && (wipeState = ''), 5000);
@@ -225,15 +235,17 @@
 		clearTimeout(wipeTimer);
 		wipeState = 'busy';
 		try {
-			await api.deleteAll();
+			wipeAt = (await api.requestDelete()) ?? Date.now();
 		} catch {
 			wipeState = 'err';
 			return;
 		}
-		await store?.deleteAll().catch(() => {});
-		clearLocalMarks();
+		try {
+			localStorage.setItem(WIPE_KEY, String(wipeAt));
+		} catch {
+			/* 记不住只影响下次打开还显示按钮 */
+		}
 		wipeState = 'done';
-		await reload();
 	}
 
 	const marks = (it: LibItem) => (it.local ? marksOf(it.local).length : 0);
@@ -296,11 +308,14 @@
 			{/if}
 			{#if ready && (groups.length || wipeState === 'done')}
 				<div class="wipe">
-					<button type="button" class:armed={wipeState === 'armed'} disabled={wipeState === 'busy'} onclick={wipe}>
-						{#if wipeState === 'armed'}再点一次：服务器和这台电脑上的课都删掉，不能恢复{:else if wipeState === 'busy'}正在删…{:else}删除我的全部数据{/if}
-					</button>
-					{#if wipeState === 'err'}<p role="status">服务器那边没删成，这台电脑上的也没动。网络好了再试。</p>{/if}
-					{#if wipeState === 'done'}<p role="status">都删掉了。</p>{/if}
+					{#if wipeState === 'done'}
+						<p role="status">{wipeDate} 申请过删除全部数据。作者收到通知后会手动删掉服务器上的字幕、笔记和录音。</p>
+					{:else}
+						<button type="button" class:armed={wipeState === 'armed'} disabled={wipeState === 'busy'} onclick={wipe}>
+							{#if wipeState === 'armed'}再点一次：发给作者，由作者手动删掉服务器上的全部数据{:else if wipeState === 'busy'}正在发…{:else}申请删除我的全部数据{/if}
+						</button>
+						{#if wipeState === 'err'}<p role="status">没发出去，网络好了再试。</p>{/if}
+					{/if}
 				</div>
 			{/if}
 		</aside>
@@ -648,7 +663,7 @@
 		outline-offset: 3px;
 	}
 
-	/* ---- 删除所有数据：侧栏最底下一行小字，点一次才变成确认 ---- */
+	/* ---- 申请删除全部数据：侧栏最底下一行小字，点一次才变成确认 ---- */
 	.wipe {
 		margin-top: 40px;
 		padding-top: 16px;
@@ -679,6 +694,9 @@
 		margin: 8px 0 0;
 		font-size: var(--fs-s);
 		color: var(--t2);
+	}
+	.wipe p:first-child {
+		margin-top: 0;
 	}
 
 	/* ---- 建议条：一句话 + 两个动作，不用卡片阴影 ---- */

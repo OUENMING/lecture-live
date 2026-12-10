@@ -25,6 +25,7 @@ export {
 	renameSession,
 	getLines,
 	deleteAll,
+	requestDelete,
 	type EndResult,
 	type LinesPage,
 	type SessionLine,
@@ -92,7 +93,7 @@ import type {
 	TermsAll,
 	WebTermsOptions
 } from './web-terms';
-import { startSession, putLines, endSession, getSession, listSessions, renameSession, getLines, deleteAll } from './web-session';
+import { startSession, putLines, endSession, getSession, listSessions, renameSession, getLines, deleteAll, requestDelete } from './web-session';
 import type {
 	EndResult,
 	LinesPage,
@@ -145,6 +146,7 @@ export const api = {
 	},
 	/** DELETE /v1/web/data —— 立即删除这枚通行码名下的全部数据 */
 	deleteAll: (opts?: WebSessionOptions): Promise<void> => deleteAll(opts),
+	requestDelete: (opts?: WebSessionOptions): Promise<number | null> => requestDelete(opts),
 	/** GET /v1/web/terms —— 这枚码名下全部课程的个人术语 */
 	getTerms: (opts?: WebTermsOptions): Promise<TermsAll> => getTerms(opts),
 	/** POST /v1/web/terms/auto-del —— 术语本删一个自动词 */

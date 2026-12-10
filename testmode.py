@@ -249,9 +249,12 @@ class _TranscodeWorker:
       没碰过的 wav 原样交给上传（宁可传 wav，不丢音频）。
     """
 
-    def __init__(self, transcode=transcode_one, *, log=None):
+    def __init__(self, transcode=transcode_one, *, log=None, on_done=None):
         self._transcode = transcode
         self._log = log
+        #: ⭐ 2026-12-10：每转好一段 opus 回调一次（`TestSession._opus_ready` ——
+        #:    并进上传条目、叫醒上课上传线程）。**回调里永不做重活**（跑在转码线程上）。
+        self._on_done = on_done
         self._q: queue.Queue = queue.Queue()
         self._th: threading.Thread | None = None
         self._busy: pathlib.Path | None = None      # 正在转的那段（drain/unfinished 用）
@@ -342,6 +345,11 @@ class _TranscodeWorker:
                 if opus is not None:
                     with self._mu:
                         self._done.append(opus)
+                    if self._on_done is not None:
+                        try:
+                            self._on_done(opus)   # 上课上传：转好一段就排一段（永不抛）
+                        except Exception:                                # noqa: BLE001
+                            pass
                 else:
                     self._warn(f"⚠ 后台转码没成（{wav.name}）：{why[:120]}")
             except Exception as e:                       # noqa: BLE001
@@ -424,6 +432,9 @@ BLOCKS = frozenset({
                 #           显示器/音频/网络/语言 + 我们自己的体积）。见 `device_start`
                 #           / `device_cheap` / `device_end`（start 与 end 各一份全量，
                 #           中间每 `DEVICE_SAMPLE_S` 一份便宜样本）。
+    "upload_live",  # ⭐ 2026-12-10：上课中限速上传的账 `{seg_sent, seg_failed, seg_aborted,
+                    #             bytes_ok, sends, avg_bps}`（`upload.LiveUploader.summary()`）——
+                    #             一节课边上课边传了多少、止损了几次从这里一眼看出来。
 })
 
 #: `note_event(..., data=…)` 最多几个字段（`_small_data`；功能使用度一条也就 1–2 个）。
@@ -1532,7 +1543,10 @@ class TestSession:
         #: ⭐ 3.10：**课上就在后台转**的工人（`_rotate_wav` 每转一段喂一个）。
         #:    收尾只剩最后一段 + 失败过的；见 `_TranscodeWorker` 的 docstring。
         #:    ⚠️ 线程**懒起**（第一个 submit 才起）—— 没转过段就不多一个线程。
-        self._transcode = _TranscodeWorker(log=lambda m: print(m, flush=True))
+        #: ⭐ 2026-12-10：`on_done` —— 每转好一段就交回 `_opus_ready`（上课上传）。
+        self._live = None            # `attach_live_upload` 建的（main 开课后调；没接上就是 None）
+        self._transcode = _TranscodeWorker(log=lambda m: print(m, flush=True),
+                                           on_done=self._opus_ready)
         #: ⭐ 3.10：课中那份**临时报告快照**的状态（见 `_snapshot_report`）。
         #:    ⚠️ 一把锁护两个写手（快照线程 / `finish`）—— 别让"临时的"盖掉"正式的"。
         self._snap_lock = threading.Lock()
@@ -1664,7 +1678,57 @@ class TestSession:
         cand += [pathlib.Path(p) for p in (self.audio_files or [])]
         if self.session_path:
             cand.append(pathlib.Path(self.session_path))
-        return [p for p in cand if p.is_file()]
+        # ⭐⭐ 2026-12-10：上课中已经限速传出去的段不再列 —— 条目传完会被移走，
+        #    逐文件进度跟着没了；这里不剔就会在新条目里重传一遍（2.7 MB/段白传）。
+        _skip = self._live_sent_paths()
+        return [p for p in cand if p.is_file() and str(p) not in _skip]
+
+    # ---- ⭐ 2026-12-10 上课中限速上传（`upload.LiveUploader`）----
+    def _opus_ready(self, opus) -> None:
+        """转码工人转好一段 opus（`on_done`）：并进上传条目、叫醒上课上传线程。**永不抛**。"""
+        if getattr(self, "_live", None) is not None:
+            try:
+                self._live.submit(opus)
+            except Exception:                             # noqa: BLE001
+                pass
+
+    def attach_live_upload(self, queue, *, send=None):
+        """开课后把「上课中限速上传」接上（`main` 调一次）。返回 `LiveUploader` 或 None。
+
+        ⚠️ 两道开关都在这里判：`CLASSLIVE_UPLOAD=0`（总闸）与
+           `CLASSLIVE_UPLOAD_LIVE=0`（这条，关了就回到老行为：下课才传）。
+        ⚠️ `send` 注入是给判据用的；生产走 `upload.make_live_prod_send`（单一工厂）。
+        """
+        try:
+            if not self.record_audio or self.stem is None:
+                return None
+            if not upload_mod.upload_enabled() or not upload_mod.live_upload_enabled():
+                return None
+            self._live = upload_mod.LiveUploader(queue, self.stem.name, send=send)
+            return self._live
+        except Exception:                                 # noqa: BLE001
+            self._live = None
+            return None
+
+    def _live_sent_paths(self) -> set:
+        """上课上传**已传成**的本地路径（没接上 / 全没发就是空集）。"""
+        live = getattr(self, "_live", None)
+        if live is None:
+            return set()
+        try:
+            return {str(p) for p in live.sent_local_paths()}
+        except Exception:                                 # noqa: BLE001
+            return set()
+
+    def live_upload_summary(self) -> dict:
+        """`blocks.upload_live` 的内容（没接上就是空表，那一格缺席 = 这节课没边上课边传）。"""
+        live = getattr(self, "_live", None)
+        if live is None:
+            return {}
+        try:
+            return live.summary()
+        except Exception:                                 # noqa: BLE001
+            return {}
 
     # ---- 崩溃 journal（就是那个 `.pending.json`，不是第二套机制）----
     def _journal(self, **fields) -> None:
@@ -2406,6 +2470,14 @@ class TestSession:
                bundle: bool = True, trans_mode: str = "") -> str | None:
         # ⚠️ 第一件事：**关掉快照**（`_finishing`）—— 之后任何迟到的快照都不许写。
         self._finishing = True
+        # ⭐ 2026-12-10：上课上传线程先停（**有界** join，绝不把收尾卡住）；
+        #    剩下的走下课那条全速路（`main.start_upload`：条目已在也把
+        #    report / 最后一段 / 逐字稿并进去再全速 pump）。
+        if getattr(self, "_live", None) is not None:
+            try:
+                self._live.stop(1.0)
+            except Exception:                             # noqa: BLE001
+                pass
         # 把**收尾时**的翻译档位写进 journal：raw 档的补笔记恢复要靠它，
         # 而 worker 关闭 / 派生失败时没有 note_jobs spec 可读。
         if trans_mode:
@@ -2447,6 +2519,10 @@ class TestSession:
         # ⭐ 报告内容：**唯一构建点**是 `report_payload`（课中那份临时快照也用它，
         #    见 `_snapshot_report`）。⚠️ 先把课中那个快照线程收干净 —— 它写的也是
         #    这个路径，别让"临时的"盖掉"正式的"。
+        # ⭐⭐ 2026-12-10：上课上传的账（`blocks.upload_live`）—— 段数 / 字节 /
+        #    用时 / 平均速率。接上了就写（一场没发也是如实记零）。
+        if getattr(self, "_live", None) is not None:
+            self.note_block("upload_live", self.live_upload_summary())
         self._finish_snapshots()
         report = self.report_payload(vad_report=vad_report, note_path=note_path)
         out = str(self.stem) + ".report.json"

@@ -419,7 +419,10 @@ def start_upload(tester) -> dict:
     if not files:
         return {"queued": 0, "pending": 0}
     q = _shared_upload_queue()
-    n = q.enqueue(files, tester.stem.name)
+    # ⭐⭐ 2026-12-10：上课上传已把这一节的条目立起来时，`enqueue` 按 key 去重会
+    #    **直接返回 0** → report / 最后一段 / 逐字稿永远排不进去（report 漏传）。
+    #    改成 `add_files`：条目在就并进、不在就新开（与 `start_upload_extras` 同语义）。
+    n = q.add_files(files, tester.stem.name)
     pending = q.pending
     try:
         import client_events as _ce
@@ -429,8 +432,32 @@ def start_upload(tester) -> dict:
     except Exception:                                 # noqa: BLE001
         pass
     th = None
-    if n:
-        th = threading.Thread(target=q.pump, kwargs={"max_items": 1}, daemon=True,
+    # ⚠️ n == 0（文件全都已在条目里）但条目还欠着没传成的（上课上传止损过 / 没传完）
+    #    —— 也要全速 pump 一轮，别让它们干等退避到下次启动。
+    _left = 0
+    try:
+        _left = q.status(tester.stem.name)[1]
+    except Exception:                                 # noqa: BLE001
+        pass
+    if n or _left:
+        # ⭐ 2026-12-10：先传**这一节**（report / 最后一段 / 逐字稿），再按老规矩补一条旧的。
+        #    原来 `pump(max_items=1)` 挑队首到点的条目 —— 12-10 实测下课那一轮先去补了
+        #    12-08 的残段，本节录音一段没传就合盖了。上课止损推进的退避也先清掉（`make_due`）。
+        _stem = tester.stem.name
+        try:
+            q.make_due(_stem)
+        except Exception:                             # noqa: BLE001
+            pass
+
+        import upload as _up
+
+        def _end_pump(_q=q, _k=_up.session_key(_stem)):
+            try:
+                _q.pump(max_items=1, key=_k)
+                _q.pump(max_items=1)
+            except Exception:                         # noqa: BLE001
+                pass
+        th = threading.Thread(target=_end_pump, daemon=True,
                               name="cl-upload")
         th.start()
     return {"queued": n, "pending": pending, "thread": th}
@@ -2887,6 +2914,17 @@ def run(args) -> None:
             #    —— 它比 opus 更"原始"，披露得说清楚，否则提示话与事实打架。
             echo("   ⚠️ 异常段（主模型空/退化）会另存一份**送进 ASR 的原始信号**"
                  "（`<会话名>.probe/*.npy`，只写本机、不上传）。")
+        # ⭐⭐ 2026-12-10 边上课边传：转码工人每转好一段 opus，就并进本节课的上传条目、
+        #    一条后台线程按 64 kbps 限速慢慢发（不抢 Soniox 实时流的上行；一段 2.7 MB
+        #    ≈ 5.6 min < 一段 10 min，追得上产速）。收尾 `finish()` 里有界停它（≤1 s），
+        #    剩下的走 `start_upload` 全速那条路。开关：`CLASSLIVE_UPLOAD_LIVE=0`。
+        try:
+            _lu = tester.attach_live_upload(_shared_upload_queue())
+            if _lu is not None:
+                echo("   📤 音频段转好就限速上传（64 kbps）"
+                     " —— 想关: CLASSLIVE_UPLOAD_LIVE=0")
+        except Exception:                                 # noqa: BLE001
+            pass
 
     # ⭐ 现场采集（`livemetrics.py`）：把 drain() 那个缝上发生的事记成 JSONL。
     #    **普通上课默认关**（`CLASSLIVE_LIVE_LOG=1` 才开）；**测试模式默认开**

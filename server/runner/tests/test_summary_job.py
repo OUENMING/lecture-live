@@ -39,8 +39,8 @@ CHAPTER_REPLY = {"title": "Elasticity", "title_zh": "弹性",
                           "body": []}}
 TOP_KEYS = {"session_id", "updated_at", "final", "chapters", "duties"}   # 契约 §5（2026-12-08 加 duties）
 CH_KEYS = {"idx", "title", "start_seq", "end_seq", "closed", "summary", "points"}
-DUTY_KEYS = {"id", "type", "title", "quote", "quote_kind", "date", "time",
-              "inferred", "phrase", "undecided"}     # 契约 §5 duties 条目形状
+DUTY_KEYS = {"id", "type", "title", "quote", "quote_kind", "date", "alt_date", "time",
+              "inferred", "phrase", "undecided"}     # 契约 §5 duties 条目形状（2026-12-10 加 alt_date）
 
 
 class FakeClient:
@@ -323,6 +323,8 @@ class TestDuties(TickBase):
                          hashlib.sha1(b"The midterm is due next Friday").hexdigest()[:12])
         self.assertEqual((item["type"], item["title"]), ("考试", "期中考试下周五交"))
         self.assertEqual(item["date"], "2026-11-27", "按开课当天推算的日期")
+        # 2026-11-20 是周五："next Friday" 两种读法同一天 → 备选为空串
+        self.assertEqual(item["alt_date"], "")
         self.assertFalse(item["undecided"])
         # 同 quote 再来（模型那条后到）→ 去重，不重置 dirty；新条目才置 dirty，下个 tick 就写回
         s.dirty = False
@@ -345,6 +347,22 @@ class TestDuties(TickBase):
         # 没认到任何条目的课：duties = []（不是缺字段）
         s2 = self._session()
         self.assertEqual(summary_job._doc(s2, True)["duties"], [])
+
+
+    def test_old_candidate_without_alt_date_no_keyerror(self):
+        """2026-12-10：旧形状的 candidate（没 alt_date 那代）兑底 ""，不许 KeyError。"""
+        s = self._session()
+        old_cand = {"type": "其他", "title": "x", "quote": "due next Friday", "quote_kind": "verbatim",
+                    "date": "2026-11-27", "time": "", "inferred": True, "phrase": "next Friday",
+                    "undecided": False}   # ← 故意没有 alt_date
+        with mock.patch.object(summary_job._duty, "candidate", return_value=dict(old_cand)):
+            s._emit({"kind": "deadline", "t": "00:05:00",
+                     "quote": "due next Friday", "zh": "x", "src": [5],
+                     "source": "regex", "changed": False})
+        self.assertEqual(len(s.duties), 1)
+        item = next(iter(s.duties.values()))
+        self.assertEqual(set(item), DUTY_KEYS)
+        self.assertEqual(item["alt_date"], "")
 
 
 if __name__ == "__main__":

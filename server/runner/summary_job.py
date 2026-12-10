@@ -33,7 +33,7 @@ import live_summary as _live
 # 2026-12-08 一些事儿：复用桌面的纯函数（识别 / 日期换算），一条不另写
 import duty as _duty
 #: summary.json 里一条「一些事儿」的字段（契约 §5）：就这几个 —— zh / src 那些留在桌面那条路
-_DUTY_KEYS = ("type", "title", "quote", "quote_kind", "date", "time",
+_DUTY_KEYS = ("type", "title", "quote", "quote_kind", "date", "alt_date", "time",
               "inferred", "phrase", "undecided")
 # W16 §K：只关「逐段刷新」这一支（`_maybe_interim` 运行时读模块全局），
 # 首段（FIRST_INTERIM_AFTER_S=0）与封章照旧 → 每章 ≈2 次模型调用。
@@ -155,7 +155,8 @@ class _Session:
             if not cand:
                 return
             rid = hashlib.sha1(str(cand.get("quote") or "").encode("utf-8")).hexdigest()[:12]
-            item = {"id": rid, **{k: cand[k] for k in _DUTY_KEYS}}
+            # cand.get：旧形状的 candidate（没 alt_date 那代）兑底 ""，不许 KeyError
+            item = {"id": rid, **{k: cand.get(k, "") for k in _DUTY_KEYS}}
             with self.lock:
                 if rid not in self.duties:
                     self.duties[rid] = item

@@ -3956,8 +3956,10 @@ def run(args) -> None:
             return True
         return False
 
+    # ⭐ 偏置重译（2026-12-10）：同句重译时第 4 个参数带上屏上那版中文；不带时仍走三参老签名。
     draft_tr = DraftTranslator(
-        translate=lambda text, on_zh, ctx: translator.translate_draft(text, on_zh, context=ctx),
+        translate=lambda text, on_zh, ctx, prev_zh=None:
+            translator.translate_draft(text, on_zh, context=ctx, prev_zh=prev_zh),
         output=lambda s, g, d: drafts_zh.put((s, g, d)),
         mode_ok=lambda: trans["mode"] == "both",
         should_yield=lambda: not translator.uses_cloud and (not finalq.empty() or busy["on"]),

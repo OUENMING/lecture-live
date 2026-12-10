@@ -630,7 +630,7 @@
 		justify-content: space-between;
 		gap: 16px;
 		margin-top: 14px;
-		padding: 0 20px;
+		padding: 0 25px; /* 和输入框里的字对齐：胶囊边 1 + 内边距 6 + 输入框 18 */
 		font-size: var(--fs-s);
 		color: var(--t3);
 	}
@@ -649,14 +649,14 @@
 	}
 	.fine {
 		margin: 10px 0 0;
-		padding: 0 20px;
+		padding: 0 25px; /* 和输入框里的字对齐：胶囊边 1 + 内边距 6 + 输入框 18 */
 		font-size: var(--fs-xs);
 		line-height: 1.6;
 		color: var(--t3);
 	}
 	.err {
 		margin: 12px 0 0;
-		padding: 0 20px;
+		padding: 0 25px;
 		font-size: var(--fs-s);
 		font-weight: 500;
 		color: var(--t1);
@@ -852,11 +852,6 @@
 		}
 		.claim br {
 			display: none;
-		}
-		.under,
-		.fine,
-		.err {
-			padding: 0 8px;
 		}
 		.go {
 			padding: 12px 20px;

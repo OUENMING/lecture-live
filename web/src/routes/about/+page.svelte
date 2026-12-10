@@ -414,6 +414,7 @@
 		margin: 32px 0 0;
 		padding: 0;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr); /* 不然那行安装命令会把列撑出屏幕（手机上 452 > 375） */
 		gap: 32px;
 		max-width: 46rem;
 	}

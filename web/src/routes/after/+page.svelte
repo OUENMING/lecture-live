@@ -22,6 +22,7 @@
 	import { portableNote } from '#lib/after/note-frame.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import NameAsk from '#lib/after/NameAsk.svelte';
+	import { matchSession, rejectCourse, saveCourseMeta, type EndMatch } from '#lib/course/end-match.ts';
 	import NoteFrame from '#lib/ui/NoteFrame.svelte';
 
 	let store = $state<LineStore | null>(null);
@@ -199,8 +200,9 @@
 		naming = true;
 	}
 	// 下课认课（NameAsk）：按内容比对的结果。null = 还没算 / 没算成，就只给名字框。
-	// 比对模块 lib/course/end-match.ts 由后端那条线写（owen-60，12-09）；合进来后在这里调 matchSession。
-	let match = $state<{ tier: 'guess' | 'ask' | 'none'; candidates: { course: string; score: number }[]; reason: string[]; suggest: string } | null>(null);
+	// 比对在浏览器算（lib/course/end-match.ts），只对已传上服务器、还没起名、这台电脑没跳过的节算一次。
+	let match = $state<EndMatch | null>(null);
+	let matchedFor = '';
 	// 「先不起名」：这台电脑上这节不再问（不自动归课，Owen 12-09）；标题处留「改名」能再起
 	let skipped = $state<Record<string, true>>({});
 	onMount(() => {
@@ -212,6 +214,9 @@
 	});
 	function skipName() {
 		if (!meta) return;
+		// 跳过不归课，只把候选存下（Owen 12-09）：以后笔记库能拿来建议
+		const cands = match && match.tier !== 'none' ? match.candidates.map((c) => c.course) : [];
+		if (serverId && cands.length) void saveCourseMeta(serverId, { course_suggest: cands }).catch(() => {});
 		skipped = { ...skipped, [meta.session_id]: true };
 		try {
 			localStorage.setItem('cl.nameskip', JSON.stringify(skipped));
@@ -220,11 +225,13 @@
 		}
 	}
 	const askName = $derived(!!meta && unnamed && !naming && !skipped[meta.session_id]);
-	async function nameAs(course: string, _lecture: string | null) {
+	async function nameAs(course: string, lecture: string | null) {
 		if (!store || !meta) return;
 		nameDraft = course;
 		try {
 			await doRename();
+			// 讲次（L10.1 / 第3讲）记成这节的副标题；记不上不挡起名
+			if (lecture && serverId) void saveCourseMeta(serverId, { lecture }).catch(() => {});
 		} catch (e) {
 			nameNote = ''; // NameAsk 自己在框下面显示这条错
 			throw e;
@@ -284,6 +291,19 @@
 		}
 	};
 	const serverId = $derived(meta ? (remote ? meta.session_id : srvOf(meta.session_id)) : null);
+	$effect(() => {
+		const id = serverId;
+		if (!askName || !id || !lines.length || matchedFor === id) return;
+		matchedFor = id;
+		const en = lines.map((l) => l.en);
+		const chapters = noteSummary?.chapters.map((c) => c.title) ?? [];
+		void matchSession({ serverId: id, lines: en, chapters }).then((m) => {
+			if (matchedFor === id) match = m;
+		});
+	});
+	function rejectMatch(course: string) {
+		if (serverId) void rejectCourse(serverId, course).catch(() => {});
+	}
 	const hasMeta = $derived(!!meta);
 	let noteStatus = $state<NoteStatus>('loading');
 	let noteHtml = $state('');
@@ -456,7 +476,7 @@
 		{:else if sid && meta}
 			<header class="head">
 				{#if askName}
-					<NameAsk {match} maxlength={COURSE_MAX} onname={nameAs} onreject={() => {}} onskip={skipName} />
+					<NameAsk {match} maxlength={COURSE_MAX} onname={nameAs} onreject={rejectMatch} onskip={skipName} />
 				{:else if naming}
 					<form class="name" onsubmit={submitName}>
 						<label for="course-name">{unnamed ? '给这节课起个名' : '改课名'}</label>

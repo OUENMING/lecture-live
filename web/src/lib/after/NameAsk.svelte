@@ -38,7 +38,8 @@
 	let busy = $state(false);
 	let err = $state('');
 
-	const mode = $derived(typing || !match || match.tier === 'none' ? 'type' : match.tier);
+	// 已经动手写了（draft 不是 null）就一直留在名字框：比对结果晚到也不把正在写的框换掉
+	const mode = $derived(typing || draft !== null || !match || match.tier === 'none' ? 'type' : match.tier);
 	const split = $derived(stripLecture(value));
 	// 「归到 FE，L10.1 记作这一讲」：只在真拆出讲次、而且还剩课名时提示
 	const lectureHint = $derived(
@@ -79,16 +80,16 @@
 <section class="ask" aria-label="这节课叫什么">
 	{#if mode === 'guess' && match}
 		{@const c = match.candidates[0].course}
-		<p class="q">这节像是</p>
-		<p class="guess">{c}</p>
+		<!-- 「这节像是」和课名同一行同一字号，前半句压暗：不在课名上面另放一行小字标签 -->
+		<p class="guess"><span class="pre">这节像是</span> {c}</p>
 		{#if match.reason.length}<p class="why">都讲到了 {match.reason.join('、')}</p>{/if}
-		<div class="row">
-			<button class="pill solid" type="button" disabled={busy} onclick={() => void save(c, null)}>{busy ? '正在存…' : `是，归到 ${c}`}</button>
+		<div class="row guess-do">
+			<button class="pill solid" type="button" disabled={busy} onclick={() => void save(c, null)}>{#if busy}正在存…{:else}是<span class="long">，归到 {c}</span>{/if}</button>
 			<button class="pill" type="button" disabled={busy} onclick={() => notThis(c)}>不是</button>
 			<button class="pill quiet" type="button" disabled={busy} onclick={onskip}>先不起名</button>
 		</div>
 	{:else if mode === 'ask' && match}
-		<p class="q">这节是哪门课？</p>
+		<p class="q big">这节是哪门课？</p>
 		<div class="row" role="group" aria-label="像的几门课">
 			{#each match.candidates as c (c.course)}
 				<button class="pill" type="button" disabled={busy} onclick={() => void save(c.course, null)}>{c.course}</button>
@@ -128,6 +129,7 @@
 		justify-items: start;
 		gap: 10px;
 		max-width: 640px;
+		margin-bottom: 20px;
 	}
 	.q {
 		margin: 0;
@@ -140,6 +142,15 @@
 		font-weight: 700;
 		line-height: var(--lh-tight);
 		letter-spacing: -0.01em;
+	}
+	.q.big {
+		font-size: var(--fs-l);
+		font-weight: 700;
+		color: var(--t1);
+	}
+	.guess .pre {
+		color: var(--t3);
+		font-weight: 500;
 	}
 	.why {
 		margin: 0;
@@ -231,6 +242,12 @@
 	}
 	.skip {
 		margin-left: -18px;
+	}
+	@media (max-width: 480px) {
+		/* 窄屏课名已经大字写在上面，按钮只留「是」，三个能排一行 */
+		.long {
+			display: none;
+		}
 	}
 	.err {
 		margin: 0;

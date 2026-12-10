@@ -549,6 +549,9 @@
 						});
 						if (!unAutoPip) pipCapNow = 'manual';
 					}
+					// 自动小窗的分母：每节记一次能力（Chrome 没真机测过、Edge 158 切走不调 = 已知问题，靠遥测跟踪：
+					// 命中看 pip_open {auto:true}，没弹看 pip_auto_miss，按 env 的 UA 分浏览器）
+					h.track('pip_cap', { cap: pipCapNow });
 					if (h.resumed) {
 						showMicNote('已接回刚才这节课，接着上。');
 						void restorePrior(h);

@@ -1,5 +1,4 @@
-// lib/after/export.ts —— 把一节课的字幕做成文件交给用户：课后页的两个下载按钮、上课页「下课」时自动下载都走这里，
-// 保证两处下到的是同一份东西。❓ = 上课时标过「没听懂」的句子。
+// lib/after/export.ts —— 把一节课的字幕做成文件交给用户：课后页「下载字幕和翻译」（Markdown）走这里。❓ = 上课时标过「没听懂」的句子。
 import type { Line, SessionMeta } from '../store';
 import { courseLabel } from '../env';
 
@@ -19,11 +18,6 @@ export function toMarkdown(meta: SessionMeta | null, lines: Line[], marked: Read
 	return head + body;
 }
 
-export function toText(lines: Line[]): string {
-	return lines.map((l) => `[${fmt(l.t_s)}] ${l.en}\n${l.zh}`).join('\n\n') + '\n';
-}
-
-/** 触发浏览器下载（进「下载」文件夹，不弹窗） */
 export function saveFile(name: string, text: string, type: string): void {
 	const url = URL.createObjectURL(new Blob([text], { type }));
 	const a = document.createElement('a');
@@ -35,7 +29,4 @@ export function saveFile(name: string, text: string, type: string): void {
 
 export function downloadMarkdown(meta: SessionMeta | null, lines: Line[], marked: ReadonlySet<number>): void {
 	saveFile(`${fileBase(meta)}.md`, toMarkdown(meta, lines, marked), 'text/markdown;charset=utf-8');
-}
-export function downloadText(meta: SessionMeta | null, lines: Line[]): void {
-	saveFile(`${fileBase(meta)}.txt`, toText(lines), 'text/plain;charset=utf-8');
 }

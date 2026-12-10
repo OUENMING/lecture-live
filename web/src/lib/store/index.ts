@@ -52,8 +52,6 @@ export interface LineStore {
 	listSessions(): Promise<SessionMeta[]>;
 	/** 「删除我的全部数据」 */
 	deleteAll(): Promise<void>;
-	/** 本机只留 days 天（PLAN Q2 的 30）；返回删掉的会话数 */
-	purgeOlderThan(days?: number): Promise<number>;
 }
 
 export { openStore, type OpenOptions } from './idb';

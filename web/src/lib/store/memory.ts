@@ -5,7 +5,7 @@
 import type { Line, LineStore, SessionMeta } from './index';
 
 export interface MemoryOptions {
-	/** 起点时间，给 purgeOlderThan 的测试定基准；默认 Date.now() */
+	/** 开课 / 下课时刻用的时钟；默认 Date.now() */
 	now?: () => number;
 	/** 故意标 false：调用方据此提示「本机存不下来」 */
 	persistent?: boolean;
@@ -103,19 +103,5 @@ export function memoryStore(opts: MemoryOptions = {}): LineStore {
 			sessions.clear();
 		},
 
-		async purgeOlderThan(days = 30) {
-			const floor = now() - days * 86_400_000;
-			let removed = 0;
-			for (const s of [...sessions.values()]) {
-				// 还有没传上去的句子（离线下课、一直没补传成功）不删 —— 删了就再也找不回（OCR B）
-				const maxSeq = Math.max(0, ...[...(lines.get(s.session_id)?.keys() ?? [])].map(Number));
-				if (s.ended_at !== null && s.ended_at < floor && maxSeq <= s.acked_seq) {
-					sessions.delete(s.session_id);
-					lines.delete(s.session_id);
-					removed++;
-				}
-			}
-			return removed;
-		}
 	};
 }

@@ -356,7 +356,7 @@
 							课名和术语
 						</button>
 					</div>
-					<p class="fine">开课时浏览器会问麦克风权限。字幕存在这台电脑；字幕和课堂录音也同步到服务器，30&nbsp;天后自动删。</p>
+					<p class="fine">开课时浏览器会问麦克风权限。测试期间字幕、翻译、笔记和录音都存在服务器上，测试结束后统一删除；需要的话可以随时下载，也可以删除所有数据。</p>
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->

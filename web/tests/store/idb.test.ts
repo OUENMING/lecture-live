@@ -1,6 +1,6 @@
-// lib/store/idb.ts 的判据：幂等、pending/ack、会话隔离、deleteAll、purgeOlderThan、内存退回。
+// lib/store/idb.ts 的判据：幂等、pending/ack、会话隔离、deleteAll、内存退回。
 // 用 fake-indexeddb 在 Node 里跑真 IndexedDB 语义（事务 / 主键 / 键范围），不用浏览器。
-// 每个用例一个独立库名；purgeOlderThan 的「现在几点」由注入的 now 决定，所以同一库可以换时钟重开。
+// 每个用例一个独立库名。
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -22,7 +22,6 @@ const line = (session_id: string, seq: number, en = `l${seq}`, zh = `第${seq}�
 	t_s: seq * 2.5
 });
 
-const DAY = 86_400_000;
 
 test('真 IndexedDB 能打开（persistent = true）', async () => {
 	const store = await open(newName());
@@ -129,39 +128,6 @@ test('deleteAll 清空两边的库', async () => {
 	assert.deepEqual(await store.listSessions(), []);
 	assert.deepEqual(await store.linesOf('s_a'), []);
 	assert.deepEqual(await store.pending('s_b'), []);
-});
-
-test('purgeOlderThan 只删逾期的已下课会话，没下课的与 30 天内的都留着', async () => {
-	const t0 = 1_700_000_000_000;
-	const name = newName();
-	const store = await open(name, () => t0);
-	await store.openSession('s_gone');
-	await store.append(line('s_gone', 1));
-	await store.ack('s_gone', 1);
-	await store.closeSession('s_gone'); // ended_at = t0
-	await store.openSession('s_unsent'); // OCR B：下课了但句子没传上去 → 过期也不删
-	await store.append(line('s_unsent', 1));
-	await store.append(line('s_unsent', 2));
-	await store.ack('s_unsent', 1);
-	await store.closeSession('s_unsent');
-	await store.openSession('s_live'); // 没下课 → 永不按天数删
-	await store.append(line('s_live', 1));
-
-	// 29 天后：还在窗口内，一条不删
-	const at29 = await open(name, () => t0 + 29 * DAY);
-	assert.equal(await at29.purgeOlderThan(30), 0);
-	assert.equal((await at29.listSessions()).length, 3);
-
-	// 31 天后：只删 s_gone 和它的句子
-	const at31 = await open(name, () => t0 + 31 * DAY);
-	assert.equal(await at31.purgeOlderThan(30), 1);
-	assert.deepEqual(
-		(await at31.listSessions()).map((s) => s.session_id).sort(),
-		['s_live', 's_unsent']
-	);
-	assert.equal((await at31.linesOf('s_unsent')).length, 2, '没传完的句子一条不丢');
-	assert.deepEqual(await at31.linesOf('s_gone'), []);
-	assert.equal((await at31.linesOf('s_live')).length, 1);
 });
 
 test('IndexedDB 打不开 → 退回内存实现，persistent = false，功能照旧', async () => {

@@ -147,7 +147,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 			if (meta) tBase = Math.max(0, Math.round((Date.now() - meta.started_at) / 1000));
 			ct.track('resumed', { seq_base: seqBase, t_base: tBase });
 		}
-		void store.purgeOlderThan(30).catch(() => {});
+		// 本机不按天数清（Owen 12-09：测试期间都留着，用户自己删）
 		// 同步到 Worker：开课不在这里等（没网也照常上课，句子先落本机，恢复后补传）
 		syncer = attachSync({
 			store,

@@ -19,7 +19,6 @@
 	import { holdWakeLock, watchHidden, type WakeDeps, type WakeLockHandle } from '#lib/live/wake.ts';
 	import { createAutoEnd, type AutoEnd } from '#lib/live/autoend.ts';
 	import { createBackAsk } from '#lib/live/back-ask.ts';
-	import { downloadMarkdown } from '#lib/after/export.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import { api, type LiveSummary, type SummaryDuty } from '#lib/api/index.ts';
 	import { pollEvery } from '#lib/summary/poll.ts';
@@ -362,7 +361,7 @@
 			: syncView?.phase === 'offline'
 				? '服务器暂时连不上：字幕已存本机，连上后自动补传'
 				: syncView?.phase === 'error'
-					? '同步到服务器失败：字幕已存本机，下课会自动下载一份'
+					? '同步到服务器失败：字幕已存本机，连上后会补传，下课后也能在课后页下载'
 					: ''
 	);
 	const rowTime = (seq: number) => (arrived.has(seq) ? fmt(arrived.get(seq) ?? 0) : null);
@@ -726,23 +725,10 @@
 			if (ending) return; // 确认后连点：只收一次尾
 			ending = true;
 			const h = live;
-			// OCR C：end 抛了（断网 / 写盘失败）也要接着下载 + 进课后页，别卡在「正在收尾…」
+			// OCR C：end 抛了（断网 / 写盘失败）也要接着进课后页，别卡在「正在收尾…」
 			await h.end(reason, { note: note ?? defaultNote(classS()) }).catch((e: unknown) => console.warn('下课收尾出错', e));
-			// 下课自动下载一份 Markdown（Owen 2026-11-19）：本机和服务器之外，用户手里再有一份，换电脑、清浏览器都不怕
-			let saved = false;
-			try {
-				if (h.store) {
-					const lines = await h.store.linesOf(h.session_id);
-					const meta = (await h.store.listSessions()).find((m) => m.session_id === h.session_id) ?? null;
-					if (lines.length) {
-						downloadMarkdown(meta, lines, markedIds);
-						saved = true;
-					}
-				}
-			} catch {
-				/* 下载不成也照常进课后页，那里还有下载按钮 */
-			}
-			await goto(`/after?session=${encodeURIComponent(h.session_id)}${saved ? '&saved=1' : ''}`);
+			// 下课不再自动下载（Owen 12-09）：字幕都在服务器和这台电脑上，课后页随时能下
+			await goto(`/after?session=${encodeURIComponent(h.session_id)}`);
 			return;
 		}
 		await goto('/');

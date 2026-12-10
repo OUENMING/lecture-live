@@ -5,7 +5,7 @@
 	import { onMount, tick } from 'svelte';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { api, getSigs, putCourseNeg, type AutoTerm, type TermsCourse } from '#lib/api/index.ts';
-	import { marksOf } from '#lib/env.ts';
+	import { marksOf, clearLocalMarks } from '#lib/env.ts';
 	import { openStore, type LineStore } from '#lib/store/index.ts';
 	import { renameCourse } from '#lib/after/rename.ts';
 	import {
@@ -211,6 +211,31 @@
 		}
 	}
 
+	// ---- 删除所有数据：服务器先删、再清这台电脑；点两次才删 ----
+	let wipeState = $state<'' | 'armed' | 'busy' | 'err' | 'done'>('');
+	let wipeTimer: ReturnType<typeof setTimeout> | undefined;
+	async function wipe() {
+		if (wipeState === '' || wipeState === 'err' || wipeState === 'done') {
+			wipeState = 'armed';
+			clearTimeout(wipeTimer);
+			wipeTimer = setTimeout(() => wipeState === 'armed' && (wipeState = ''), 5000);
+			return;
+		}
+		if (wipeState !== 'armed') return;
+		clearTimeout(wipeTimer);
+		wipeState = 'busy';
+		try {
+			await api.deleteAll();
+		} catch {
+			wipeState = 'err';
+			return;
+		}
+		await store?.deleteAll().catch(() => {});
+		clearLocalMarks();
+		wipeState = 'done';
+		await reload();
+	}
+
 	const marks = (it: LibItem) => (it.local ? marksOf(it.local).length : 0);
 	const href = (it: LibItem, seq?: number) =>
 		`/after?session=${encodeURIComponent(it.id)}${seq !== undefined ? `#l${seq}` : ''}`;
@@ -268,6 +293,15 @@
 						</button>
 					{/if}
 				</nav>
+			{/if}
+			{#if ready && (groups.length || wipeState === 'done')}
+				<div class="wipe">
+					<button type="button" class:armed={wipeState === 'armed'} disabled={wipeState === 'busy'} onclick={wipe}>
+						{#if wipeState === 'armed'}再点一次：服务器和这台电脑上的课都删掉，不能恢复{:else if wipeState === 'busy'}正在删…{:else}删除我的全部数据{/if}
+					</button>
+					{#if wipeState === 'err'}<p role="status">服务器那边没删成，这台电脑上的也没动。网络好了再试。</p>{/if}
+					{#if wipeState === 'done'}<p role="status">都删掉了。</p>{/if}
+				</div>
 			{/if}
 		</aside>
 
@@ -614,6 +648,39 @@
 		outline-offset: 3px;
 	}
 
+	/* ---- 删除所有数据：侧栏最底下一行小字，点一次才变成确认 ---- */
+	.wipe {
+		margin-top: 40px;
+		padding-top: 16px;
+		border-top: 1px solid var(--line);
+	}
+	.wipe button {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--t3);
+		font: inherit;
+		font-size: var(--fs-s);
+		line-height: var(--lh-body);
+		text-align: left;
+		cursor: pointer;
+		transition: color var(--fast) var(--ease);
+	}
+	.wipe button:hover,
+	.wipe button.armed {
+		color: var(--t1);
+	}
+	.wipe button:focus-visible {
+		outline: 2px solid var(--t2);
+		outline-offset: 3px;
+		border-radius: var(--radius-xs);
+	}
+	.wipe p {
+		margin: 8px 0 0;
+		font-size: var(--fs-s);
+		color: var(--t2);
+	}
+
 	/* ---- 建议条：一句话 + 两个动作，不用卡片阴影 ---- */
 	.hint {
 		display: flex;
@@ -911,13 +978,21 @@
 			grid-template-columns: minmax(0, 1fr);
 			gap: 24px;
 		}
+		/* 窄屏把侧栏拆开：搜索、课名在上，删除数据那行挪到页面最底下 */
 		.side {
-			position: static;
+			display: contents;
+		}
+		.body {
+			order: 1;
+		}
+		.wipe {
+			order: 2;
+			margin-top: 16px;
 		}
 		.courses {
 			flex-direction: row;
 			overflow-x: auto;
-			margin-top: 16px;
+			margin-top: -8px;
 			scrollbar-width: none;
 			/* 右边缘渐隐：告诉人还能往右滑 */
 			mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);

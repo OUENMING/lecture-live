@@ -11,7 +11,6 @@ const DB_NAME = 'classlive';
 const DB_VERSION = 1;
 const LINES = 'lines';
 const SESSIONS = 'sessions';
-const DAY_MS = 86_400_000;
 const SEQ_MAX = Number.MAX_SAFE_INTEGER;
 
 export interface OpenOptions {
@@ -227,33 +226,5 @@ export async function openStore(opts: OpenOptions = {}): Promise<LineStore> {
 			});
 		},
 
-		async purgeOlderThan(days = 30) {
-			return run<number>(db, [LINES, SESSIONS], 'readwrite', (tx, finish) => {
-				const floor = now() - days * DAY_MS;
-				const sessions = tx.objectStore(SESSIONS);
-				const lines = tx.objectStore(LINES);
-				let removed = 0;
-				const all = sessions.getAll() as IDBRequest<SessionMeta[]>;
-				all.onsuccess = () => {
-					const old = all.result.filter((m) => m.ended_at !== null && m.ended_at < floor);
-					let left = old.length;
-					if (left === 0) return finish(0);
-					for (const meta of old) {
-						// 还有没传上去的句子（离线下课、一直没补传成功）不删 —— 删了就再也找不回（OCR B）
-						const range = IDBKeyRange.bound([meta.session_id, 0], [meta.session_id, SEQ_MAX]);
-						const last = lines.openKeyCursor(range, 'prev');
-						last.onsuccess = () => {
-							const k = last.result?.key as [string, number] | undefined;
-							if (!k || k[1] <= meta.acked_seq) {
-								sessions.delete(meta.session_id);
-								lines.delete(range);
-								removed++;
-							}
-							if (--left === 0) finish(removed);
-						};
-					}
-				};
-			});
-		}
 	};
 }

@@ -16,7 +16,8 @@
 	import { createPrompt } from '#lib/translate/index.ts';
 	import { mergeForContext, termsForClass } from '#lib/terms/cloud.ts';
 	import { renameCourse, retryPendingRenames, COURSE_MAX } from '#lib/after/rename.ts';
-	import { downloadMarkdown, downloadText } from '#lib/after/export.ts';
+	import { downloadMarkdown } from '#lib/after/export.ts';
+	import { createTelemetry, type Telemetry } from '#lib/telemetry/index.ts';
 	import { ApiError, type LiveSummary } from '#lib/api/index.ts';
 	import { pollEvery } from '#lib/summary/poll.ts';
 	import { portableNote } from '#lib/after/note-frame.ts';
@@ -36,8 +37,6 @@
 	/** 本机没有、服务器也没拿到 */
 	let remoteErr = $state(false);
 	const sid = $derived(page.url.searchParams.get('session') ?? '');
-	/** 从上课页「下课」过来、已经自动下载过一份 */
-	const justSaved = $derived(page.url.searchParams.get('saved') === '1');
 	const marked = $derived(new Set(sid ? marksOf(sid) : []));
 	const markedLines = $derived(lines.filter((l) => marked.has(l.seq)));
 
@@ -179,7 +178,7 @@
 			});
 			fillNote = r.failed
 				? `补上了 ${r.filled} 句，还有 ${r.failed} 句没译出（多半是网络问题，下次打开这页会再试）。`
-				: `课上没来得及译的 ${r.filled} 句已经补上了。${justSaved ? '下课时自动下载的那份没有这些，要完整版可以再点「下载」。' : ''}`;
+				: `课上没来得及译的 ${r.filled} 句已经补上了。`;
 		} catch {
 			fillNote = '补译没成功，下次打开这页会再试。';
 		} finally {
@@ -263,21 +262,22 @@
 		}
 	}
 
-	let confirmWipe = $state(false);
-	async function wipe() {
-		if (!confirmWipe) {
-			confirmWipe = true;
-			setTimeout(() => (confirmWipe = false), 4000);
-			return;
-		}
-		await store?.deleteAll();
-		clearLocalMarks();
-		confirmWipe = false;
-		sessions = [];
-	}
 
-	const downloadMd = () => downloadMarkdown(meta, lines, marked);
-	const downloadTxt = () => downloadText(meta, lines);
+	// 下载只两样（Owen 12-09）：字幕和翻译 = Markdown，笔记 = HTML。每次下载记一条遥测，看大家下不下、下哪样
+	let tel: Telemetry | null = null;
+	function trackDownload(kind: 'lines' | 'note', fmt: 'md' | 'html') {
+		try {
+			tel ??= createTelemetry({ sessionId: serverId ?? undefined });
+			tel.track('download', { kind, fmt, session_id: serverId ?? meta?.session_id ?? '', source: remote ? 'server' : 'local' });
+			void tel.flush();
+		} catch {
+			/* 遥测出错不挡下载 */
+		}
+	}
+	function downloadLines() {
+		downloadMarkdown(meta, lines, marked);
+		trackDownload('lines', 'md');
+	}
 
 	// ---- 课后笔记 ----
 	/** none = 没传到服务器；waiting = 服务器还没开始写（含下课还没送达）；writing = 正在写 */
@@ -307,7 +307,6 @@
 	const hasMeta = $derived(!!meta);
 	let noteStatus = $state<NoteStatus>('loading');
 	let noteHtml = $state('');
-	let noteExpires = $state<number | null>(null);
 	let noteSummary = $state<LiveSummary | null>(null);
 	let noteError = $state('');
 	let view = $state<'note' | 'lines'>('note');
@@ -352,7 +351,6 @@
 		noteHtml = '';
 		noteSummary = null;
 		noteError = '';
-		noteExpires = null;
 		if (!hasMeta) return;
 		if (!id) {
 			noteStatus = 'none';
@@ -398,15 +396,11 @@
 				noteStatus = v.status;
 				if (v.status === 'skipped' && !viewPicked) view = 'lines';
 				if (v.html) noteHtml = v.html;
-				if (v.expires !== undefined) noteExpires = v.expires;
 				if (v.summary) noteSummary = v.summary;
 			}
 		});
 		return () => p.stop();
 	});
-	const keepUntil = $derived(
-		noteExpires ? new Date(noteExpires).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) : ''
-	);
 	const noteName = $derived(`${courseLabel(meta?.course ?? '')} ${meta ? new Date(meta.started_at).toLocaleDateString('sv-SE') : ''} 笔记`.trim());
 	function saveBlob(text: string, type: string, ext: string) {
 		const url = URL.createObjectURL(new Blob([text], { type }));
@@ -416,20 +410,11 @@
 		a.click();
 		setTimeout(() => URL.revokeObjectURL(url), 1000);
 	}
-	let mdBusy = $state(false);
-	async function downloadNoteMd() {
-		if (!serverId || mdBusy) return;
-		mdBusy = true;
-		try {
-			const md = await api.getNote(serverId, 'md');
-			if (md) saveBlob(md, 'text/markdown;charset=utf-8', 'md');
-		} catch (e) {
-			noteError = e instanceof Error ? e.message : String(e);
-		} finally {
-			mdBusy = false;
-		}
+	function downloadNoteHtml() {
+		if (!noteHtml) return;
+		saveBlob(portableNote(noteHtml), 'text/html;charset=utf-8', 'html');
+		trackDownload('note', 'html');
 	}
-	const downloadNoteHtml = () => noteHtml && saveBlob(portableNote(noteHtml), 'text/html;charset=utf-8', 'html');
 	const noteWorking = $derived(noteStatus === 'loading' || noteStatus === 'waiting' || noteStatus === 'writing');
 </script>
 
@@ -506,9 +491,9 @@
 				{#if nameNote}<p class="hint" role="status">{nameNote}</p>{/if}
 				{#if fillNote}<p class="hint" role="status">{fillNote}</p>{/if}
 				<p class="hint">
-					{#if justSaved}下课时已经把字幕下载了一份 Markdown，在「下载」文件夹。{/if}{remote ? '这节的字幕是从服务器读的；' : '字幕存在这台电脑；'}{serverId
-						? `字幕和笔记也存在服务器上${keepUntil ? `，保留到 ${keepUntil}` : ' 30 天'}。`
-						: '这节没传到服务器。'}
+					{serverId
+						? '测试期间字幕、翻译、笔记和录音都存在服务器上，测试结束后统一删除；需要的话可以随时下载，也可以在笔记库删除所有数据。'
+						: '这节没传到服务器，字幕只在这台电脑的浏览器里；需要的话可以随时下载。'}
 				</p>
 			</header>
 
@@ -545,15 +530,8 @@
 					>
 				</div>
 				<div class="actions">
-					{#if view === 'note'}
-						{#if noteStatus === 'done'}
-							<button class="btn" type="button" onclick={downloadNoteHtml}>下载笔记</button>
-							<button class="btn quiet" type="button" onclick={downloadNoteMd} disabled={mdBusy}>{mdBusy ? '正在取…' : 'Markdown'}</button>
-						{/if}
-					{:else}
-						<button class="btn" type="button" onclick={downloadMd} disabled={lines.length === 0}>下载字幕</button>
-						<button class="btn quiet" type="button" onclick={downloadTxt} disabled={lines.length === 0}>纯文本</button>
-					{/if}
+					<button class="btn" type="button" onclick={downloadLines} disabled={lines.length === 0}>下载字幕和翻译</button>
+					<button class="btn" type="button" onclick={downloadNoteHtml} disabled={noteStatus !== 'done' || !noteHtml}>下载笔记</button>
 					<a class="btn quiet" href="/">再上一节</a>
 				</div>
 			</div>
@@ -635,28 +613,6 @@
 					</ol>
 				{/if}
 			</div>
-		{:else}
-			<header class="head">
-				<h1 class="serif">我的课</h1>
-				<p class="muted">存在这台电脑浏览器里的课，也同步到服务器存 30 天。</p>
-			</header>
-			{#if sessions.length === 0}
-				<p class="muted">还没有上过课。<a href="/">去开一节</a></p>
-			{:else}
-				<ul class="list">
-					{#each sessions as s (s.session_id)}
-						<li>
-							<a href={`/after?session=${encodeURIComponent(s.session_id)}`}>
-								<span class="c" class:untitled={!s.course.trim()}>{courseLabel(s.course)}</span>
-								<span class="muted">{when(s)}</span>
-							</a>
-						</li>
-					{/each}
-				</ul>
-				<button class="btn quiet wipe" class:armed={confirmWipe} type="button" onclick={wipe}>
-					{confirmWipe ? '再点一次，全部删掉（不能恢复）' : '删除这台电脑上的全部记录'}
-				</button>
-			{/if}
 		{/if}
 	</main>
 </div>
@@ -916,9 +872,6 @@
 		line-height: var(--lh-body);
 		color: var(--ink-3);
 	}
-	.muted a {
-		color: var(--ink);
-	}
 	.meta-line {
 		font-size: var(--fs-s);
 	}
@@ -1017,7 +970,6 @@
 	}
 	.btn:focus-visible,
 	.link:focus-visible,
-	.list a:focus-visible,
 	.marked a:focus-visible {
 		outline: 2px solid var(--ink);
 		outline-offset: 2px;
@@ -1074,7 +1026,6 @@
 		}
 	}
 	.lines,
-	.list,
 	.marked ol {
 		list-style: none;
 		margin: 0;
@@ -1148,41 +1099,4 @@
 		text-underline-offset: 3px;
 	}
 
-	.list {
-		max-width: 720px;
-	}
-	.list a {
-		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 12px;
-		padding: 16px 0;
-		border-bottom: 1px solid var(--rule);
-		color: var(--ink);
-		text-decoration: none;
-	}
-	.list a:hover .c {
-		text-decoration: underline;
-		text-underline-offset: 3px;
-	}
-	.list .muted {
-		flex: none;
-		font-size: var(--fs-s);
-	}
-	.c {
-		font-weight: 600;
-		overflow-wrap: anywhere;
-	}
-	.c.untitled {
-		font-weight: 400;
-		color: var(--ink-2);
-	}
-	.wipe {
-		margin: 32px 0 0 -16px; /* 字和列表左缘对齐 */
-		color: var(--ink-3);
-	}
-	.wipe.armed {
-		color: var(--ink);
-		border-color: var(--ink);
-	}
 </style>

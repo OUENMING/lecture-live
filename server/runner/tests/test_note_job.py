@@ -174,6 +174,13 @@ class NoteJobTest(unittest.TestCase):
         self.assertIn("fedcba9876543210",
                       llm_client.headers("sk-x")["X-ClassLive-Bill-To"] + "x")
 
+    def test_bill_header_passes_deadline(self):
+        # OCR 12-10：billing 包装少收 deadline → chat_json 三参调用在 runner 上全 TypeError（atom / 节计划 / 回顾静默失败）
+        note_job.install_bill_to("0123456789abcdef")
+        h = llm_client.headers("cl-runner-testcode", "note", 150.0)
+        self.assertEqual(h["X-ClassLive-Bill-To"], "0123456789abcdef")
+        self.assertIn("X-ClassLive-Deadline", h)
+
     def test_fail_missing_credentials(self):
         cred_backup = _CRED.read_text(encoding="utf-8")
         _CRED.unlink()

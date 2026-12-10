@@ -20,8 +20,10 @@ def install() -> None:
     if getattr(cur, "_cl_bill", False):
         return
 
-    def headers(key, call_class=""):
-        h = cur(key, call_class)
+    # 签名跟 `llm_client.headers` 同步（2026-12-10：漏了 deadline，chat_json 三参调用在 runner 上全 TypeError，
+    # 笔记的 atom / 节计划 / 课前回顾静默失败）。多出来的参数原样透传。
+    def headers(key, call_class="", *args, **kwargs):
+        h = cur(key, call_class, *args, **kwargs)
         b = CTX.get() or _default
         if b:
             h["X-ClassLive-Bill-To"] = b

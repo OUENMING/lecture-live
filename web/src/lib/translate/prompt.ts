@@ -36,8 +36,8 @@ export type PythonCall = (name: string, args: readonly unknown[]) => unknown;
 export interface PromptBuilder {
 	/** 定稿句请求体（桌面 `fix_and_translate_stream`，含末尾任务指令） */
 	final(en: string, context: readonly string[], cfg?: TermConfig): Promise<Prompt>;
-	/** 草稿句请求体（桌面 `translate_draft`） */
-	draft(en: string, context: readonly string[], cfg?: TermConfig): Promise<Prompt>;
+	/** 草稿句请求体（桌面 `translate_draft`）；`prevZh` = 同一句上一版显示的中文（偏置重译），空 = 不带 */
+	draft(en: string, context: readonly string[], cfg?: TermConfig, prevZh?: string): Promise<Prompt>;
 	draftBegin(seg: number, text: string): Promise<DraftBegin>;
 	draftAccept(seq: number, seg: number, gen: number): Promise<boolean>;
 	draftFinal(seg: number): Promise<boolean>;
@@ -54,8 +54,8 @@ export function pyPrompt(call: PythonCall): PromptBuilder {
 	return {
 		final: async (en, context, cfg) =>
 			parse(call('build_request', [en, JSON.stringify([...context]), cfgOf(cfg)])) as Prompt,
-		draft: async (en, context, cfg) =>
-			parse(call('build_draft_request', [en, JSON.stringify([...context]), cfgOf(cfg)])) as Prompt,
+		draft: async (en, context, cfg, prevZh) =>
+			parse(call('build_draft_request', [en, JSON.stringify([...context]), cfgOf(cfg), prevZh ?? ''])) as Prompt,
 		draftBegin: async (seg, text) => parse(call('draft_begin', [seg, text])) as DraftBegin,
 		draftAccept: async (seq, seg, gen) => Boolean(call('draft_accept', [seq, seg, gen])),
 		draftFinal: async (seg) => Boolean(call('draft_final', [seg]))

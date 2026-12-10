@@ -104,8 +104,8 @@ export function createPrompt(opts: PromptClientOptions = {}): PromptBuilder & { 
 		ready: () => ready.then(() => undefined),
 		final: (en: string, context: readonly string[], cfg?: TermConfig) =>
 			call('build_request', [en, context, cfg]).then((r) => r as Prompt),
-		draft: (en: string, context: readonly string[], cfg?: TermConfig) =>
-			call('build_draft_request', [en, context, cfg]).then((r) => r as Prompt),
+		draft: (en: string, context: readonly string[], cfg?: TermConfig, prevZh?: string) =>
+			call('build_draft_request', [en, context, cfg, prevZh ?? '']).then((r) => r as Prompt),
 		draftBegin: (seg: number, text: string) =>
 			call('draft_begin', [seg, text]).then((r) => r as DraftBegin),
 		draftAccept: (seq: number, seg: number, gen: number) =>

@@ -301,7 +301,7 @@ def load(path) -> list[dict]:
             out[rid].update({k: rec[k] for k in
                              ("t", "quote", "zh", "src", "source", "changed", "type",
                               "title", "date", "time", "inferred", "phrase",
-                              "undecided", "quote_kind") if k in rec})
+                              "undecided", "quote_kind", "alt_date") if k in rec})
         elif rid in out:
             if rec.get("kind") == "decision":
                 out[rid].update({k: rec[k] for k in
@@ -502,7 +502,7 @@ class Board:
                                       ("id", "t", "quote", "zh", "src", "source",
                                        "changed", "type", "title", "date", "time",
                                        "inferred", "phrase", "undecided",
-                                       "quote_kind")}}
+                                       "quote_kind", "alt_date") if k in it}}
         append(self._path, rec)
         return dict(it)
 

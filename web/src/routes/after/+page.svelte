@@ -265,15 +265,24 @@
 
 	// 下载只两样（Owen 12-09）：字幕和翻译 = Markdown，笔记 = HTML。每次下载记一条遥测，看大家下不下、下哪样
 	let tel: Telemetry | null = null;
-	function trackDownload(kind: 'lines' | 'note', fmt: 'md' | 'html') {
+	function track(type: string, data: Record<string, unknown>) {
 		try {
 			tel ??= createTelemetry({ sessionId: serverId ?? undefined });
-			tel.track('download', { kind, fmt, session_id: serverId ?? meta?.session_id ?? '', source: remote ? 'server' : 'local' });
+			tel.track(type, { session_id: serverId ?? meta?.session_id ?? '', source: remote ? 'server' : 'local', ...data });
 			void tel.flush();
 		} catch {
-			/* 遥测出错不挡下载 */
+			/* 遥测出错不挡界面 */
 		}
 	}
+	const trackDownload = (kind: 'lines' | 'note', fmt: 'md' | 'html') => track('download', { kind, fmt });
+	// 打开课后页记一次（Owen 12-10 ③）：等笔记状态定下来（不再是 loading）再发，has_note 才准；每节只记一次
+	let viewedFor = '';
+	$effect(() => {
+		if (!meta || noteStatus === 'loading' || viewedFor === meta.session_id) return;
+		viewedFor = meta.session_id;
+		track('after_view', { has_note: noteStatus === 'done' });
+	});
+
 	function downloadLines() {
 		downloadMarkdown(meta, lines, marked);
 		trackDownload('lines', 'md');

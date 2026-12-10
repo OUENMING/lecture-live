@@ -20,6 +20,7 @@
 	import { holdWakeLock, watchHidden, type WakeDeps, type WakeLockHandle } from '#lib/live/wake.ts';
 	import { createAutoEnd, type AutoEnd } from '#lib/live/autoend.ts';
 	import { createBackAsk } from '#lib/live/back-ask.ts';
+	import { createLeaveHint, pipCap, registerAutoPip, type PipCap } from '#lib/live/auto-pip.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import { api, type LiveSummary, type SummaryDuty } from '#lib/api/index.ts';
 	import { pollEvery } from '#lib/summary/poll.ts';
@@ -200,6 +201,18 @@
 		return live?.sync ?? null;
 	});
 	let pipWin = $state<Window | null>(null);
+	/** 这次小窗是切走时自动开的（回来就自动收）；pip_close 带上 */
+	let pipAuto = false;
+	let pipOpenedAt = 0;
+	/** 小窗能力：auto 能自动开 / manual 只能手动 / none 没有；自动开失败一次就降成 manual（不重试） */
+	let pipCapNow: PipCap = 'none';
+	let unAutoPip: (() => void) | null = null;
+	/** 离开期间小窗开过（离开提示据此不提示） */
+	let pipDuringAway = false;
+	const leaveHint = createLeaveHint();
+	/** 开不了小窗的浏览器回来时那一句（每节最多一次；和「还在上课吗」同一条横幅） */
+	let leaveNote = $state('');
+	let leaveTimer: ReturnType<typeof setTimeout> | undefined;
 	/** 下课弹窗开着（点「下课」先问要不要笔记，见 EndDialog） */
 	let endAsk = $state(false);
 	/** 整节课上了多少秒：接回的课把之前那页也算上 */
@@ -479,9 +492,19 @@
 				if (phase !== 'live' || !live || ending) return;
 				if (document.visibilityState === 'hidden') {
 					backJudge.hidden();
+					leaveHint.hidden();
+					pipDuringAway = !!pipWin;
 					if (backAskTimer) clearTimeout(backAskTimer);
 					backAskTimer = null;
 					return;
+				}
+				// 回来了：自动开的小窗自动收（Chrome 一般自己会收，这里兜底）
+				if (pipWin && pipAuto) pipWin.close();
+				const hint = leaveHint.shown(pipCapNow, pipDuringAway);
+				if (hint) {
+					leaveNote = hint;
+					clearTimeout(leaveTimer);
+					leaveTimer = setTimeout(() => (leaveNote = ''), 15_000);
 				}
 				if (backAsk) {
 					armBackAsk();
@@ -507,6 +530,12 @@
 						return;
 					}
 					live = h;
+					// ① 切走自动开小窗：页面在用麦克风时 Chrome 120+ 会调这个动作；注册不了就降成手动
+					pipCapNow = pipCap(globalThis as never);
+					if (pipCapNow === 'auto') {
+						unAutoPip = registerAutoPip(navigator.mediaSession as never, () => void openPip(true));
+						if (!unAutoPip) pipCapNow = 'manual';
+					}
 					if (h.resumed) {
 						showMicNote('已接回刚才这节课，接着上。');
 						void restorePrior(h);
@@ -570,6 +599,9 @@
 			for (const un of frameUnsubs) un();
 			document.removeEventListener('fullscreenchange', onFs);
 			demo.pause();
+			unAutoPip?.();
+			clearTimeout(leaveTimer);
+			clearTimeout(fontTimer);
 			pipWin?.close();
 			gone = true;
 			screenLock?.release();
@@ -585,6 +617,7 @@
 		backAskTimer = null;
 		const ask = backAsk;
 		backAsk = null;
+		leaveNote = ''; // 和「还在上课吗」合在一条里的那句一起收
 		if (!ask) return;
 		if (stay) autoEnd?.cancel(); // 人回来了：后台那条倒计时一并作废
 		else void endClass(true, 'back-answer');
@@ -606,17 +639,26 @@
 		theme = t;
 		persist('cl.capTheme', t);
 	}
+	// 字号连按只记最后一次（停 1 秒才发）
+	let fontTimer: ReturnType<typeof setTimeout> | undefined;
 	function setScale(i: number) {
-		scaleIdx = Math.max(0, Math.min(SCALES.length - 1, i));
+		const next = Math.max(0, Math.min(SCALES.length - 1, i));
+		if (next === scaleIdx) return;
+		scaleIdx = next;
 		persist('cl.capScale', String(scaleIdx));
+		clearTimeout(fontTimer);
+		fontTimer = setTimeout(() => live?.track('font_size', { size: SCALES[scaleIdx] }), 1000);
 	}
 	function setMode(m: Mode) {
+		if (m === mode) return;
 		mode = m;
 		persist('cl.capMode', m);
+		live?.track('caption_mode', { mode: m });
 	}
 	function toggleRail() {
 		rail = !rail;
 		persist('cl.rail', rail ? '1' : '0');
+		live?.track('sidebar', { open: rail });
 	}
 	function toggleFull() {
 		if (document.fullscreenElement) document.exitFullscreen();
@@ -660,6 +702,11 @@
 			pipWin.close();
 			return;
 		}
+		await openPip(false);
+	}
+
+	async function openPip(auto: boolean) {
+		if (pipWin) return;
 		const dpip = (globalThis as unknown as { documentPictureInPicture: { requestWindow(o: object): Promise<Window> } })
 			.documentPictureInPicture;
 		// 小窗尺寸记住：每个人摆课件的方式不同，上次拖成什么样这次就还是什么样
@@ -680,16 +727,28 @@
 			// 社区同一报错，见 tauri#14411、cef#3685）。这种情况点几次都开不了，直接说换浏览器。
 			const msg = e instanceof Error ? e.message : String(e);
 			const host = /no window/i.test(msg);
+			if (auto) {
+				// 自动开失败：记一次、注销、降成手动，不重试，也不在主页面弹（学生此刻看不见主页面）
+				live?.track('pip_fail', { auto: true, err: msg.slice(0, 200), ua: navigator.userAgent.slice(0, 200) });
+				unAutoPip?.();
+				unAutoPip = null;
+				pipCapNow = host ? 'none' : 'manual';
+				return;
+			}
+			if (host) pipCapNow = 'none';
 			pipFail = host
 				? '这个浏览器开不了小窗（字幕在这页照常出）。想用小窗请换 Chrome 或 Edge 打开'
 				: '小窗这次没打开，再点一次试试（字幕在这页照常出）';
-			live?.track('pip_fail', { err: msg.slice(0, 200), ua: navigator.userAgent.slice(0, 200) });
+			live?.track('pip_fail', { auto: false, err: msg.slice(0, 200), ua: navigator.userAgent.slice(0, 200) });
 			clearTimeout(pipFailTimer);
 			pipFailTimer = setTimeout(() => (pipFail = ''), 6000);
 			console.warn('pip requestWindow failed', e);
 			return;
 		}
-		live?.track('pip_open', {});
+		live?.track('pip_open', { auto });
+		pipAuto = auto;
+		pipOpenedAt = Date.now();
+		if (document.visibilityState === 'hidden') pipDuringAway = true;
 		copyStyles(w.document);
 		w.document.title = `ClassLive · ${course}`;
 		// 焦点在小窗里时按键也要管用（M 标记、+/− 字号、P 收回）
@@ -724,6 +783,8 @@
 			persist('cl.pipSize', JSON.stringify({ width: w.innerWidth, height: w.innerHeight }));
 			unmount(app);
 			pipWin = null;
+			live?.track('pip_close', { ms: Date.now() - pipOpenedAt, auto: pipAuto });
+			pipAuto = false;
 		});
 	}
 
@@ -1056,7 +1117,11 @@
 			{#if backAsk}
 				<!-- ⭐ 2026-11-26：离开 ≥90 s 回来先问一声(合盖大概率是下课了);60 s 不答自动下课 -->
 				<div class="banner backask" role="alertdialog" aria-label="还在上课吗">
-					<span>刚才离开了 {backAsk.awayS >= 60 ? `${Math.round(backAsk.awayS / 60)} 分钟` : `${backAsk.awayS} 秒`} —— 还在上课吗?</span>
+					<span
+						>刚才离开了 {backAsk.awayS >= 60 ? `${Math.round(backAsk.awayS / 60)} 分钟` : `${backAsk.awayS} 秒`} —— 还在上课吗?{#if leaveNote}<small
+								class="leave">{leaveNote}</small
+							>{/if}</span
+					>
 					<span class="backask-buttons">
 						<button class="soft" type="button" onclick={() => backAnswer(true)}>还在上,继续</button>
 						<button class="end" type="button" onclick={() => backAnswer(false)}>下课了</button>
@@ -1064,6 +1129,11 @@
 				</div>
 			{:else if autoNote}
 				<p class="banner" role="status">{autoNote}</p>
+			{:else if leaveNote}
+				<p class="banner leave-banner" role="status">
+					<span>{leaveNote}</span>
+					<button class="soft" type="button" onclick={() => (leaveNote = '')}>知道了</button>
+				</p>
 			{:else if pipFail}
 				<p class="banner" role="status">{pipFail}</p>
 			{:else if micNote}
@@ -2011,6 +2081,25 @@
 	.banner.backask .backask-buttons {
 		display: flex;
 		gap: 0.5rem;
+	}
+	/* 开不了小窗的浏览器回来时那一句：并进「还在上课吗」时是第二行小字；单独出现时是一张能读完的卡 */
+	.banner .leave {
+		display: block;
+		margin-top: 4px;
+		font-size: var(--fs-xs);
+		font-weight: 400;
+		color: var(--on-glass-2);
+	}
+	.banner.leave-banner {
+		width: max-content;
+		max-width: min(36rem, calc(100vw - 32px));
+		padding: 10px 10px 10px 16px;
+		border-radius: var(--radius, 16px);
+		font-weight: 400;
+		line-height: 1.6;
+	}
+	.banner.leave-banner .soft {
+		flex: none;
 	}
 	.banner {
 		position: absolute;

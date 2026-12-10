@@ -18,6 +18,7 @@ interface Case {
 	en: string;
 	context: string[];
 	cfg: Record<string, unknown>;
+	prev_zh?: string;
 	final: { system: string; user: string };
 	draft: { system: string; user: string };
 }
@@ -71,12 +72,21 @@ test('定稿句请求体与桌面逐字相同（含两种上下文布局 / 术�
 	}
 });
 
-test('草稿句请求体与桌面逐字相同', async () => {
+test('草稿句请求体与桌面逐字相同（含偏置重译：同句第二版带上上一版中文）', async () => {
 	const p = await prompt();
 	for (const [i, c] of fx.cases.entries()) {
-		const got = await p.draft(c.en, c.context, c.cfg as never);
+		const got = await p.draft(c.en, c.context, c.cfg as never, c.prev_zh ?? '');
 		assert.equal(got.system, c.draft.system, `case ${i}: system 不同`);
 		assert.equal(got.user, c.draft.user, `case ${i}: user 不同`);
+		if (c.prev_zh) {
+			assert.ok(got.user.includes(c.prev_zh), `case ${i}: 偏置段没带上一版中文`);
+			assert.ok(
+				got.user.indexOf(c.prev_zh) < got.user.indexOf('Current speech'),
+				`case ${i}: 上一版该在 Current speech 之前`
+			);
+		} else {
+			assert.ok(!got.user.includes('Previous draft translation'), `case ${i}: 没带上一版却出现了偏置段`);
+		}
 	}
 });
 

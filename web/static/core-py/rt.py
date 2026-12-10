@@ -19,8 +19,9 @@
 调 `prompt_core` 拼请求体，`draft_begin` / `draft_accept` / `draft_final` 是
 `draft_translate.DraftView` 的那三个判据。为什么不让 TS 重写一遍：过期判据与提示词都是桌面
 的**同一份代码**，两边各写一份就等于放弃「逐字相同」这条判据。
-⚠️ `TRANSLATE_TAIL` 是本文件里唯一一段提示词文本 —— 它在桌面上属于
-`cloud_translator.fix_and_translate_stream`（那个模块带着 httpx，搬不进浏览器）。
+⚠️ 本文件里有两段提示词文本：`TRANSLATE_TAIL`（桌面上属于
+`cloud_translator.fix_and_translate_stream`）与 `DRAFT_BIAS_HEAD`（偏置重译，属于
+`cloud_translator.translate_draft`；那个模块带着 httpx，搬不进浏览器）。两段都与桌面逐字相同。
 `tests/translate/` 的 fixture 用桌面 CPython 真调一次生成，这里差一个字就会红。
 """
 from __future__ import annotations
@@ -349,17 +350,41 @@ def build_request(en: str, context_json: str, cfg: str) -> str:
                       ensure_ascii=False, sort_keys=True)
 
 
-def build_draft_request(en: str, context_json: str, cfg: str) -> str:
+def build_draft_request(en: str, context_json: str, cfg: str, prev_zh: str = "") -> str:
     """草稿句的请求体（`prompt_core.draft_user` + `DRAFT_SYSTEM_CLOUD`）。
 
     与桌面 `CloudTranslator.translate_draft` 一致：带前文（`CLASSLIVE_DRAFT_CONTEXT` 默认开），
     关掉那条开关在老版桌面上只是「消息 = 原文」，浏览器里没必要留那个口子。
+    `prev_zh` 非空 = 同一句上一版显示的中文（偏置重译，2026-12-10）：插在 Current speech
+    那段之前，措辞与桌面 `cloud_translator.DRAFT_BIAS_HEAD` 一字不改 —— 桌面那边也是
+    拼装层插、纯函数层（prompt_core）不动，这里照同一个位置。空则一个字符都不加，
+    与老消息逐字相同（fixture 钉着）。
     """
     c = _config(cfg)
     user = prompt_core.draft_user(c["domain"], c["always"], c["term_zh"], en,
                                   _context(context_json))
+    if prev_zh:
+        user = _draft_bias(user, en, prev_zh)
     return json.dumps({"system": DRAFT_SYSTEM_CLOUD, "user": user},
                       ensure_ascii=False, sort_keys=True)
+
+
+#: 偏置段的抬头。措辞与桌面 `cloud_translator.DRAFT_BIAS_HEAD`（源头：lecture-live 仓库
+#: docs/design/redesign-20261208/ab/biased_class_ab.py 的 `BIAS`，A/B 4 实测用的就是这段话）
+#: 一字不改。放在 rt.py 而不是 prompt_core：桌面那边也是拼装层（cloud_translator）插、
+#: 纯函数层不动；prompt_core 的临时来源在桌面 lecture-live-prompt 分支，不能从这里改。
+DRAFT_BIAS_HEAD = ("Previous draft translation of this same sentence (reuse its wording where it is still correct; "
+                   "change only what the new English requires, and append the rest):\n")
+#: Current speech 那段的完整抬头（拿整段当切点，不会切进正文里出现的同名子串）。
+_DRAFT_CURRENT = "Current speech (may stop mid-sentence; translate only what is there):\n"
+
+
+def _draft_bias(user: str, en: str, prev_zh: str) -> str:
+    """把偏置段插在 Current speech 之前；没有那段（三样皆空、消息 = 原文）则补齐两段。"""
+    if _DRAFT_CURRENT in user:
+        head, cur = user.split(_DRAFT_CURRENT, 1)
+        return head + DRAFT_BIAS_HEAD + prev_zh + "\n\n" + _DRAFT_CURRENT + cur
+    return DRAFT_BIAS_HEAD + prev_zh + "\n\n" + _DRAFT_CURRENT + en
 
 
 # ── 翻译：草稿的过期判据（`draft_translate.DraftView`，一个字都不在这里重写）

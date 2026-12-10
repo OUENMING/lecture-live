@@ -86,7 +86,7 @@
 	let moreOpen = $state(false);
 	const termCount = $derived(parseTerms(terms).length);
 	const moreSummary = $derived(
-		[course.trim(), termCount ? `${termCount} 个术语` : ''].filter(Boolean).join('，') || '可以不填，下课再填也行'
+		[course.trim(), termCount ? `${termCount} 个术语` : ''].filter(Boolean).join('，')
 	);
 	// 从课件生成候选术语（第一次点会下载约 13 MB 的 Python 运行时）
 	let prepBusy = $state(false);
@@ -247,7 +247,7 @@
 								</div>
 							{/if}
 							<div class="field">
-								<label for="terms">术语<span class="sum">{moreSummary}</span></label>
+								<label for="terms">术语{#if moreSummary}<span class="sum">{moreSummary}</span>{/if}</label>
 								<textarea
 									id="terms"
 									rows="4"
@@ -328,7 +328,7 @@
 								list="course-list"
 								autocomplete="off"
 								spellcheck="false"
-								placeholder="课名，可以不填"
+								placeholder="课名"
 								bind:value={course}
 								disabled={verdict !== 'ok'}
 							/>

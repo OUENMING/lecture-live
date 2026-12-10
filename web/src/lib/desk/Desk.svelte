@@ -81,7 +81,8 @@
 		{#if loading}
 			<div class="sk" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3 s"></i></div>
 		{:else if hit === 'error' || (listErr && !target)}
-			<p class="lab">没拿到上一节的回顾，网络好了刷新一下。笔记都还在，开课不受影响。</p>
+			<h1 class="last">今天上哪门课？</h1>
+			<p class="tip lead">没拿到上一节的回顾，网络好了刷新一下。笔记都还在，开课不受影响。</p>
 		{:else if target && rc && (rc.points.length || rc.open.length || title)}
 			<p class="lab">{recapLabel(title ? target : '', when, sure)}</p>
 			<h1 class="last">{title || target}</h1>
@@ -102,7 +103,8 @@
 				<p class="open">你标了 {rc.open.length} 处没听懂：{rc.open.join('；')}</p>
 			{/if}
 		{:else}
-			<h1 class="last quiet">下课后，这里放上一节的要点</h1>
+			<h1 class="last">今天上哪门课？</h1>
+			<p class="tip lead">下课后，这里会放上一节的要点：先自己想想，再点开对答案。</p>
 		{/if}
 		<div class="go">{@render children()}</div>
 	</section>
@@ -149,12 +151,19 @@
 </div>
 
 <style>
+	/* 两栏收成一块放在首屏视觉中线上（12-10 Owen：原来左栏标题顶天、开课胶囊沉底，中间一大片空）。
+	   宽屏不再拉满：内容块居中、最宽 1200，两栏顶边对齐；左栏 = 标题 + 要点 + 开课胶囊连成一组，不再用 auto 把胶囊推到底 */
 	.desk {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(280px, 400px);
-		gap: 48px clamp(40px, 6vw, 96px);
+		grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
+		align-content: center;
+		align-items: start;
+		gap: 48px clamp(48px, 7vw, 120px);
+		width: 100%;
+		max-width: calc(1200px + 2 * clamp(16px, 4vw, 56px)); /* 内容最宽 1200；窄于此时左边和顶栏的 logo 对齐 */
 		min-height: calc(100dvh - 72px);
-		padding: clamp(24px, 6vh, 72px) clamp(16px, 4vw, 56px) 32px; /* 左右与 SiteHeader 同一个 clamp */
+		margin: 0 auto;
+		padding: clamp(24px, 4vh, 48px) clamp(16px, 4vw, 56px) clamp(48px, 10vh, 120px); /* 下边多留一点：视觉中线比几何中线略高 */
 		box-sizing: border-box;
 	}
 	.main {
@@ -177,11 +186,9 @@
 		letter-spacing: -0.02em;
 		text-wrap: balance;
 	}
-	.last.quiet {
-		margin-top: 0;
-		font-size: var(--fs-xl);
-		font-weight: 500;
-		color: var(--t3);
+	.tip.lead {
+		margin-top: 16px;
+		font-size: var(--fs-m);
 	}
 	.pts {
 		display: grid;
@@ -242,8 +249,7 @@
 		color: var(--t2);
 	}
 	.go {
-		margin-top: auto;
-		padding-top: 40px;
+		margin-top: 40px;
 		max-width: 640px;
 	}
 
@@ -396,7 +402,7 @@
 			min-height: 0;
 		}
 		.go {
-			margin-top: 0;
+			margin-top: 32px;
 		}
 	}
 </style>

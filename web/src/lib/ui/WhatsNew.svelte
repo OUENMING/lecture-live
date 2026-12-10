@@ -21,8 +21,9 @@
 	function open(el: HTMLDialogElement) {
 		dlg = el;
 		if (!el.open) el.showModal();
-		// showModal 会把焦点给第一个能聚焦的元素 —— 有了「去看看」链接后那就成了链接（还带焦点框）；焦点留在「知道了」
-		el.querySelector<HTMLButtonElement>('footer button')?.focus();
+		// showModal 会把焦点给第一个能聚焦的元素（「去看看」链接，一打开就带焦点框）。焦点放在卡片本身：
+		// 不亮任何框，Tab 一下就到第一个链接 / 「知道了」，Esc 照样关
+		el.focus();
 		return () => {
 			dlg = undefined;
 		};
@@ -51,6 +52,7 @@
 	<dialog
 		{@attach open}
 		class="wn"
+		tabindex="-1"
 		data-cap="dark"
 		aria-labelledby="wn-title"
 		oncancel={(e) => {
@@ -61,6 +63,13 @@
 	>
 		<div class="card">
 			<header>
+				<!-- 标题左边一颗四角星，同桌面卡的 SF Symbol `sparkles`（几何图形，按 16 格画） -->
+				<svg class="spark" viewBox="0 0 16 16" aria-hidden="true"
+					><path d="M8 1.5Q8.6 7.4 14.5 8Q8.6 8.6 8 14.5Q7.4 8.6 1.5 8Q7.4 7.4 8 1.5Z" /><path
+						class="s2"
+						d="M13 1Q13.2 2.8 15 3Q13.2 3.2 13 5Q12.8 3.2 11 3Q12.8 2.8 13 1Z"
+					/></svg
+				>
 				<h2 id="wn-title">网页版更新了</h2>
 				<p class="sub">上次打开之后改了这些</p>
 			</header>
@@ -74,7 +83,10 @@
 								{@const href = linkOf(rel, i)}
 								<li class:greet={!l.tag}>
 									{#if l.tag}<span class="chip">{l.tag}</span>{/if}
-									<span>{l.text}{#if href}<a class="go" {href} onclick={(e) => go(e, rel.ver, href)}>去看看 →</a>{/if}</span>
+									<!-- unslop-anything-ignore clickable-div：点击在 <a> 上，检测器把外面的 span 算成了点击对象 -->
+									<span>{l.text}{#if href}<a class="go" {href} onclick={(e) => go(e, rel.ver, href)}
+											>去看看<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6h7M6.5 3l3 3-3 3" /></svg></a
+										>{/if}</span>
 								</li>
 							{/each}
 						</ul>
@@ -89,32 +101,55 @@
 {/if}
 
 <style>
+	/* 照桌面 whatsnew.py 的尺子：宽 460、内边距 20、圆角 16、版本间距 20、条目间距 7、标签 34×18 圆角 4。
+	   底子是桌面 HUD 毛玻璃的网页版：深色半透明 + 背后模糊（压在首页滚动字幕上，字糊成光，不跟卡里的字抢）；
+	   高度只靠阴影 + 顶边一道内高光，不再画一圈边框。字重按全站规矩只用 400 / 500 / 700。 */
 	.wn {
 		width: min(460px, calc(100vw - 32px));
 		max-height: calc(100vh - 64px);
 		margin: auto; /* 全站 reset 把 dialog 的 margin 清成 0 了，不写就贴在左上角 */
 		padding: 0;
-		border: 1px solid var(--glass-line);
+		border: 0;
 		border-radius: var(--radius);
-		/* 纸面上弹深色卡：玻璃再实一点（0.82 在浅底上发灰、底下的大标题会透上来） */
-		background: color-mix(in oklch, var(--glass-ground) 95%, transparent);
-		-webkit-backdrop-filter: var(--glass-blur);
-		backdrop-filter: var(--glass-blur);
-		box-shadow: var(--glass-shadow);
-		color: var(--on-glass);
+		background: rgb(30 31 35 / 0.72);
+		-webkit-backdrop-filter: blur(28px) saturate(150%);
+		backdrop-filter: blur(28px) saturate(150%);
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 0.08),
+			inset 0 0 0 1px rgb(255 255 255 / 0.04),
+			0 2px 6px rgb(0 0 0 / 0.25),
+			0 28px 72px rgb(0 0 0 / 0.55);
+		color: var(--t1);
 		font-family: var(--cl-font);
 		overflow: hidden;
+		outline: none; /* unslop-anything-ignore focus-removed：焦点停在卡片本身时不画框（见 open()）；卡里的链接和按钮各有焦点框 */
+	}
+	/* 不支持背后模糊（或用户要减少透明）：换成实底，字照样清楚 */
+	@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+		.wn {
+			background: var(--bg-3);
+		}
+	}
+	@media (prefers-reduced-transparency: reduce) {
+		.wn {
+			background: var(--bg-3);
+			backdrop-filter: none;
+			-webkit-backdrop-filter: none;
+		}
 	}
 	.wn[open] {
-		animation: rise var(--move) var(--ease) both;
+		animation: rise var(--spring-open-dur) var(--spring-open) both;
 	}
+	/* 背后压暗一点再微微糊开：卡浮起来，首页的字退到后面 */
 	.wn::backdrop {
-		background: oklch(0.2 0.01 60 / 0.18);
+		background: rgb(6 6 8 / 0.42);
+		-webkit-backdrop-filter: blur(3px);
+		backdrop-filter: blur(3px);
 	}
 	@keyframes rise {
 		from {
 			opacity: 0;
-			transform: translateY(6px) scale(0.985);
+			transform: translateY(8px) scale(0.97);
 		}
 	}
 	.card {
@@ -124,35 +159,56 @@
 		padding: 20px;
 	}
 	header {
-		margin-bottom: 14px;
+		display: grid;
+		grid-template-columns: auto 1fr;
+		column-gap: 8px;
+		align-items: center;
+		margin-bottom: 16px;
+	}
+	.spark {
+		width: 17px;
+		height: 17px;
+		fill: var(--t1);
+	}
+	.spark .s2 {
+		opacity: 0.6;
 	}
 	h2 {
 		margin: 0;
-		font: 600 var(--fs-m) / var(--lh-tight) var(--cl-font);
-		letter-spacing: 0.02em;
+		font: 500 var(--fs-l) / var(--lh-tight) var(--cl-font);
+		letter-spacing: 0.01em;
 	}
 	.sub {
+		grid-column: 1 / -1;
 		margin: 6px 0 0;
 		font-size: var(--fs-xs);
-		color: var(--on-glass-3);
+		color: var(--t3);
 	}
-	/* 一下跳好几版时在里面滚（桌面 BODY_MAX_H = 300） */
+	/* 一下跳好几版时在里面滚（桌面 BODY_MAX_H = 300），底边渐隐提示下面还有 */
 	.body {
 		display: grid;
 		gap: 20px;
 		max-height: 300px;
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		scrollbar-width: thin;
+		scrollbar-color: var(--line-2) transparent;
 	}
 	h3 {
 		display: flex;
 		gap: 8px;
 		align-items: baseline;
-		margin: 0 0 8px;
-		font: 600 var(--fs-xs) / 1.2 var(--cl-font);
-		color: var(--on-glass-2);
+		margin: 0 0 10px;
+		font: 500 var(--fs-s) / 1.2 var(--cl-font);
 		font-variant-numeric: tabular-nums;
-		letter-spacing: 0.04em;
+	}
+	h3 .v {
+		color: var(--t1);
+	}
+	h3 time {
+		font-size: var(--fs-xs);
+		font-weight: 400;
+		color: var(--t3);
 	}
 	ul {
 		display: grid;
@@ -163,74 +219,97 @@
 	}
 	li {
 		display: grid;
-		grid-template-columns: 40px 1fr;
+		grid-template-columns: 34px 1fr;
 		align-items: baseline;
 		gap: 10px;
 		font-size: var(--fs-s);
-		line-height: 1.5;
-		color: var(--on-glass);
+		line-height: 1.55;
+		color: rgb(237 237 235 / 0.9);
+		text-wrap: pretty;
 	}
 	li.greet {
 		grid-template-columns: 1fr;
 	}
-	h3 .v {
-		color: var(--on-glass);
-	}
-	/* 中性标签：三种同一个色（桌面 CHIP_BG_A 0.10 / CHIP_FG_A 0.72），同宽，文字左边对齐成一条线 */
+	/* 中性标签：三种同一个色、同宽（桌面 CHIP_BG_A 0.10 / CHIP_FG_A 0.72），文字左边对齐成一条线 */
 	.chip {
 		display: inline-grid;
 		place-items: center;
 		height: 18px;
-		border-radius: var(--radius-xs);
-		background: var(--glass-hover);
-		color: var(--on-glass-2);
-		font: 600 var(--fs-xs) / 1 var(--cl-font);
+		border-radius: 4px;
+		background: rgb(255 255 255 / 0.1);
+		color: rgb(255 255 255 / 0.72);
+		font: 500 11px / 1 var(--cl-font);
 		transform: translateY(-1px);
 	}
-	/* 跟在这条后面的小链接：比正文退一级，悬停回到正文色；不加下划线免得整卡花 */
+	/* 跟在这条后面的小链接：比正文退一级，悬停回到正文色；箭头是画的，跟字一样粗 */
 	.go {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
 		margin-left: 8px;
 		font-size: var(--fs-xs);
-		font-weight: 600;
-		color: var(--on-glass-2);
+		font-weight: 500;
+		color: var(--t3);
 		text-decoration: none;
 		white-space: nowrap;
 		border-radius: var(--radius-xs);
 		transition: color var(--fast) var(--ease);
 	}
+	.go svg {
+		width: 11px;
+		height: 11px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		transition: transform var(--fast) var(--ease);
+	}
 	.go:hover {
-		color: var(--on-glass);
+		color: var(--t1);
+	}
+	.go:hover svg {
+		transform: translateX(2px);
 	}
 	.go:focus-visible {
-		outline: 1.5px solid var(--on-glass-3);
+		outline: 1.5px solid var(--t3);
 		outline-offset: 2px;
 	}
 	footer {
 		display: flex;
 		justify-content: flex-end;
-		margin-top: 18px;
+		margin-top: 20px;
 	}
+	/* 能点的是胶囊（全站规矩）；主按钮是这一屏唯一的实心亮块 */
 	button {
-		height: 30px;
-		padding: 0 16px;
+		height: 32px;
+		padding: 0 18px;
 		border: 0;
-		border-radius: var(--radius-s);
-		background: var(--on-glass);
-		color: var(--glass-ground);
-		font: 600 var(--fs-s) / 1 var(--cl-font);
+		border-radius: var(--radius-pill);
+		background: var(--t1);
+		color: var(--bg);
+		font: 500 var(--fs-s) / 1 var(--cl-font);
 		cursor: pointer;
-		transition: opacity var(--fast) var(--ease);
+		transition:
+			background-color var(--fast) var(--ease),
+			transform var(--fast) var(--ease);
 	}
 	button:hover {
-		opacity: 0.88;
+		background: var(--press);
+	}
+	button:active {
+		transform: scale(0.97);
 	}
 	button:focus-visible {
-		outline: 1.5px solid var(--on-glass-3);
+		outline: 2px solid var(--t2);
 		outline-offset: 2px;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.wn[open] {
 			animation: none;
+		}
+		.go:hover svg {
+			transform: none;
 		}
 	}
 </style>

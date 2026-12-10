@@ -5438,8 +5438,10 @@ class Overlay:
         ⚠️ 用**开始时间**而不是"已进行 N 分钟" —— 那样**不需要定时刷新**
            （计划 §9.8 明写）。每分钟重画一次顶栏是白烧电、还会让文字跳。
         ⭐ 三档（作者 2026-09-30 拍板的「实时总结」）：
-           有章节 → `实时总结  最新一章标题 · since 开始时间`
-           有窗口没章节 → `实时总结  当前主题 · since 时间`
+           有章节 → `实时总结  最新一章标题 · 10:09 起`
+           有窗口没章节 → `实时总结  当前主题 · 10:09 起`
+        ⭐ 2026-12-10 Owen 定：标题跟右栏同一条排法 —— 有中文用中文、「只看英文」档才用英文
+           （原来永远用英文标题 + 英文 since + 精确到秒，中文界面里夹一句英文）；时间只留到分钟。
            什么都没有 → `实时总结`（**占位入口**，别让开课头几分钟找不到它；左边分栏小图标说明它能点。
            11-17 Owen：「点这里那三个字可以不要」—— 能简洁就简洁）
         ⭐ 2026-11-17 换皮：`▸` 换成左边的分栏小图标（`_split_icon`）；开头「实时总结」画暗一档
@@ -5453,11 +5455,20 @@ class Overlay:
         #    分不清谁是谁（作者实测）。新章节靠章节条自己的标题换掉来提示；`_outline_new`
         #    这个状态仍照旧维护（R 测试钉着它的判据），只是不上屏。
         dot = ""
+        # getattr：单测用只带 `_outline` 的假 self 调这个方法（见 test_live_summary ㊲）
+        only_en = getattr(self, "_trans_mode", "both") == "en"
+
+        def _pick(zh, en):
+            return (en if only_en else (zh or en)) or ""
+
+        def _since(t):
+            return f" · {str(t)[:5]} 起" if t else ""
+
         if chs:
             c = max(chs, key=lambda x: (x.get("t0") or ""))
-            return f"{dot}{CHAPTER_LEAD}{c.get('title') or '（无标题）'} · since {c.get('t0') or ''}"
+            return f"{dot}{CHAPTER_LEAD}{_pick(c.get('title_zh'), c.get('title')) or '（无标题）'}{_since(c.get('t0'))}"
         wins = self._outline.get("windows") or []
-        topic = (wins[-1].get("topic") if wins else "") or ""
+        topic = _pick(wins[-1].get("topic_zh"), wins[-1].get("topic")) if wins else ""
         if not topic:
             # ⭐ **还没有内容时也要有入口**（作者 2026-09-30）：
             #    原来返回空串 → 整条**隐藏** → 开课头几分钟**根本找不到入口**
@@ -5466,7 +5477,7 @@ class Overlay:
             #    ⚠️ 面板窄时会被尾部截断（`▸ AI 实时总…`）—— 那是**既有行为**
             #       （有标题那两档一样会截），不单独为它放宽 90px 的门槛。
             return f"{dot}{CHAPTER_LEAD.strip()}"
-        return f"{dot}{CHAPTER_LEAD}{topic} · since {wins[-1].get('t') or ''}"
+        return f"{dot}{CHAPTER_LEAD}{topic}{_since(wins[-1].get('t'))}"
 
     def _on_chapter_click(self) -> None:
         """章节条被点 → 开关纲要。**主入口**（计划 §9.9）。

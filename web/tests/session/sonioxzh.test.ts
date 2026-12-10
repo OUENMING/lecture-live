@@ -119,3 +119,11 @@ test('sxzh 开着不投机（投机请求带不上这句的 Soniox 中文）；�
 	off.push([off.row(1, 'draft', 'Prices fall.')], '', { cand: 'Prices fall.' });
 	assert.deepEqual(off.calls.spec, ['Prices fall.'], '关着：照旧投机');
 });
+
+test('等草稿：放行后不留条目（附和词 / 缓存句不发请求，也不该一直挂着）', async () => {
+	const { PH_SETTLE_MS } = await import('../../src/lib/session/live.svelte.ts');
+	const on = await setup(true);
+	on.push([on.row(1, 'final', 'Okay.', ' 好的')], '');
+	await new Promise((r) => setTimeout(r, PH_SETTLE_MS + 30));
+	assert.equal(on.hooks().draftReady(1), null, '到点放行后条目已删（没人来取也不泄漏）');
+});

@@ -693,3 +693,30 @@ test('等草稿长完：draftReady 回 Promise → 等它放行才发、发出�
 	await tr2.final(2, 'Then they rise.');
 	assert.equal(users.length, 1, '回 null → 直接发');
 });
+
+test('draftReady 出错不挂队列：抛错 → 照常立刻发；永不放行 → 最多等 DRAFT_READY_CAP_MS 也发', async () => {
+	const { DRAFT_READY_CAP_MS } = await import('../../src/lib/translate/translator.ts');
+	const p = await prompt();
+	let sent = 0;
+	const chat: ChatFn = async (opts) => {
+		sent += 1;
+		opts.onDelta?.('ZH: 好。\nEN: Ok.');
+		return 'ZH: 好。\nEN: Ok.';
+	};
+	const { tr, events } = bare(p, chat, {
+		draftOf: () => '好',
+		draftReady: () => {
+			throw new Error('判据坏了');
+		}
+	});
+	await tr.final(1, 'Okay then we go.');
+	assert.equal(sent, 1, '抛错照常发');
+	assert.ok(events.at(-1)?.done && !events.at(-1)?.failed);
+
+	const { tr: tr2 } = bare(p, chat, { draftOf: () => '好', draftReady: () => new Promise<void>(() => {}) });
+	const t0 = Date.now();
+	await tr2.final(2, 'Then we stop here.');
+	const waited = Date.now() - t0;
+	assert.equal(sent, 2, '永不放行也发出去了');
+	assert.ok(waited >= DRAFT_READY_CAP_MS - 50 && waited < DRAFT_READY_CAP_MS + 500, `等到上限（${waited} ms）`);
+});

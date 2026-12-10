@@ -819,7 +819,15 @@
 		if (autoNote) return autoNote.replace('动一下鼠标', '点一下小窗');
 		const st = sess?.status;
 		if ((st === 'reconnecting' || st === 'error') && quotaOut()) return '今天的网页额度用完了，识别已经停了';
+		// 本机翻译的提示只挂在主页面，小窗里得说一声（下载要在看得见的页面里点，OCR 12-10）
+		if (!mtNo && mode !== 'en' && sess?.mtState === 'offer') return '有几句云端没译出来，回主页面可开本机翻译';
 		return '';
+	}
+
+	/** 「不用」/「先看英文」：横幅收起，这节课也别再去试本机翻译 */
+	function declineMt() {
+		mtNo = true;
+		sess?.declineMt();
 	}
 
 	/** 今天的网页额度是不是已经用完（Soniox 到点结束流后的重连 / 报错不该说成「网断了」） */
@@ -1176,15 +1184,23 @@
 						{sess.status === 'silent' ? '6 秒没听到声音，检查一下麦克风' : sess.status === 'reconnecting' ? '网断了，正在自动重连（字幕恢复后接着出，不用重开课）' : sess.message}
 					{/if}
 				</p>
-			{:else if sess && !mtNo && (sess.mtState === 'offer' || sess.mtState === 'downloading')}
+			{:else if sess && !mtNo && mode !== 'en' && (sess.mtState === 'offer' || sess.mtState === 'downloading' || sess.mtState === 'failed')}
 				<!-- 云端翻译放弃了几句：浏览器自带的本机翻译能顶上，但语言包第一次下载必须由用户点（Translator API 的规矩） -->
 				<p class="banner mt-banner" role="status">
 					{#if sess.mtState === 'downloading'}
 						<span>正在下载本机翻译（第一次要等十来秒）…</span>
+						<span class="mt-buttons">
+							<button class="soft" type="button" onclick={declineMt}>先看英文</button>
+						</span>
+					{:else if sess.mtState === 'failed'}
+						<span>本机翻译这次没装上，没译出来的几句先看英文。</span>
+						<span class="mt-buttons">
+							<button class="soft" type="button" onclick={() => (mtNo = true)}>知道了</button>
+						</span>
 					{:else}
 						<span>云端翻译暂时连不上，有几句只有英文。可以先用浏览器自带的本机翻译顶上：第一次要下载约 80 MB，译得没那么准。</span>
 						<span class="mt-buttons">
-							<button class="soft" type="button" onclick={() => (mtNo = true)}>不用</button>
+							<button class="soft" type="button" onclick={declineMt}>不用</button>
 							<button class="end" type="button" onclick={() => void sess.enableMt()}>用本机翻译</button>
 						</span>
 					{/if}

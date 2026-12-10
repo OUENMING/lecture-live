@@ -28,8 +28,13 @@ export interface LocalMt {
 	dispose(): void;
 }
 
-/** 单句超时：本机模型实测 p90 61 ms，给到 3 s 仍没回就当坏了（别让一句挂住后面的链） */
+/** 单句超时：本机模型实测 p90 61 ms，给到 3 s 仍没回就当坏了（别让一句挂住后面的链）：这个实例销毁、下一句重建 */
 export const MT_TIMEOUT_MS = 3000;
+/**
+ * 建翻译器（含第一次下载约 80 MB 语言包）的上限。Edge 158 语言包已在时 create 10.7 s；下载卡住时
+ * 浏览器可能一直不 settle —— 不设上限，串行链和「正在下载」横幅会永远挂着（OCR 12-10）。
+ */
+export const MT_CREATE_TIMEOUT_MS = 90_000;
 
 export function createLocalMt(opts: { api?: TranslatorApi | null; source?: string; target?: string } = {}): LocalMt {
 	const api: TranslatorApi | null =
@@ -49,15 +54,41 @@ export function createLocalMt(opts: { api?: TranslatorApi | null; source?: strin
 		}
 	};
 
+	/** 销毁一个实例（吞掉错误：可能早已坏了） */
+	const kill = (t: { destroy?(): void } | null): void => {
+		try {
+			t?.destroy?.();
+		} catch {
+			/* 已经没了 */
+		}
+	};
+
 	const build = (): Promise<boolean> =>
 		(creating ??= (async () => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
 			try {
 				if (!api) return false;
-				tr = await api.create(pair);
-				return !closed;
+				// 同步调起 create()（用户激活只在这个任务里有效），再和上限赛跑
+				const made = api.create(pair);
+				const t = await Promise.race([
+					made,
+					new Promise<null>((r) => (timer = setTimeout(() => r(null), MT_CREATE_TIMEOUT_MS)))
+				]);
+				if (!t) {
+					// 超时：晚到的实例不再用，到了就销毁
+					void made.then(kill, () => {});
+					return false;
+				}
+				if (closed) {
+					kill(t); // dispose 之后才建好：别复活
+					return false;
+				}
+				tr = t;
+				return true;
 			} catch {
 				return false;
 			} finally {
+				clearTimeout(timer);
 				creating = null;
 			}
 		})());
@@ -86,11 +117,18 @@ export function createLocalMt(opts: { api?: TranslatorApi | null; source?: strin
 				const t = tr;
 				if (!t) return null;
 				let timer: ReturnType<typeof setTimeout> | undefined;
+				let timedOut = false;
 				try {
 					const out = await Promise.race([
 						t.translate(text),
-						new Promise<null>((r) => (timer = setTimeout(() => r(null), MT_TIMEOUT_MS)))
+						new Promise<null>((r) => (timer = setTimeout(() => ((timedOut = true), r(null)), MT_TIMEOUT_MS)))
 					]);
+					if (timedOut) {
+						// 实例卡住了（请求按序执行，后面每句都会排在它后面白等）：换一个
+						if (tr === t) tr = null;
+						kill(t);
+						return null;
+					}
 					return typeof out === 'string' && out.trim() ? out.trim() : null;
 				} catch {
 					return null;
@@ -104,11 +142,7 @@ export function createLocalMt(opts: { api?: TranslatorApi | null; source?: strin
 		},
 		dispose() {
 			closed = true;
-			try {
-				tr?.destroy?.();
-			} catch {
-				/* 已经没了 */
-			}
+			kill(tr);
 			tr = null;
 		}
 	};

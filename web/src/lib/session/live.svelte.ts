@@ -49,8 +49,11 @@ export const SILENCE_FRAMES = 60;
 export const LOUD_LEVEL = 0.008;
 /** 草稿桥换手点：定稿中文长到占位（封口时的草稿译文）的这个比例就换上（桌面 caption_flow.BRIDGE_RATIO） */
 export const BRIDGE_RATIO = 0.6;
-/** 本机机翻兜底在界面上的状态（见 `LiveSession.mtState`） */
-export type MtUi = '' | 'offer' | 'downloading' | 'on' | 'off';
+/**
+ * 本机机翻兜底在界面上的状态（见 `LiveSession.mtState`）：off = 用户点了「不用」（不再试）；
+ * failed = 点了「用」却没装上（界面要明说，不许静默消失，OCR 12-10）
+ */
+export type MtUi = '' | 'offer' | 'downloading' | 'on' | 'off' | 'failed';
 /** 本机机翻刚启用时往回补几句（更早的已经滚出屏幕，补了没人看） */
 /** sxzh：封口后最多等这么久让 Soniox 中文的尾巴到（实测最慢 238 ms，见 `#phWait`）；不长也不再等 */
 export const PH_SETTLE_MS = 300;
@@ -279,6 +282,11 @@ export class LiveSession {
 		for (const go of [...this.#phWait.values()]) go();
 		this.#tr?.close();
 		try {
+			this.#deps.localMt?.dispose(); // 浏览器 Translator 实例别留到下一节课（OCR 12-10）
+		} catch {
+			/* 已经没了 */
+		}
+		try {
 			this.#asr?.close();
 		} catch {
 			/* 已经关了 */
@@ -498,7 +506,7 @@ export class LiveSession {
 			return;
 		}
 		const mt = this.#deps.localMt;
-		if (!mt || this.#mt === 'off') return;
+		if (!mt || this.#mt === 'off' || this.#mt === 'failed') return;
 		const zh = await mt.translate(row.en);
 		// 等的这会儿这句可能被别的结果填上了（重试成功 / 课已结束）：只补仍然空着的失败句
 		if (!zh) {
@@ -527,13 +535,19 @@ export class LiveSession {
 		if (!mt) return Promise.resolve(false);
 		this.#setMt('downloading');
 		return mt.enable().then((ok) => {
-			this.#setMt(ok ? 'on' : 'off');
+			if (this.#mt === 'off') return ok; // 下载途中点了「先看英文」：尊重那次选择
+			this.#setMt(ok ? 'on' : 'failed');
 			if (ok) {
 				const todo = [...this.#trRows].filter(([, r]) => r.state === 'failed' && !r.zh).map(([seg]) => seg);
 				for (const seg of todo.slice(-MT_BACKFILL)) void this.#fillMt(seg, 'backfill');
 			}
 			return ok;
 		});
+	}
+
+	/** 用户点了「不用」/「先看英文」：这节课不再尝试本机机翻（不然每句失败还会去问一遍浏览器） */
+	declineMt(): void {
+		this.#setMt('off');
 	}
 
 	/** Soniox 中文草稿模式：句号后晚到的那块译文补进已封口那句的占位（定稿译文还没回来时才看得见） */
@@ -554,6 +568,8 @@ export class LiveSession {
 		const go = () => {
 			clearTimeout(timer);
 			this.#phWait.delete(seg);
+			// 已放行的不必再等：附和词 / 缓存命中的句子根本不发请求，不删就一直留着（OCR 12-10）
+			this.#phPromise.delete(seg);
 			release();
 		};
 		this.#phWait.set(seg, go);

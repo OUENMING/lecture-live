@@ -13,6 +13,8 @@ export type CapRow = {
 	pending?: boolean;
 	/** 说话人字母（主讲不标 → 没有）；Stream 在行首显示「说话人 B」 */
 	spk?: string;
+	/** 中文是本机机翻（见 session/live 的同名字段）；Stream 在行首显示「机翻」 */
+	mt?: boolean;
 };
 
 export class DemoPlayer {

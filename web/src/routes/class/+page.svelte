@@ -165,6 +165,8 @@
 		}
 	};
 	const sess = $derived(live?.session ?? null);
+	/** 本机机翻那条提示点了「不用」：这节课不再提 */
+	let mtNo = $state(false);
 	const STATUS_TEXT: Record<string, string> = {
 		starting: '正在连接',
 		listening: '在听',
@@ -1165,6 +1167,19 @@
 						{sess.status === 'silent' ? '6 秒没听到声音，检查一下麦克风' : sess.status === 'reconnecting' ? '网断了，正在自动重连（字幕恢复后接着出，不用重开课）' : sess.message}
 					{/if}
 				</p>
+			{:else if sess && !mtNo && (sess.mtState === 'offer' || sess.mtState === 'downloading')}
+				<!-- 云端翻译放弃了几句：浏览器自带的本机翻译能顶上，但语言包第一次下载必须由用户点（Translator API 的规矩） -->
+				<p class="banner mt-banner" role="status">
+					{#if sess.mtState === 'downloading'}
+						<span>正在下载本机翻译（第一次要等十来秒）…</span>
+					{:else}
+						<span>云端翻译暂时连不上，有几句只有英文。可以先用浏览器自带的本机翻译顶上：第一次要下载约 80 MB，译得没那么准。</span>
+						<span class="mt-buttons">
+							<button class="soft" type="button" onclick={() => (mtNo = true)}>不用</button>
+							<button class="end" type="button" onclick={() => void sess.enableMt()}>用本机翻译</button>
+						</span>
+					{/if}
+				</p>
 			{/if}
 			<Stream
 				bind:this={stream}
@@ -2119,6 +2134,21 @@
 	}
 	.banner.leave-banner .soft {
 		flex: none;
+	}
+	.banner.mt-banner {
+		display: flex;
+		gap: 1rem;
+		align-items: center;
+		max-width: min(44rem, calc(100vw - 32px));
+		padding: 10px 10px 10px 16px;
+		border-radius: var(--radius, 16px);
+		font-weight: 400;
+		line-height: 1.6;
+	}
+	.banner.mt-banner .mt-buttons {
+		display: flex;
+		flex: none;
+		gap: 0.5rem;
 	}
 	.banner {
 		position: absolute;

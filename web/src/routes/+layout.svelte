@@ -12,6 +12,8 @@
 	// 门面 → 上课的原地过渡（View Transitions；Chrome / Edge 有，别的浏览器直接切）
 	onNavigate((navigation) => {
 		if (!document.startViewTransition) return;
+		// 换页过渡本身就是入场：标一下，开课台等页面就不再各放一遍自己的入场（两层动效叠在一起会乱）
+		document.documentElement.dataset.nav = '1';
 		return new Promise((resolve) => {
 			try {
 				document.startViewTransition(async () => {

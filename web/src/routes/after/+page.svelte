@@ -720,6 +720,14 @@
 		backdrop-filter: blur(16px) saturate(1.2);
 		border-bottom: 1px solid var(--rule);
 	}
+	/* 系统「降低透明度」/「增强对比度」：吸顶条压成实心，底下滚过去的字不再透上来 */
+	@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+		.viewbar {
+			background: var(--paper);
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+		}
+	}
 	.views {
 		position: relative;
 		display: grid;

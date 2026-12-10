@@ -359,7 +359,6 @@
 							课名和术语
 						</button>
 					</div>
-					<p class="fine">开课时浏览器会问麦克风权限。测试期间字幕、翻译、笔记和录音都存在服务器上，测试结束后统一删除；需要的话可以随时下载，也可以申请删除所有数据。</p>
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -649,13 +648,6 @@
 	}
 	.link:hover {
 		color: var(--t1);
-	}
-	.fine {
-		margin: 10px 0 0;
-		padding: 0 25px; /* 和输入框里的字对齐：胶囊边 1 + 内边距 6 + 输入框 18 */
-		font-size: var(--fs-xs);
-		line-height: 1.6;
-		color: var(--t3);
 	}
 	.err {
 		margin: 12px 0 0;

@@ -3,6 +3,8 @@
 	// 右边是接下来的事儿和最近的笔记。数据只读：listSessions + getRecap；拿不到就各自显示空态 / 出错，不挡开课。
 	// 规则（猜课、小字、过滤）全在 desk.ts，这里只排版。版式照 docs/design/redesign-20261208/a3-desk.png。
 	import { onMount, untrack, type Snippet } from 'svelte';
+	import { quintOut } from 'svelte/easing';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import { api } from '#lib/api/index.ts';
 	import { getRecap, type RecapData } from '#lib/api/web-duties.ts';
 	import { card as recapCard } from '#lib/recap/card.ts';
@@ -24,6 +26,18 @@
 	}: { course?: string; onguess?: (g: Guess | null) => void; children: Snippet } = $props();
 
 	let guess = $state<Guess | null>(null);
+
+	// 数据到了的那一块从下面 10px、略糊处浮上来落定（骨架 → 成品不硬切）。用 Svelte 的 in: 而不是 CSS 关键帧：
+	// 只在这一块后来出现时放，开课台刚挂上时已经在的东西不放 —— 换页过来时不会和换页过渡叠两层
+	// 不是一刀切：主角（大标题）走得最远，配角少走一点，小字只淡入；间隔越往后越短（像一道波，不像节拍器）
+	function rise(_node: Element, { delay = 0, y = 6 } = {}) {
+		return {
+			delay,
+			duration: prefersReducedMotion.current ? 0 : 360,
+			easing: quintOut,
+			css: (t: number, u: number) => `opacity:${t};transform:translateY(${u * y}px);filter:blur(${u * 3}px)`
+		};
+	}
 
 	let sessions = $state<DeskSession[] | null>(null);
 	let listErr = $state(false);
@@ -81,12 +95,13 @@
 		{#if loading}
 			<div class="sk" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3 s"></i></div>
 		{:else if hit === 'error' || (listErr && !target)}
-			<p class="lab">没拿到上一节的回顾，网络好了刷新一下。笔记都还在，开课不受影响。</p>
+			<p class="lab" in:rise={{ y: 0 }}>没拿到上一节的回顾，网络好了刷新一下。笔记都还在，开课不受影响。</p>
+			<h1 class="last" in:rise={{ delay: 40, y: 12 }}>今天上哪门课？</h1>
 		{:else if target && rc && (rc.points.length || rc.open.length || title)}
-			<p class="lab">{recapLabel(title ? target : '', when, sure)}</p>
-			<h1 class="last">{title || target}</h1>
+			<p class="lab" in:rise={{ y: 0 }}>{recapLabel(title ? target : '', when, sure)}</p>
+			<h1 class="last" in:rise={{ delay: 40, y: 12 }}>{title || target}</h1>
 			{#if rc.points.length}
-				<ul class="pts">
+				<ul class="pts" in:rise={{ delay: 90, y: 8 }}>
 					{#each rc.points.slice(0, 3) as pt, i (i)}
 						<li>
 							<button type="button" class="pt" aria-expanded={!!shown[`${target}#${i}`]} disabled={!pt.explain} onclick={() => (shown[`${target}#${i}`] = !shown[`${target}#${i}`])}
@@ -96,13 +111,15 @@
 						</li>
 					{/each}
 				</ul>
-				<p class="tip">先想想每个是什么意思，再点开对答案。</p>
+				<p class="tip" in:rise={{ delay: 120, y: 0 }}>先想想每个是什么意思，再点开对答案。</p>
 			{/if}
 			{#if rc.open.length}
-				<p class="open">你标了 {rc.open.length} 处没听懂：{rc.open.join('；')}</p>
+				<p class="open" in:rise={{ delay: 140 }}>你标了 {rc.open.length} 处没听懂：{rc.open.join('；')}</p>
 			{/if}
 		{:else}
-			<h1 class="last quiet">下课后，这里放上一节的要点</h1>
+			<!-- 和有回顾时同一个结构（小字一行 + 大标题），左栏小字与右栏小标题顶边对齐 -->
+			<p class="lab" in:rise={{ y: 0 }}>下课后，这里会放上一节的要点</p>
+			<h1 class="last" in:rise={{ delay: 40, y: 12 }}>今天上哪门课？</h1>
 		{/if}
 		<div class="go">{@render children()}</div>
 	</section>
@@ -112,9 +129,9 @@
 		{#if loading}
 			<div class="sk side-sk" aria-hidden="true"><i></i><i></i></div>
 		{:else if hit === 'error'}
-			<p class="empty">没拿到，网络好了刷新一下。</p>
+			<p class="empty" in:rise={{ delay: 60 }}>没拿到，网络好了刷新一下。</p>
 		{:else if duties.length}
-			<ul class="duties">
+			<ul class="duties" in:rise={{ delay: 60 }}>
 				{#each duties as d, i (i)}
 					<li>
 						<span class="d" class:none={!d.num}>{#if d.num}<b class="num">{d.num}</b>{/if}{d.sub}</span>
@@ -124,16 +141,16 @@
 				{/each}
 			</ul>
 		{:else}
-			<p class="empty">老师在课上说到截止、考试、换教室，会记在这里。</p>
+			<p class="empty" in:rise={{ delay: 60 }}>老师在课上说到截止、考试、换教室，会记在这里。</p>
 		{/if}
 
 		<h2 class="h-notes">最近的笔记<a href="/library">笔记库</a></h2>
 		{#if sessions === null}
 			<div class="sk side-sk" aria-hidden="true"><i></i><i></i><i></i></div>
 		{:else if listErr}
-			<p class="empty">没拿到笔记列表，网络好了刷新一下。</p>
+			<p class="empty" in:rise={{ delay: 100 }}>没拿到笔记列表，网络好了刷新一下。</p>
 		{:else if notes.length}
-			<ul class="notes">
+			<ul class="notes" in:rise={{ delay: 100 }}>
 				{#each notes as n (n.id)}
 					<li>
 						<a href={`/after?session=${encodeURIComponent(n.id)}`}
@@ -143,18 +160,25 @@
 				{/each}
 			</ul>
 		{:else}
-			<p class="empty">上完第一节课，笔记会出现在这里。</p>
+			<p class="empty" in:rise={{ delay: 100 }}>上完第一节课，笔记会出现在这里。</p>
 		{/if}
 	</aside>
 </div>
 
 <style>
+	/* 两栏收成一块放在首屏视觉中线上（12-10 Owen：原来左栏标题顶天、开课胶囊沉底，中间一大片空）。
+	   宽屏不再拉满：内容块居中、最宽 1200，两栏顶边对齐；左栏 = 标题 + 要点 + 开课胶囊连成一组，不再用 auto 把胶囊推到底 */
 	.desk {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(280px, 400px);
-		gap: 48px clamp(40px, 6vw, 96px);
+		grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
+		align-content: center;
+		align-items: start;
+		gap: 48px clamp(48px, 7vw, 120px);
+		width: 100%;
+		max-width: calc(1200px + 2 * clamp(16px, 4vw, 56px)); /* 内容最宽 1200；窄于此时左边和顶栏的 logo 对齐 */
 		min-height: calc(100dvh - 72px);
-		padding: clamp(24px, 6vh, 72px) clamp(16px, 4vw, 56px) 32px; /* 左右与 SiteHeader 同一个 clamp */
+		margin: 0 auto;
+		padding: clamp(24px, 4vh, 48px) clamp(16px, 4vw, 56px) clamp(48px, 10vh, 120px); /* 下边多留一点：视觉中线比几何中线略高 */
 		box-sizing: border-box;
 	}
 	.main {
@@ -176,12 +200,6 @@
 		line-height: var(--lh-tight);
 		letter-spacing: -0.02em;
 		text-wrap: balance;
-	}
-	.last.quiet {
-		margin-top: 0;
-		font-size: var(--fs-xl);
-		font-weight: 500;
-		color: var(--t3);
 	}
 	.pts {
 		display: grid;
@@ -242,8 +260,7 @@
 		color: var(--t2);
 	}
 	.go {
-		margin-top: auto;
-		padding-top: 40px;
+		margin-top: 40px;
 		max-width: 640px;
 	}
 
@@ -260,6 +277,7 @@
 		margin-top: 40px;
 	}
 	.side h2 a {
+		transition: color var(--fast) var(--ease);
 		color: var(--t3);
 		font-weight: 400;
 		text-decoration: none;
@@ -308,6 +326,7 @@
 		color: var(--t3);
 	}
 	.notes a {
+		transition: color var(--fast) var(--ease);
 		display: flex;
 		justify-content: space-between;
 		gap: 16px;
@@ -343,6 +362,38 @@
 		font-size: var(--fs-s);
 		line-height: var(--lh-body);
 		color: var(--t3);
+	}
+
+	/* 入场（12-10 Owen：动效要有、要适量、要连成一串）：只在直接打开首页时放——
+	   骨架、开课胶囊、右栏两个小标题一组一组从下面略糊处浮上来（间隔 30–60ms、越往后越短，整组 ≈ 450ms 内落定），
+	   数据到了再由 rise()（脚本里）接着浮上来，前后是同一种动作。
+	   站内换页进来时（layout 打了 data-nav）整页已经有换页过渡，这里不再放 */
+	.main > .sk,
+	.go,
+	.side > h2,
+	.side > .sk {
+		animation: enter 360ms var(--ease) both;
+	}
+	.go {
+		animation-delay: 90ms;
+	}
+	.side > :first-child,
+	.side > .sk {
+		animation-delay: 60ms;
+	}
+	.side > .h-notes,
+	.side > .h-notes + .sk {
+		animation-delay: 110ms;
+	}
+	:global(:root[data-nav]) :is(.main > .sk, .go, .side > h2, .side > .sk) {
+		animation: none;
+	}
+	@keyframes enter {
+		from {
+			opacity: 0;
+			transform: translateY(6px);
+			filter: blur(3px);
+		}
 	}
 
 	/* 骨架：和成品同形（小字一行、大标题一行、两行要点） */
@@ -385,7 +436,11 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.sk i,
-		.ex {
+		.ex,
+		.main > .sk,
+		.go,
+		.side > h2,
+		.side > .sk {
 			animation: none;
 		}
 	}
@@ -396,7 +451,7 @@
 			min-height: 0;
 		}
 		.go {
-			margin-top: 0;
+			margin-top: 32px;
 		}
 	}
 </style>

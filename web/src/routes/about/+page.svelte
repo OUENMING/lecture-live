@@ -119,7 +119,6 @@
 
 		<section class="privacy">
 			<h2>存了什么，存多久</h2>
-			<p class="sub">测试期间字幕、翻译、笔记和录音都存在服务器上，测试结束后统一删除；需要的话可以随时下载，也可以申请删除所有数据。</p>
 			<dl>
 				<div>
 					<dt>音频</dt>
@@ -179,6 +178,7 @@
 			<p>准备好了就去开课页。</p>
 			<a class="cta solid" href="/">开始上课</a>
 		</section>
+		<p class="fine">开课时浏览器会问麦克风权限。测试期间字幕、翻译、笔记和录音都存在服务器上，测试结束后统一删除；需要的话可以随时下载，也可以申请删除所有数据。</p>
 	</main>
 </div>
 
@@ -509,6 +509,15 @@
 		justify-content: space-between;
 		gap: 20px;
 		flex-wrap: wrap;
+	}
+	/* 页尾小字：麦克风 + 数据怎么存（12-10 Owen 从首页挪到这里） */
+	.fine {
+		max-width: 46em;
+		margin: 28px 0 0;
+		font-size: var(--fs-s);
+		line-height: var(--lh-body);
+		color: var(--t3);
+		text-wrap: pretty;
 	}
 	.close p {
 		font-family: var(--cl-serif);

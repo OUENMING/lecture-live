@@ -162,9 +162,34 @@ a {
 	animation-duration: var(--stage);
 	animation-timing-function: var(--ease);
 }
-::view-transition-old(root),
+/* 换页（2026-12-10）：不再是两页等时长对着淡，而是一前一后接上——
+   旧页 150ms 先退（淡出 + 糊 2px，两层叠在一起时糊一下就看不出重影），
+   新页等它退到一半再进：淡入 250ms、上浮 8px 用 350ms 落定。顶栏有自己的名字（site-header），换页时原地不动。
+   门面 → 上课的共享元素（stage / dock）不受影响，仍是上面那条 350ms。 */
+::view-transition-old(root) {
+	animation: 150ms var(--ease) both vt-out;
+}
 ::view-transition-new(root) {
-	animation-duration: var(--stage);
+	animation:
+		250ms var(--ease) 70ms both vt-fade,
+		var(--stage) var(--ease) both vt-up;
+}
+@keyframes vt-out {
+	to {
+		opacity: 0;
+		filter: blur(2px);
+	}
+}
+@keyframes vt-fade {
+	from {
+		opacity: 0;
+		filter: blur(2px);
+	}
+}
+@keyframes vt-up {
+	from {
+		transform: translateY(8px);
+	}
 }
 
 /* 减弱动效兜底：tw-animate-css（shadcn 组件的进出场）不读我们的 --move/--stage，这里统一压到一瞬间。

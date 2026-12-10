@@ -103,6 +103,31 @@
 	--glass-raise: oklch(0.2 0.01 60 / 0.1);
 }
 
+/* 系统「增强对比度」（借 Emil Kowalski skills / apple-design §14，12-10）：
+   次要字往上提一档、线加粗到看得清，浮层底色压成实心。平常的样子不变，只对开了这个设置的人生效 */
+@media (prefers-contrast: more) {
+	:root {
+		--t2: #c4c4c6;
+		--t3: #a3a3a6;
+		--t4: #86868c;
+		--line: rgb(237 237 235 / 0.22);
+		--line-2: rgb(237 237 235 / 0.34);
+		--glass-line: var(--line-2);
+	}
+	[data-cap='light'] {
+		--glass: var(--glass-ground);
+		--glass-line: oklch(0.2 0.01 60 / 0.35);
+		--on-glass-2: oklch(0.2 0.01 60 / 0.85);
+		--on-glass-3: oklch(0.2 0.01 60 / 0.78);
+	}
+}
+/* 系统「降低透明度」：亮色字幕的浮层原本 92% 不透明，压成实心 */
+@media (prefers-reduced-transparency: reduce) {
+	[data-cap='light'] {
+		--glass: var(--glass-ground);
+	}
+}
+
 /* 旧开关：课后页曾单独切深色，现在全站都是深色，留着不报错 */
 [data-surface='dark'] {
 	color-scheme: dark;

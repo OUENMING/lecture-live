@@ -110,6 +110,14 @@
 		background: oklch(0.18 0.03 265 / 0.35);
 		transition: opacity 1s var(--ease);
 	}
+	/* 系统「降低透明度」：不虚化底下的页面，换成一层几乎实心的深底，动画照放 */
+	@media (prefers-reduced-transparency: reduce) {
+		.frost {
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+			background: oklch(0.14 0.02 265 / 0.94);
+		}
+	}
 	.frost.on {
 		opacity: 1;
 	}

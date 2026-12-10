@@ -104,6 +104,10 @@
 	/* 照桌面 whatsnew.py 的尺子：宽 460、内边距 20、圆角 16、版本间距 20、条目间距 7、标签 34×18 圆角 4。
 	   底子是桌面 HUD 毛玻璃的网页版：深色半透明 + 背后模糊（压在首页滚动字幕上，字糊成光，不跟卡里的字抢）；
 	   高度只靠阴影 + 顶边一道内高光，不再画一圈边框。字重按全站规矩只用 400 / 500 / 700。 */
+	/* 深色界面里「浮起来」靠三样（2026 调研：Linear 的 luminance stacking、Sean Geng《Elevation in dark mode》）：
+	   面比底亮一档；顶边一道 1px 内高光 + 一圈 4% 内发丝线 + 一圈 1px 外暗边，把面的边界画出来；
+	   环境阴影几层叠、偏移和模糊逐层翻倍、spread 取负，免得糊成一团黑晕。
+	   底子是桌面 HUD 毛玻璃的网页版：半透明 + 背后模糊，压在首页滚动字幕上，字糊成光，不跟卡里的字抢 */
 	.wn {
 		width: min(460px, calc(100vw - 32px));
 		max-height: calc(100vh - 64px);
@@ -111,45 +115,59 @@
 		padding: 0;
 		border: 0;
 		border-radius: var(--radius);
-		background: rgb(30 31 35 / 0.72);
-		-webkit-backdrop-filter: blur(28px) saturate(150%);
-		backdrop-filter: blur(28px) saturate(150%);
+		background: rgb(28 29 33 / 0.78);
+		-webkit-backdrop-filter: blur(32px) saturate(140%);
+		backdrop-filter: blur(32px) saturate(140%);
 		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 0.08),
-			inset 0 0 0 1px rgb(255 255 255 / 0.04),
-			0 2px 6px rgb(0 0 0 / 0.25),
-			0 28px 72px rgb(0 0 0 / 0.55);
+			inset 0 1px 0 rgb(255 255 255 / 0.09),
+			inset 0 0 0 1px rgb(255 255 255 / 0.05),
+			0 0 0 1px rgb(0 0 0 / 0.5),
+			0 1px 1px -0.5px rgb(0 0 0 / 0.2),
+			0 3px 3px -1.5px rgb(0 0 0 / 0.2),
+			0 6px 6px -3px rgb(0 0 0 / 0.2),
+			0 12px 12px -6px rgb(0 0 0 / 0.2),
+			0 24px 24px -12px rgb(0 0 0 / 0.2),
+			0 48px 48px -24px rgb(0 0 0 / 0.25);
 		color: var(--t1);
 		font-family: var(--cl-font);
 		overflow: hidden;
 		outline: none; /* unslop-anything-ignore focus-removed：焦点停在卡片本身时不画框（见 open()）；卡里的链接和按钮各有焦点框 */
 	}
-	/* 不支持背后模糊（或用户要减少透明）：换成实底，字照样清楚 */
+	/* 不支持背后模糊 / 用户要减少透明：换成实底，字照样清楚 */
 	@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
 		.wn {
-			background: var(--bg-3);
+			background: #1c1d21;
 		}
 	}
 	@media (prefers-reduced-transparency: reduce) {
 		.wn {
-			background: var(--bg-3);
+			background: #1c1d21;
 			backdrop-filter: none;
 			-webkit-backdrop-filter: none;
 		}
 	}
+	/* 进场只说一件事「浮到最上面了」：从略小、略低处 200ms 落定（Linear 那类工具 100–200ms、不回弹） */
 	.wn[open] {
-		animation: rise var(--spring-open-dur) var(--spring-open) both;
+		animation: rise var(--move) var(--ease) both;
 	}
-	/* 背后压暗一点再微微糊开：卡浮起来，首页的字退到后面 */
+	.wn[open]::backdrop {
+		animation: dim var(--move) var(--ease) both;
+	}
+	/* 背后压暗再微微糊开：卡浮起来，首页的字退到后面 */
 	.wn::backdrop {
-		background: rgb(6 6 8 / 0.42);
-		-webkit-backdrop-filter: blur(3px);
-		backdrop-filter: blur(3px);
+		background: rgb(6 6 8 / 0.5);
+		-webkit-backdrop-filter: blur(4px);
+		backdrop-filter: blur(4px);
 	}
 	@keyframes rise {
 		from {
 			opacity: 0;
-			transform: translateY(8px) scale(0.97);
+			transform: translateY(6px) scale(0.98);
+		}
+	}
+	@keyframes dim {
+		from {
+			opacity: 0;
 		}
 	}
 	.card {
@@ -193,6 +211,26 @@
 		overscroll-behavior: contain;
 		scrollbar-width: thin;
 		scrollbar-color: var(--line-2) transparent;
+		/* 底边渐隐只在真能滚时出现：渐隐高度挂在这块自己的滚动进度上（滚到底归零）；
+		   不能滚 = 时间轴不生效 = 用基础值 0，最后一行不被吃掉。不支持滚动时间轴的浏览器就没有渐隐 */
+		--fade: 0px;
+		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+		mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+		animation: unfade linear both;
+		animation-timeline: scroll(self);
+	}
+	@property --fade {
+		syntax: '<length>';
+		inherits: false;
+		initial-value: 0px;
+	}
+	@keyframes unfade {
+		from {
+			--fade: 28px;
+		}
+		to {
+			--fade: 0px;
+		}
 	}
 	h3 {
 		display: flex;
@@ -305,7 +343,8 @@
 		outline-offset: 2px;
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.wn[open] {
+		.wn[open],
+		.wn[open]::backdrop {
 			animation: none;
 		}
 		.go:hover svg {

@@ -81,8 +81,8 @@
 		{#if loading}
 			<div class="sk" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3 s"></i></div>
 		{:else if hit === 'error' || (listErr && !target)}
+			<p class="lab">没拿到上一节的回顾，网络好了刷新一下。笔记都还在，开课不受影响。</p>
 			<h1 class="last">今天上哪门课？</h1>
-			<p class="tip lead">没拿到上一节的回顾，网络好了刷新一下。笔记都还在，开课不受影响。</p>
 		{:else if target && rc && (rc.points.length || rc.open.length || title)}
 			<p class="lab">{recapLabel(title ? target : '', when, sure)}</p>
 			<h1 class="last">{title || target}</h1>
@@ -103,8 +103,9 @@
 				<p class="open">你标了 {rc.open.length} 处没听懂：{rc.open.join('；')}</p>
 			{/if}
 		{:else}
+			<!-- 和有回顾时同一个结构（小字一行 + 大标题），左栏小字与右栏小标题顶边对齐 -->
+			<p class="lab">下课后，这里会放上一节的要点</p>
 			<h1 class="last">今天上哪门课？</h1>
-			<p class="tip lead">下课后，这里会放上一节的要点：先自己想想，再点开对答案。</p>
 		{/if}
 		<div class="go">{@render children()}</div>
 	</section>
@@ -185,10 +186,6 @@
 		line-height: var(--lh-tight);
 		letter-spacing: -0.02em;
 		text-wrap: balance;
-	}
-	.tip.lead {
-		margin-top: 16px;
-		font-size: var(--fs-m);
 	}
 	.pts {
 		display: grid;

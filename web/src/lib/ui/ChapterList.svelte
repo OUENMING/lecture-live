@@ -105,7 +105,7 @@
 		background: var(--fg);
 	}
 	/* 正在讲：圆点外一圈慢慢扩散（只有这一处动；减弱动效时关掉） */
-	.live .node::after {
+	.live .node::after { /* unslop-anything-ignore decorative-pulse：标「正在讲」这一章，减弱动效时关 */
 		content: '';
 		position: absolute;
 		inset: -4px;

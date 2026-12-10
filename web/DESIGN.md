@@ -74,5 +74,5 @@
 
 1. `svelte-autofixer` 零问题，`npm run check` 零错误。
 2. 截图看 375 / 1280 / 1920 宽和 200% 缩放；看字幕亮色模式；Tab 走一遍，焦点圈都看得见。
-3. 跑去 AI 味检测器（unslop-anything 的 `detect.js`，只读代码、不联网）：`node <detect.js> src --platform web`，新增的命中要么改掉，要么在那一行写明理由并加 `unslop-anything-ignore <规则>`。
+3. 跑去 AI 味检测器（unslop-anything 3.5.0 的 `detect.js`，只读代码、不联网；装在 `~/tools/unslop-anything`，没有就 `git clone --depth 1 https://github.com/erkamyaman/unslop-anything ~/tools/unslop-anything`）：`node ~/tools/unslop-anything/skills/unslop-anything/scripts/detect.js src --platform web`，新增的命中要么改掉，要么在那一行写明理由并加 `unslop-anything-ignore <规则>`。
 4. 换名字测试：把 ClassLive 换成别的产品名，这一屏还成立吗？成立就说明它没有自己的脸，回到「那一刻」重想。

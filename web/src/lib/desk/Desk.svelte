@@ -347,7 +347,7 @@
 		display: grid;
 		gap: 14px;
 	}
-	.sk i {
+	.sk i { /* unslop-anything-ignore decorative-pulse：这是骨架屏 */
 		display: block;
 		height: 14px;
 		border-radius: 6px;

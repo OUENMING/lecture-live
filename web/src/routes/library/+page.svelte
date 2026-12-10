@@ -869,7 +869,7 @@
 		display: grid;
 		gap: 22px;
 	}
-	.sk i {
+	.sk i { /* unslop-anything-ignore decorative-pulse：这是骨架屏 */
 		display: block;
 		height: 20px;
 		border-radius: var(--radius-xs);

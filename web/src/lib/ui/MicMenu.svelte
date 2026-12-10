@@ -205,7 +205,7 @@
 		cursor: progress;
 	}
 	.tick {
-		width: 6px;
+		width: 6px; /* unslop-anything-ignore status-dot：标当前选中的麦克风 */
 		height: 6px;
 		border-radius: 50%;
 		flex: none;

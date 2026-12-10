@@ -566,7 +566,7 @@
 				{:else if noteStatus === 'failed'}
 					<div class="state">
 						<h2>笔记没写成</h2>
-						<p class="muted">服务器整理这节课时出错了。字幕都在，可以下载；{noteSummary?.chapters.length ? '下面是课上的实时总结。' : ''}</p>
+						<p class="muted">服务器整理笔记那一步没跑完。字幕都在，可以下载；{noteSummary?.chapters.length ? '下面是课上的实时总结。' : ''}</p>
 					</div>
 				{:else}
 					<div class="state writing" aria-live="polite">

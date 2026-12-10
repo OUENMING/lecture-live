@@ -92,7 +92,7 @@ function byStatus(status: number, reason: string): { kind: ApiErrorKind; say: st
 	if (status === 413) return { kind: 'too_large', say: '一次发得太多了 —— 会自动拆小再发' };
 	// 429 也可能是限流（纯文本 `rate limited`），一律当「等会儿再来」
 	if (status === 429) return { kind: 'quota', say: '请求太密了，等一分钟再试' };
-	return { kind: 'server', say: `服务器出错了（${status}）—— 稍后再试` };
+	return { kind: 'server', say: `服务器那边没处理成（${status}）—— 稍后再试` };
 }
 
 function fail(status: number, text: string): ApiError {

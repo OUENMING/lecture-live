@@ -240,6 +240,7 @@
 			<div class="track" bind:this={track}>
 			{#each shown as row, i (row.id)}
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex -- 只有传了 onmark 时才有 role=button 和 tabindex -->
+				<!-- unslop-anything-ignore clickable-div（能点时有 role=button + tabindex + 键盘处理） -->
 				<div
 					class="row"
 					class:marked={marked.has(row.id)}

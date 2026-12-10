@@ -130,7 +130,9 @@
 		background: transparent;
 		cursor: pointer;
 	}
+	/* 整屏透明按钮：键盘聚焦时沿屏幕内缘画一圈，告诉人回车能关 */
 	.catch:focus-visible {
-		outline: none;
+		outline: 2px solid rgb(255 255 255 / 0.5);
+		outline-offset: -6px;
 	}
 </style>

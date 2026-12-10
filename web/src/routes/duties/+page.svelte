@@ -474,7 +474,7 @@
 		height: 20px;
 		border-radius: var(--radius-xs);
 		background: var(--bg-3);
-		animation: pulse 1.6s var(--ease) infinite alternate;
+		animation: pulse 1.6s var(--ease) infinite alternate; /* unslop-anything-ignore reduced-motion：layout.css 全站兜底 */
 	}
 	.sk i.card {
 		height: 180px;

@@ -312,3 +312,20 @@ export async function termsForClass(
 export function mergeForContext(personal: readonly string[], shared: readonly string[]): string[] {
 	return [...personal, ...shared].slice(0, CONTEXT_TERMS_MAX);
 }
+
+/**
+ * 上课中途往**同一个**术语数组里追加（原地改：Soniox context 和翻译 cfg 拿的是同一个引用）。
+ * 去重不分大小写、去空白，总数到 max 为止；返回实际新加的那几个。
+ */
+export function appendTerms(terms: string[], list: readonly string[], max: number = CONTEXT_TERMS_MAX): string[] {
+	const seen = new Set(terms.map((t) => t.toLowerCase()));
+	const added: string[] = [];
+	for (const raw of list) {
+		const t = raw.trim();
+		if (!t || seen.has(t.toLowerCase()) || terms.length >= max) continue;
+		seen.add(t.toLowerCase());
+		terms.push(t);
+		added.push(t);
+	}
+	return added;
+}

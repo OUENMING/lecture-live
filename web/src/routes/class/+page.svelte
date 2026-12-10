@@ -15,7 +15,8 @@
 	import { demo, startDemo, type CapRow } from '#lib/demo/player.svelte.ts';
 	import { connectLive, type EndReason, type LiveHandle } from '#lib/live/connect.ts';
 	import { ApiError } from '#lib/api/index.ts';
-	import { marksOf, saveMarks } from '#lib/env.ts';
+	import { marksOf, saveMarks, mergeTermsInto, termsText } from '#lib/env.ts';
+	import { pushTerms } from '#lib/terms/cloud.ts';
 	import { holdWakeLock, watchHidden, type WakeDeps, type WakeLockHandle } from '#lib/live/wake.ts';
 	import { createAutoEnd, type AutoEnd } from '#lib/live/autoend.ts';
 	import { createBackAsk } from '#lib/live/back-ask.ts';
@@ -93,6 +94,45 @@
 		persist('cl.diarize', on ? '1' : '0');
 		live?.setDiarize(on);
 	}
+	// ---- 课上传课件（Owen 12-10 按推荐定）：挑出的术语这节翻译下一句就用上（识别等下一条流），也并进这门课的术语表 ----
+	const SLIDE_EXT = /\.(pdf|pptx|docx)$/i;
+	let slideBusy = $state(false);
+	let slideNote = $state('');
+	let slideInput = $state<HTMLInputElement>();
+	let slideDrag = $state(false);
+	let slideDepth = 0;
+	async function addSlides(all: File[]) {
+		const files = all.filter((f) => SLIDE_EXT.test(f.name));
+		if (!files.length) {
+			slideNote = '只认 PDF、PPTX、DOCX。';
+			return;
+		}
+		const h = live;
+		if (slideBusy || !h) return;
+		slideBusy = true;
+		slideNote = '正在读课件…';
+		try {
+			const { termsFromFiles } = await import('#lib/prep/browser.ts');
+			const r = await termsFromFiles(files, courseRaw || '这节课', (p) => (slideNote = `正在从课件里挑术语（${p.done}/${p.total}）…`));
+			const n = h.addTerms(r.terms);
+			if (courseRaw && r.terms.length && mergeTermsInto(courseRaw, r.terms.join('\n'))) void pushTerms(api, courseRaw, termsText(courseRaw)).catch(() => {});
+			const bad = r.failed.map((f) => `${f.name}：${f.reason}`).join('；');
+			slideNote =
+				(r.terms.length ? `挑出 ${r.terms.length} 个术语，${n ? `${n} 个新的从下一句翻译起用上` : '都已经在用了'}。` : '没挑出术语。') +
+				(bad ? ` 没读成：${bad}` : '');
+		} catch (err) {
+			slideNote = err instanceof ApiError ? err.message : `没读成：${err instanceof Error ? err.message : String(err)}`;
+		} finally {
+			slideBusy = false;
+		}
+	}
+	function pickSlides(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const files = [...(input.files ?? [])];
+		input.value = '';
+		void addSlides(files);
+	}
+	const dragHasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files') && phase === 'live' && !!live;
 	/** 现在用的麦克风（空 = 系统默认）：上次在「换麦克风」里选的那只记在 cl.mic，开课后换过去 */
 	let micCur = $state('');
 	async function useSavedMic(h: LiveHandle) {
@@ -784,6 +824,29 @@
 		// 「更多」/「一些事儿」开着时点外面就收起
 		if ((more || dutyOpen) && !(e.target as HTMLElement | null)?.closest?.('.dock-in')) more = dutyOpen = false;
 	}}
+	ondragenter={(e) => {
+		if (!dragHasFiles(e)) return;
+		e.preventDefault();
+		slideDepth++;
+		slideDrag = true;
+	}}
+	ondragover={(e) => {
+		if (!dragHasFiles(e)) return;
+		e.preventDefault();
+		if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+	}}
+	ondragleave={() => {
+		slideDepth = Math.max(0, slideDepth - 1);
+		if (!slideDepth) slideDrag = false;
+	}}
+	ondrop={(e) => {
+		if (!dragHasFiles(e)) return;
+		e.preventDefault();
+		slideDepth = 0;
+		slideDrag = false;
+		more = true;
+		void addSlides([...(e.dataTransfer?.files ?? [])]);
+	}}
 	onbeforeunload={(e) => {
 		// 上课中关标签页 / 刷新：浏览器弹一句确认。字幕已逐句存好，拦的是「不小心关掉、这节课就断了」
 		// 点了顶上「网页有新版本 → 刷新」的不拦：那是有意的，刷新后会接回这节课（UpdateBar 置的标记）
@@ -802,6 +865,10 @@
 	onfocusin={wake}
 	role="presentation"
 >
+	{#if slideDrag}
+		<!-- 课上把课件拖进来：整页一层薄罩 + 一句话，松手就读 -->
+		<div class="slide-drop" aria-hidden="true"><p>松手读课件，挑出的术语这节就用上</p></div>
+	{/if}
 	<!-- 控制条在底部正中（开课胶囊原地变成它，view-transition-name: dock）：电平条 + 计时 | 字幕 | 小窗 | 更多 | 下课。
 	     不常用的（麦克风、说话人、字号、底色、全屏、侧栏）收进「更多」，从控制条上方弹出 -->
 	<div class="dock-wrap">
@@ -854,6 +921,11 @@
 						<div class="mp-row">
 							<span>区分说话人<small>换人说话时标出 A / B。偶尔会多出几个词，平时建议关；切换时识别重连约 1 秒。</small></span>
 							<button class="pill-btn" type="button" role="switch" aria-checked={diarize} onclick={toggleDiarize}>{diarize ? '开着' : '关着'}</button>
+						</div>
+						<div class="mp-row slides">
+							<span>课件<small>{slideNote || '挑出里面的术语，这节翻译马上用上。也可以直接拖进这页。'}</small></span>
+							<button class="pill-btn" type="button" disabled={slideBusy} onclick={() => slideInput?.click()}>{slideBusy ? '在读…' : '传课件'}</button>
+							<input bind:this={slideInput} type="file" accept=".pdf,.pptx,.docx" multiple hidden onchange={pickSlides} />
 						</div>
 					{/if}
 					<div class="mp-row">
@@ -1538,6 +1610,32 @@
 	.pill-btn:focus-visible {
 		outline: 2px solid var(--on-glass);
 		outline-offset: 2px;
+	}
+	.pill-btn:disabled {
+		cursor: default;
+		opacity: 0.6;
+	}
+	.slide-drop {
+		position: fixed;
+		inset: 12px;
+		z-index: 30;
+		display: grid;
+		place-items: center;
+		border: 1.5px dashed var(--glass-line);
+		border-radius: var(--radius, 16px);
+		background: color-mix(in oklch, var(--glass-ground), transparent 25%);
+		pointer-events: none;
+		animation: slide-drop-in var(--fast) ease-out both;
+	}
+	.slide-drop p {
+		margin: 0;
+		color: var(--on-glass);
+		font-size: var(--fs-l);
+	}
+	@keyframes slide-drop-in {
+		from {
+			opacity: 0;
+		}
 	}
 
 	.group {

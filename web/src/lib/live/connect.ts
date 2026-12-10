@@ -11,7 +11,7 @@ import { createCore } from '../core';
 import { LiveSession } from '../session';
 import { openStore, type LineStore } from '../store';
 import { Translator, createPrompt } from '../translate';
-import { mergeForContext, termsForClass } from '../terms/cloud';
+import { appendTerms, mergeForContext, termsForClass } from '../terms/cloud';
 import { attachSync, type SyncView } from './sync';
 import { startClassTelemetry } from './class-telemetry';
 import { marksOf } from '../env';
@@ -56,6 +56,12 @@ export interface LiveHandle {
 	readonly diarize: boolean;
 	/** 上课中途切说话人分离：换一条识别流（约 1 秒，那一刻没说完的半句会丢）。返回是否真的切了 */
 	setDiarize(on: boolean): boolean;
+	/**
+	 * 上课中途加术语（课上传课件挑出来的）：翻译下一句就用上；识别（Soniox context）要等下一条流
+	 * （断线续接 / 切说话人分离）才带上 —— 不为加词重开识别流（Owen 12-10 按推荐定）。
+	 * 去重（不分大小写），总数到 CONTEXT_TERMS_MAX 为止；返回实际新加了几个。
+	 */
+	addTerms(list: readonly string[]): number;
 	/** 页面上的单次事件进本节课遥测（小窗开没开成之类；2026-12-02 加：12-01 小窗失败只有未捕获异常可查） */
 	track(type: string, data?: Record<string, unknown>): void;
 }
@@ -164,6 +170,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 	// 课名只进 Soniox 的 general，不进翻译 system（桌面的 domain 会改 system 提示词，服务端白名单只认三版原文）。
 	// 共享池拉不到 / 超时就是空数组（`termsForClass` 不抛）：网络问题不能挡上课。
 	const pulled = await termsForClass(api, course);
+	// 同一个数组给 Soniox context 和翻译 cfg：课中 addTerms 原地追加，两边都看得到（翻译每句现序列化；Soniox 每条新流现拼）
 	const terms = mergeForContext(pulled.personal, pulled.shared);
 	// 这节实际用过的**个人**术语存一份快照：课后命名时靠它并进那门课的术语表（课名当时还没定）。
 	// 共享池的不进快照 —— 那不是用户自己敲的，不该在改名时被写进他的术语表。
@@ -182,7 +189,9 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 			{ key: 'language', value: 'English' }
 		],
 		...(terms.length ? { terms } : {})
-	};
+	} as { general: { key: string; value: string }[]; terms?: string[] };
+	// 翻译 cfg 恒为对象：空 terms 与不给 cfg 出来的 prompt 逐字相同（rt.py `_config` 缺字段当空）
+	const trCfg = { terms };
 
 	// 2026-12-02 H17：这一段原来在 try 之外 —— 造 Worker / 造会话任何一步抛，心跳定时器（每 10 s 写一次 `cl.active`）、
 	// 班级锁、采集器都留在原地没人释放，用户重进还会被「接回」一节从没开过的课。失败一律走这里的回滚。
@@ -225,7 +234,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 			makeTranslator: (hooks) =>
 				new Translator({
 					prompt,
-					cfg: terms.length ? { terms } : undefined,
+					cfg: trCfg,
 					endpoint: () => ({ url: `${apiBase()}/v1/chat/completions`, headers: headers() }),
 					onFinal: (ev) => {
 						hooks.onFinal(ev);
@@ -316,6 +325,22 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 			const ok = session.restartAsr();
 			ct.track('diarize_toggle', { on, restarted: ok });
 			return ok;
+		},
+		addTerms(list: readonly string[]) {
+			const added = appendTerms(terms, list);
+			const n = added.length;
+			if (n && !sonioxContext.terms) sonioxContext.terms = terms;
+			if (n) {
+				// 课后命名时靠这份快照把本节术语并进那门课（见上面 personalRaw）
+				try {
+					const prev = localStorage.getItem(`cl.sessterms.${session_id}`) ?? '';
+					localStorage.setItem(`cl.sessterms.${session_id}`, [prev, ...added].filter(Boolean).join('\n'));
+				} catch {
+					/* 存不住只影响课后并术语 */
+				}
+			}
+			ct.track('terms_add_live', { n, total: terms.length });
+			return n;
 		},
 		track: (type, data) => ct.track(type, data ?? {}),
 		end

@@ -64,7 +64,8 @@ async function boot() {
 	await mock.module('../../src/lib/terms/cloud.ts', {
 		namedExports: {
 			termsForClass: async () => ({ personal: [], shared: [] }),
-			mergeForContext: () => []
+			mergeForContext: () => [],
+			appendTerms: () => []
 		}
 	});
 	const realApi = await import('../../src/lib/api/index.ts');

@@ -470,3 +470,13 @@ test('H45：getTerms 在飞期间存的术语不被旧远端盖掉，回来改�
 		'本机在这期间变了 → 本机赢，补推'
 	);
 });
+
+test('appendTerms：课中加词原地追加、去重不分大小写、到上限为止，返回新加的', async () => {
+	const { appendTerms } = await import('../../src/lib/terms/cloud.ts');
+	const terms = ['Cobb-Douglas', 'GDP'];
+	const ref = terms;
+	assert.deepEqual(appendTerms(terms, [' gdp ', 'Solow model', '', 'solow MODEL', 'IS-LM'], 4), ['Solow model', 'IS-LM']);
+	assert.equal(ref, terms, '必须是同一个数组（Soniox context 和翻译 cfg 共用引用）');
+	assert.deepEqual(terms, ['Cobb-Douglas', 'GDP', 'Solow model', 'IS-LM']);
+	assert.deepEqual(appendTerms(terms, ['Phillips curve'], 4), [], '满了不再加');
+});

@@ -201,6 +201,8 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 	let core!: ReturnType<typeof createCore>;
 	let prompt!: ReturnType<typeof createPrompt>;
 	let session!: LiveSession;
+	// 浏览器本机机翻（云端放弃的句子兜底）：建在外面，失败回滚 / 下课都能销毁（OCR 12-10：以前从没 dispose）
+	const localMt = createLocalMt();
 	let mic!: AudioSource;
 	// 一句译完（或放弃）才落盘：store.append 是「写一次」，写早了中文就缺了
 	// 写入串成一条链：下课时要等它写完再推，否则最后几句可能还没落盘就 flush 了
@@ -252,7 +254,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 					onTrace: (ev) => ct.trace(ev)
 				}),
 			// 云端翻译放弃的句子用浏览器本机机翻补（只记来源和原因，不记正文）
-			localMt: createLocalMt(),
+			localMt,
 			onMt: (ev) => ct.track('local_mt', { reason: ev.reason, src: ev.src, lang: 'zh' }),
 			// 复读环自愈：识别流被主动重开一次就记一笔（2026-11-30 一节课冒 528 句 "Yeah."）
 			onLoopReset: () => ct.track('asr_loop_reset', {})
@@ -266,6 +268,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 		stopBeat(!resumed);
 		disposeQuiet(core);
 		disposeQuiet(prompt);
+		disposeQuiet(localMt);
 		throw e;
 	}
 
@@ -304,6 +307,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 				disposeQuiet({ dispose: () => stopBeat(true) });
 				disposeQuiet(core);
 				disposeQuiet(prompt);
+				disposeQuiet(localMt);
 			}
 		})().catch((e) => {
 			// 收尾失败要允许重试：不把 rejected 的 promise 永远缓存在 `ending` 里

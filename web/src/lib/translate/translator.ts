@@ -133,6 +133,9 @@ interface DraftJob {
 /** 软失败（回显 / 空包 / 4xx / 提示词拼装失败）最多试几次（桌面：`fix_and_translate_stream` 失败由调用方兜底；这里多给一次重试）。 */
 const MAX_ATTEMPTS = 2;
 
+/** 定稿前等草稿的硬上限（调用方 LiveSession 自己 300 ms 就放行；这里只防它出错永不放行） */
+export const DRAFT_READY_CAP_MS = 1000;
+
 /**
  * 基础设施类失败（断网 / 500 502 503 504）的退避预算：每次重试前等 `cap/2 + 随机(0~cap/2)`（equal jitter），cap 逐次拉长。
  * 最长约 17 s、平均约 13 s —— 够盖住 2026-11-23 12:20Z 那次通行码 Durable Object 约 15 s 的不可用
@@ -531,11 +534,15 @@ export class Translator {
 			if (this.#closed) return;
 			// sxzh：第一次发之前等这句 Soniox 中文长完（接投机流的不等 —— 那条请求早发出去了）。算进 wait_ms，不算进 first_ms
 			if (job.attempt === 1 && !job.spec) {
-				const ready = this.#deps.draftReady?.(job.seg);
-				if (ready) {
-					await ready;
-					if (this.#closed) return;
+				// 调度器自己兜底（OCR 12-10）：判据抛错 → 照常立刻发；Promise 不放行 → 最多等 DRAFT_READY_CAP_MS，
+				// 且 close() 能唤醒（#sleep）—— 不让一句挂住后面整条串行队列
+				try {
+					const ready = this.#deps.draftReady?.(job.seg);
+					if (ready) await Promise.race([ready, this.#sleep(DRAFT_READY_CAP_MS)]);
+				} catch {
+					/* 等草稿只是锦上添花 */
 				}
+				if (this.#closed) return;
 			}
 			zh = '';
 			enFixed = '';

@@ -107,3 +107,45 @@ test('Soniox 中文模式：失败句直接用这句的 Soniox 中文，不调�
 	assert.deepEqual(seen, []);
 	assert.deepEqual(events, [{ reason: 'failed', src: 'soniox' }]);
 });
+
+test('点「不用」：之后失败句不再去试本机翻译', async () => {
+	const { mt, seen } = fakeMt('ready');
+	const { s, push, row, fail } = await setup(mt);
+	s.declineMt();
+	push([row(1, 'One.')]);
+	fail(1, 'One.');
+	await tick();
+	assert.equal(s.rows[0].zh, '');
+	assert.deepEqual(seen, [], '拒绝过就不再调');
+	assert.equal(s.mtState, 'off');
+});
+
+test('点了「用」却没装上：状态 failed（界面要明说），之后不再试；下载途中点「先看英文」不被覆盖', async () => {
+	const seen: string[] = [];
+	const bad: LocalMt = { probe: async () => 'downloadable', enable: async () => false, translate: async (en) => (seen.push(en), null), dispose: () => {} };
+	const a = await setup(bad);
+	assert.equal(await a.s.enableMt(), false);
+	assert.equal(a.s.mtState, 'failed');
+	a.push([a.row(1, 'One.')]);
+	a.fail(1, 'One.');
+	await tick();
+	assert.deepEqual(seen, [], 'failed 之后不再试');
+
+	let finish!: (ok: boolean) => void;
+	const slow: LocalMt = { probe: async () => 'downloadable', enable: () => new Promise((r) => (finish = r)), translate: async () => null, dispose: () => {} };
+	const b = await setup(slow);
+	const p = b.s.enableMt();
+	assert.equal(b.s.mtState, 'downloading');
+	b.s.declineMt();
+	finish(true);
+	await p;
+	assert.equal(b.s.mtState, 'off', '用户已经选了先看英文');
+});
+
+test('下课：本机翻译实例被销毁', async () => {
+	let disposed = 0;
+	const { mt } = fakeMt('ready');
+	const { s } = await setup({ ...mt, dispose: () => void disposed++ });
+	await s.end();
+	assert.equal(disposed, 1);
+});

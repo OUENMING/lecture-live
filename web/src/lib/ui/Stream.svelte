@@ -252,7 +252,7 @@
 					role={onmark ? 'button' : undefined}
 					tabindex={onmark ? (i === shown.length - 1 ? 0 : -1) : undefined}
 					aria-pressed={onmark ? marked.has(row.id) : undefined}
-					aria-label={onmark ? `${marked.has(row.id) ? '取消标记' : '标记没听懂'}：${row.zh || row.en}` : undefined}
+					aria-label={onmark ? `${marked.has(row.id) ? '取消标记' : '标记没听懂'}：${row.mt && row.zh ? '机翻，' : ''}${row.zh || row.en}` : undefined}
 					onclick={onmark ? () => onmark(row) : undefined}
 					onkeydown={onmark ? (e) => rowKey(e, row) : undefined}
 				>
@@ -273,7 +273,7 @@
 		</div>
 	</div>
 	{#if announce}
-		<p class="sr" aria-live="polite">{latest ? latest.zh || latest.en : ''}</p>
+		<p class="sr" aria-live="polite">{latest ? (latest.mt && latest.zh ? `机翻：${latest.zh}` : latest.zh || latest.en) : ''}</p>
 	{/if}
 	{#if reviewable && !following}
 		<button class="latest" type="button" onclick={follow}>

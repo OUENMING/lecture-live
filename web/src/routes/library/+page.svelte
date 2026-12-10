@@ -365,6 +365,13 @@
 									{#if mode === 'time'}<span class="sub">{it.course || '还没归课'}</span>{/if}
 								</a>
 								<div class="state">
+									{#if !it.course && it.suggest.length}
+										{#each it.suggest as c (c)}
+											<button type="button" class="pill small" disabled={filing[it.id] === 'busy'} onclick={() => fileTo(it, c)}>
+												归到 {c}
+											</button>
+										{/each}
+									{/if}
 									{#if !it.course && courseNames.length}
 										<label class="file">
 											<span class="vh">把这节归到哪门课</span>
@@ -372,7 +379,7 @@
 												disabled={filing[it.id] === 'busy'}
 												onchange={(e) => fileTo(it, (e.currentTarget as HTMLSelectElement).value)}
 											>
-												<option value="" selected>归到…</option>
+												<option value="" selected>{it.suggest.length ? '其他课…' : '归到…'}</option>
 												{#each courseNames as c (c)}<option value={c}>{c}</option>{/each}
 											</select>
 										</label>
@@ -656,6 +663,19 @@
 		border-color: var(--line-2);
 		background: none;
 		color: var(--t2);
+	}
+	/* 行里的「归到 X」：和旁边的下拉同高、同描边，不用实底（一行可能有三颗，实底太抢） */
+	.pill.small {
+		height: 36px;
+		padding: 0 16px;
+		border-color: var(--line-2);
+		background: none;
+		color: var(--t1);
+		font-weight: 400;
+		white-space: nowrap;
+	}
+	.pill.small:hover:not(:disabled) {
+		background: var(--bg-3);
 	}
 	.pill:disabled {
 		opacity: 0.5;
@@ -947,7 +967,10 @@
 			gap: 10px;
 		}
 		.state {
-			align-items: flex-start;
+			flex-direction: row;
+			flex-wrap: wrap;
+			align-items: center;
+			margin-top: 4px;
 			text-align: left;
 		}
 	}

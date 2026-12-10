@@ -11,6 +11,8 @@ export interface ServerRow {
 	created_at: string;
 	lines_confirmed: number;
 	title?: string;
+	/** 下课认课时跳过、服务器存下的候选课名（最多 3 个；老 Worker 不给就是 undefined） */
+	course_suggest?: string[];
 }
 export interface LocalRow {
 	session_id: string;
@@ -32,6 +34,8 @@ export interface LibItem {
 	lines: number | null;
 	/** 上了多少分钟：只有本机记了下课时间才知道 */
 	minutes: number | null;
+	/** 还没归课时的候选课名（课后页跳过时存下的，最多 3 个）；归过课就是空 */
+	suggest: string[];
 }
 
 export interface LibGroup {
@@ -60,7 +64,8 @@ export function libraryOf(server: readonly ServerRow[], local: readonly LocalRow
 			title: s?.title?.trim() ?? '',
 			at: l.started_at,
 			lines: s ? s.lines_confirmed : null,
-			minutes: l.ended_at ? Math.max(1, Math.round((l.ended_at - l.started_at) / 60000)) : null
+			minutes: l.ended_at ? Math.max(1, Math.round((l.ended_at - l.started_at) / 60000)) : null,
+			suggest: []
 		});
 	}
 	for (const s of server) {
@@ -74,8 +79,14 @@ export function libraryOf(server: readonly ServerRow[], local: readonly LocalRow
 			title: s.title?.trim() ?? '',
 			at: Date.parse(s.created_at) || 0,
 			lines: s.lines_confirmed,
-			minutes: null
+			minutes: null,
+			suggest: []
 		});
+	}
+	// 改过名的以课名为准，不再给候选
+	for (const it of items) {
+		const s = it.server ? bySrv.get(it.server) : undefined;
+		if (!it.course && s?.course_suggest?.length) it.suggest = [...new Set(s.course_suggest.map((c) => c.trim()).filter(Boolean))].slice(0, 3);
 	}
 	items.sort((a, b) => b.at - a.at);
 

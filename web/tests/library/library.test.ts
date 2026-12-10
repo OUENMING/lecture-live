@@ -17,7 +17,7 @@ test('本机和服务器同一节只出一次，课名本机优先，句数取�
 	const g = libraryOf([srv('S1', 'OLD', 2, 40, '需求曲线')], [loc('L1', 'ECON10770', 2)], srvOf);
 	assert.equal(g.length, 1);
 	assert.deepEqual(g[0].items, [
-		{ id: 'L1', local: 'L1', server: 'S1', course: 'ECON10770', title: '需求曲线', at: Date.UTC(2026, 11, 2, 10), lines: 40, minutes: null }
+		{ id: 'L1', local: 'L1', server: 'S1', course: 'ECON10770', title: '需求曲线', at: Date.UTC(2026, 11, 2, 10), lines: 40, minutes: null, suggest: [] }
 	]);
 });
 
@@ -74,6 +74,7 @@ const item = (id: string, o: Partial<LibItem> = {}): LibItem => ({
 	at: 0,
 	lines: null,
 	minutes: null,
+	suggest: [],
 	...o
 });
 
@@ -130,4 +131,17 @@ test('建议归课：只用 guess 档；否定过的课不再建议；没签名�
 	assert.deepEqual(m.get('ECON10770')!.items.map((i) => i.id), ['L3']);
 	assert.equal(m.get('ECON10770')!.terms.length, 3);
 	assert.ok(m.get('ECON10770')!.terms.every((t) => t in econ));
+});
+
+test('候选课名：只给还没归课的，去重去空、最多 3 个；本机改过名的不给', () => {
+	const rows = [
+		{ ...srv('S1', '', 3), course_suggest: ['ECON10770', ' ECON10770 ', '', 'SOC10020', 'ECON10790', 'ECON10740'] },
+		{ ...srv('S2', '', 2), course_suggest: ['ECON10770'] },
+		{ ...srv('S3', 'ECON10770', 1), course_suggest: ['SOC10020'] }
+	];
+	const g = libraryOf(rows, [loc('L2', 'ECON10770', 2)], (l) => (l === 'L2' ? 'S2' : null));
+	const all = g.flatMap((x) => x.items);
+	assert.deepEqual(all.find((i) => i.server === 'S1')?.suggest, ['ECON10770', 'SOC10020', 'ECON10790']);
+	assert.deepEqual(all.find((i) => i.server === 'S2')?.suggest, [], '本机已改名');
+	assert.deepEqual(all.find((i) => i.server === 'S3')?.suggest, [], '已归课');
 });

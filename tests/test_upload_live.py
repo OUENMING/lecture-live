@@ -525,8 +525,16 @@ def _part_endorder(tmp: pathlib.Path) -> None:
     t.upload_files = lambda: [rep, a1]
     saved = main._upload_q_shared
     main._upload_q_shared = q
+    from unittest import mock
     try:
-        r = main.start_upload(t)
+        # ⚠️ 总闸 `CLASSLIVE_UPLOAD=0` 时 start_upload 本来就该一个不传（产品行为对）；
+        #    scripts/check.py 给子进程设了 =0 → 这里自己钉住 env，不吃外面的。
+        with mock.patch.dict(os.environ, {"CLASSLIVE_UPLOAD": "0"}):
+            r0 = main.start_upload(t)
+        check("⭐ 总闸 CLASSLIVE_UPLOAD=0 → 下课一个不传（off）",
+              r0.get("off") is True and not order, str(r0))
+        with mock.patch.dict(os.environ, {"CLASSLIVE_UPLOAD": "1"}):
+            r = main.start_upload(t)
         th = r.get("thread")
         if th is not None:
             th.join(timeout=10)

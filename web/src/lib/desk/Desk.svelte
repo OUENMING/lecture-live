@@ -64,13 +64,16 @@
 	const loading = $derived(sessions === null || hit === 'loading' || (!!target && hit === undefined));
 	const got = $derived(hit && typeof hit === 'object' ? hit : null);
 
+	// 只有日期的串按 UTC 零点解析，西半球会退一天：取当天正午（与 deskDuties 同口径）
+	const dayMs = (s: string) => Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T12:00:00Z` : s);
 	const rc = $derived(got ? recapCard(got.data, { day: today }) : null);
 	// title：后端加上之前没有（owen-60 12-09 在加）；没有就拿课名当大标题
 	const title = $derived(got ? String(got.data.title ?? '').trim() : '');
-	const when = $derived(got ? dayLabel(Date.parse(got.date || got.data.date || '')) : '');
+	const when = $derived(got ? dayLabel(dayMs(String(got.date || got.data.date || ''))) : '');
 	const duties = $derived(got ? deskDuties(got.data.duties, today) : []);
 	const notes = $derived(recentNotes(sessions ?? []));
-	let shown = $state<Record<number, boolean>>({});
+	// 键带课名：换一门课时同位置的要点不继承上一门的「已展开」
+	let shown = $state<Record<string, boolean>>({});
 </script>
 
 <div class="desk">
@@ -84,12 +87,12 @@
 			<h1 class="last">{title || target}</h1>
 			{#if rc.points.length}
 				<ul class="pts">
-					{#each rc.points.slice(0, 3) as pt, i (pt.name)}
+					{#each rc.points.slice(0, 3) as pt, i (i)}
 						<li>
-							<button type="button" class="pt" aria-expanded={!!shown[i]} disabled={!pt.explain} onclick={() => (shown[i] = !shown[i])}
+							<button type="button" class="pt" aria-expanded={!!shown[`${target}#${i}`]} disabled={!pt.explain} onclick={() => (shown[`${target}#${i}`] = !shown[`${target}#${i}`])}
 								>{pt.name}</button
 							>
-							{#if shown[i] && pt.explain}<p class="ex">{pt.explain}</p>{/if}
+							{#if shown[`${target}#${i}`] && pt.explain}<p class="ex">{pt.explain}</p>{/if}
 						</li>
 					{/each}
 				</ul>
@@ -112,7 +115,7 @@
 			<p class="empty">没拿到，网络好了刷新一下。</p>
 		{:else if duties.length}
 			<ul class="duties">
-				{#each duties as d (d.title)}
+				{#each duties as d, i (i)}
 					<li>
 						<span class="d" class:none={!d.num}>{#if d.num}<b class="num">{d.num}</b>{/if}{d.sub}</span>
 						<p class="h">{d.title}</p>

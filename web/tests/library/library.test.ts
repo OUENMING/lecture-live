@@ -145,3 +145,20 @@ test('候选课名：只给还没归课的，去重去空、最多 3 个；本�
 	assert.deepEqual(all.find((i) => i.server === 'S2')?.suggest, [], '本机已改名');
 	assert.deepEqual(all.find((i) => i.server === 'S3')?.suggest, [], '已归课');
 });
+
+test('服务器占位课名「未命名」当没起名：进还没归课那组、能挂建议，不出一门叫「未命名」的课', () => {
+	const g = libraryOf(
+		[srv('S1', '未命名', 2), { ...srv('S7', '未命名', 4), course_suggest: ['ECON10770'] }],
+		[loc('L1', '', 2)],
+		srvOf
+	);
+	assert.equal(g.length, 1);
+	assert.equal(g[0].course, '');
+	assert.deepEqual(
+		g[0].items.map((i) => [i.id, i.course, i.suggest]),
+		[
+			['S7', '', ['ECON10770']],
+			['L1', '', []]
+		]
+	);
+});

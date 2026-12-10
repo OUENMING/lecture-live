@@ -14,7 +14,8 @@ import { Translator, createPrompt } from '../translate';
 import { appendTerms, mergeForContext, termsForClass } from '../terms/cloud';
 import { attachSync, type SyncView } from './sync';
 import { startClassTelemetry } from './class-telemetry';
-import { marksOf } from '../env';
+import { marksOf, termsText } from '../env';
+import { personalTerms } from '../terms/personal';
 import { BEAT_MS, clearActive, pickResume, tryTakeClassLock, writeActive, holdClassLock, type KV, type LockApi } from './resume';
 
 /** 一节课是怎么结束的（遥测用）：user=点了下课 · back-*=离开回来那个弹窗 · auto-*=autoend 判据 ·
@@ -174,7 +175,8 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 	const terms = mergeForContext(pulled.personal, pulled.shared);
 	// 这节实际用过的**个人**术语存一份快照：课后命名时靠它并进那门课的术语表（课名当时还没定）。
 	// 共享池的不进快照 —— 那不是用户自己敲的，不该在改名时被写进他的术语表。
-	const personalRaw = pulled.personal.join('\n');
+	// 快照只存手写的那份：课后改名会把它并进课的术语表，自动词（auto）不许借此升格成手写
+	const personalRaw = personalTerms(termsText(course), []).join('\n');
 	if (personalRaw.trim()) {
 		try {
 			localStorage.setItem(`cl.sessterms.${session_id}`, personalRaw);

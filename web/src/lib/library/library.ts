@@ -47,6 +47,13 @@ export interface LibGroup {
 /** 本机 id → 服务器 id（`cl.srv.*`），读不到给 null */
 export type SrvOf = (local: string) => string | null;
 
+/** 没起名的节同步到服务器时课名是占位 `未命名`（live/connect.ts）：归成 ''，别当一门课 */
+const UNNAMED = '未命名';
+const realCourse = (c: string | undefined): string => {
+	const t = (c ?? '').trim();
+	return t === UNNAMED ? '' : t;
+};
+
 export function libraryOf(server: readonly ServerRow[], local: readonly LocalRow[], srvOf: SrvOf): LibGroup[] {
 	const bySrv = new Map(server.map((s) => [s.session_id, s]));
 	const items: LibItem[] = [];
@@ -60,7 +67,7 @@ export function libraryOf(server: readonly ServerRow[], local: readonly LocalRow
 			local: l.session_id,
 			server: sid,
 			// 改名是本机先改、服务器排队补发，所以本机的课名更新
-			course: (l.course.trim() || s?.course.trim()) ?? '',
+			course: realCourse(l.course) || realCourse(s?.course),
 			title: s?.title?.trim() ?? '',
 			at: l.started_at,
 			lines: s ? s.lines_confirmed : null,
@@ -75,7 +82,7 @@ export function libraryOf(server: readonly ServerRow[], local: readonly LocalRow
 			id: s.session_id,
 			local: null,
 			server: s.session_id,
-			course: s.course.trim(),
+			course: realCourse(s.course),
 			title: s.title?.trim() ?? '',
 			at: Date.parse(s.created_at) || 0,
 			lines: s.lines_confirmed,
@@ -187,7 +194,6 @@ export interface Suggestion {
 }
 
 /** 下课认课的占位课名（同 lib/course/end-match.ts）：不当候选 */
-const UNNAMED = '未命名';
 
 /**
  * 还没归课的节里，哪些像某门已有的课。只用 guess 档（只猜一门、猜中率 ≥ 90% 那档）；

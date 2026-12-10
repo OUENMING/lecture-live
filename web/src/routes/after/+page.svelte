@@ -3,7 +3,7 @@
 	// 默认深色（和上课页同一个面，Owen 2026-11-19），可切亮色。课名可以下课再起：起名时把这节用过的术语并进那门课。
 	// 课后 AI 笔记由服务端 runner 跑：下课后轮询会话状态，出了就在「笔记」页里读（sandbox iframe）；
 	// 没出之前先给这节课的实时总结（服务端每 20 s 写的那份章节）垫着。服务端会话号存在 `cl.srv.<本机会话 id>`。
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolveSession } from '#lib/library/library.ts';
@@ -37,7 +37,11 @@
 	/** 本机没有、服务器也没拿到 */
 	let remoteErr = $state(false);
 	const sid = $derived(page.url.searchParams.get('session') ?? '');
-	const marked = $derived(new Set(sid ? marksOf(sid) : []));
+	// 标记按本机会话 id 存；地址里可能是服务器 id，所以优先用反查出的本机 id
+	const marked = $derived.by(() => {
+		const id = meta && !remote ? meta.session_id : sid;
+		return new Set(id ? marksOf(id) : []);
+	});
 	const markedLines = $derived(lines.filter((l) => marked.has(l.seq)));
 
 	let theme = $state<'dark' | 'light'>('dark');
@@ -68,6 +72,7 @@
 		lines = [];
 		remote = false;
 		remoteErr = false;
+		match = null; // 上一节的认课结果不许带到这一节
 		let all: SessionMeta[] = [];
 		try {
 			all = await store.listSessions();
@@ -172,7 +177,7 @@
 				cfg: terms.length ? { terms } : undefined,
 				save: async (seq, zh) => {
 					await s.fillZh(m.session_id, seq, zh);
-					if (sid === m.session_id) lines = lines.map((l) => (l.seq === seq && !l.zh ? { ...l, zh } : l));
+					if (meta?.session_id === m.session_id) lines = lines.map((l) => (l.seq === seq && !l.zh ? { ...l, zh } : l));
 				},
 				onProgress: (done, all) => (fillNote = `正在补译课上没来得及译的句子：${done} / ${all}`)
 			});
@@ -265,6 +270,8 @@
 
 	// 下载只两样（Owen 12-09）：字幕和翻译 = Markdown，笔记 = HTML。每次下载记一条遥测，看大家下不下、下哪样
 	let tel: Telemetry | null = null;
+	// 离开课后页就停：不停的话 30 s 定时器和 pagehide 监听一直挂着，每进一次课后页叠一份
+	onDestroy(() => tel?.stop());
 	function track(type: string, data: Record<string, unknown>) {
 		try {
 			tel ??= createTelemetry({ sessionId: serverId ?? undefined });

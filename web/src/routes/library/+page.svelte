@@ -271,7 +271,7 @@
 			{/if}
 		</aside>
 
-		<section class="body" aria-live="polite">
+		<section class="body">
 			{#if !ready}
 				<div class="sk" aria-hidden="true"><i class="t"></i><i class="r"></i><i class="r"></i><i class="r"></i></div>
 			{:else if query.trim()}
@@ -377,7 +377,12 @@
 											<span class="vh">把这节归到哪门课</span>
 											<select
 												disabled={filing[it.id] === 'busy'}
-												onchange={(e) => fileTo(it, (e.currentTarget as HTMLSelectElement).value)}
+												onchange={(e) => {
+													const el = e.currentTarget as HTMLSelectElement;
+													const c = el.value;
+													el.value = ''; // 失败后能再选同一门课重试
+													void fileTo(it, c);
+												}}
 											>
 												<option value="" selected>{it.suggest.length ? '其他课…' : '归到…'}</option>
 												{#each courseNames as c (c)}<option value={c}>{c}</option>{/each}

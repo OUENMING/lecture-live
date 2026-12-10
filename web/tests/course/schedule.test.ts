@@ -110,3 +110,7 @@ test('夏令时：都林 10 月底换冬令时前后，同一当地时刻仍算�
 	assert.equal(hits[0].course, 'ECON');
 	assert.equal(hits[0].count, 3);
 });
+
+test('占位课名「未命名」不算一门课（没起名的节不聚成一组）', () => {
+	assert.deepEqual(scheduleMatches([S('未命名', GMT(1, 10)), S('未命名', GMT(2, 10)), S(' 未命名 ', GMT(3, 10))], NOW, Z), []);
+});

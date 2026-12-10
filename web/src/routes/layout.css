@@ -174,7 +174,9 @@ a {
 	*::before,
 	*::after {
 		animation-duration: 0.01ms !important;
+		animation-delay: 0s !important; /* 带延迟的入场（笔记库逐行）别先空白一段再冒出来 */
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
+		transition-delay: 0s !important;
 	}
 }

@@ -364,6 +364,12 @@
 			const rest = { ...dutyDone };
 			delete rest[d.id];
 			dutyDone = rest;
+			// 本机那份也回写：别的在飞的决定成功时可能已把这条一起存进去了
+			try {
+				localStorage.setItem(dutyKey(id), JSON.stringify(rest));
+			} catch {
+				/* 记不住就算了 */
+			}
 			dutyErr = '没存上，网络好了再点一次';
 			dutyOpen = true; // 刚点的那条回来了，浮层留着让人看见为什么
 		}
@@ -705,8 +711,17 @@
 		await openPip(false);
 	}
 
+	let pipOpening = false; // 双击 / 连按 P：第二次别再 requestWindow
 	async function openPip(auto: boolean) {
-		if (pipWin) return;
+		if (pipWin || pipOpening) return;
+		pipOpening = true;
+		try {
+			await openPipInner(auto);
+		} finally {
+			pipOpening = false;
+		}
+	}
+	async function openPipInner(auto: boolean) {
 		const dpip = (globalThis as unknown as { documentPictureInPicture: { requestWindow(o: object): Promise<Window> } })
 			.documentPictureInPicture;
 		// 小窗尺寸记住：每个人摆课件的方式不同，上次拖成什么样这次就还是什么样
@@ -896,9 +911,13 @@
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
 	}}
-	ondragleave={() => {
+	ondragleave={(e) => {
 		slideDepth = Math.max(0, slideDepth - 1);
-		if (!slideDepth) slideDrag = false;
+		// relatedTarget 为空 = 拖出窗口或 Esc 取消：计数可能没配平，直接复位，别让遮罩一直盖着
+		if (!slideDepth || !e.relatedTarget) {
+			slideDepth = 0;
+			slideDrag = false;
+		}
 	}}
 	ondrop={(e) => {
 		if (!dragHasFiles(e)) return;
@@ -1053,7 +1072,7 @@
 				<span class="sep" aria-hidden="true"></span>
 				{#if pipSupported}
 					<button class="tool wide" type="button" onclick={togglePip} aria-pressed={!!pipWin} title="置顶小窗（P）">
-						<span>{pipWin ? '收回小窗' : '置顶小窗'}</span>
+						<span><span class="pip-verb">{pipWin ? '收回' : '置顶'}</span>小窗</span>
 					</button>
 				{/if}
 				<button
@@ -2206,6 +2225,22 @@
 		}
 		.end {
 			padding: 0 16px;
+		}
+	}
+	/* 375 宽的窄窗口：「下课」不能被挤出去 —— 动词先让位（「小窗」照样认得出），按钮再收紧一点 */
+	@media (max-width: 440px) {
+		.pip-verb,
+		.meter .status {
+			display: none; /* 状态字让位：电平条照样变色，出错时正文区那段大字已经说清楚了 */
+		}
+		.seg button {
+			padding: 0 7px;
+		}
+		.tool.wide {
+			padding: 0 8px;
+		}
+		.end {
+			padding: 0 14px;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

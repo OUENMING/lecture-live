@@ -41,13 +41,16 @@
 	const ask = $derived(pending[0] ?? null);
 	let deciding = $state<'' | 'busy' | 'err'>('');
 	// 原话日期有两种读法时（「next Friday」= 这周五还是下周五），服务器给 alt_date，卡上多一个「改成 X」
+	const dutyKey = (d: DutyRow) => `${d.session_id}:${d.id}`;
 	const altOf = (d: DutyRow) => (d.alt_date && d.alt_date !== d.date && !d.undecided ? d.alt_date : '');
 	async function decide(d: DutyRow, action: DutyAction, date?: string) {
 		deciding = 'busy';
 		try {
 			await putDutyDecision(d.session_id, d.id, action, date);
-			pending = pending.filter((x) => x.id !== d.id);
-			if (action === 'keep') kept = await listDuties('keep').catch(() => [...(kept ?? []), d]);
+			// id 只在一节课里唯一（d1/d2…），跨课列表要连 session_id 一起比
+			pending = pending.filter((x) => dutyKey(x) !== dutyKey(d));
+			if (action === 'keep')
+				kept = await listDuties('keep').catch(() => [...(kept ?? []), { ...d, undecided: false, date: date ?? d.date }]);
 			deciding = '';
 		} catch {
 			deciding = 'err';
@@ -80,7 +83,7 @@
 	<SiteHeader current="duties" />
 
 	<main class="duties">
-		<section class="list" aria-live="polite">
+		<section class="list">
 			<h1>一些事儿</h1>
 
 			{#if kept === null}
@@ -127,7 +130,7 @@
 					<section class="group" class:past={s.key === 'past'} aria-labelledby={`g-${s.key}`}>
 						<h2 id={`g-${s.key}`}>{s.title}</h2>
 						<ol>
-							{#each s.rows as d (d.id)}
+							{#each s.rows as d (dutyKey(d))}
 								{@const dated = !d.undecided && !!d.date}
 								<li class="row">
 									<div class="date">

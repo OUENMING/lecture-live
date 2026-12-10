@@ -57,6 +57,9 @@ function localSlot(ms: number, fmt: Intl.DateTimeFormat): { weekday: string; min
 
 /** 同星期几、当地时刻相差 ≤WINDOW_MIN、在 [now-LOOKBACK_DAYS, now) 之内、课名非空的过去节，
  *  按课分组计数；只留 count ≥ MIN_COUNT；排序 count 降序 → last 降序 → 课名升序；最多 MAX_HITS 个。 */
+/** 没起名的节在服务器上的占位课名（live/connect.ts）：不算一门课 */
+const UNNAMED = '未命名';
+
 export function scheduleMatches(past: readonly PastSession[], now: number, zone?: string): ScheduleHit[] {
 	if (!Number.isFinite(now)) return [];
 	const fmt = zoneFmt(zone);
@@ -67,7 +70,7 @@ export function scheduleMatches(past: readonly PastSession[], now: number, zone?
 		if (!s || typeof s !== 'object') continue;
 		const name = typeof s.course === 'string' ? s.course.trim() : '';
 		const t = s.started_at;
-		if (!name || typeof t !== 'number' || !Number.isFinite(t)) continue; // 坏行跳过，不抛
+		if (!name || name === UNNAMED || typeof t !== 'number' || !Number.isFinite(t)) continue; // 坏行跳过，不抛
 		if (t < cutoff || t >= now) continue; // 只算过去 70 天
 		const slot = localSlot(t, fmt);
 		if (slot.weekday !== here.weekday || Math.abs(slot.minute - here.minute) > WINDOW_MIN) continue;

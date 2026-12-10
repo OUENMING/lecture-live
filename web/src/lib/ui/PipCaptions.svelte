@@ -92,19 +92,9 @@
 		min-height: 0;
 	}
 	.warn {
-		display: flex;
-		align-items: center;
-		gap: 8px;
 		margin: 0 0 6px;
 		font-size: var(--fs-xs);
 		font-weight: 600;
-	}
-	.warn::before {
-		content: '';
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		box-shadow: inset 0 0 0 1.5px currentColor;
 	}
 
 	/* 控制条：平时不在，鼠标进窗或键盘聚焦才浮出；底色和窗同色，压在最旧那行（已经淡出）上面 */

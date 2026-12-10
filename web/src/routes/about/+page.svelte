@@ -39,7 +39,7 @@
 			<p>
 				老师讲的每一句，屏幕上都有中英两行字幕。下课时整节课已经存好，可以回看、下载；桌面版还会整理成笔记，重点、例题和作业截止日期都在里面。
 			</p>
-			<a class="cta" href="/">去开课页 →</a>
+			<a class="cta" href="/">去开课</a>
 		</section>
 
 		<section class="feature">
@@ -53,7 +53,7 @@
 				<div class="live" aria-label="示例字幕">
 					<Stream rows={demo.rows} draftEn={demo.draftEn} draftZh={demo.draftZh} />
 				</div>
-				<figcaption>MIT 9.13 The Human Brain · MIT OCW · CC BY-NC-SA 4.0</figcaption>
+				<figcaption>示例来自 MIT OpenCourseWare 的 9.13 The Human Brain，按 CC BY-NC-SA 4.0 使用。</figcaption>
 			</figure>
 		</section>
 
@@ -110,7 +110,7 @@
 					<tr><th scope="col"></th><th scope="col">网页版</th><th scope="col">桌面版</th></tr>
 				</thead>
 				<tbody>
-					<tr><th scope="row">错字率（WER）</th><td>15.7%</td><td>16.2%</td></tr>
+					<tr><th scope="row">错字率（WER）</th><!-- unslop-anything-ignore invented-stat：2026-11-17 实测，上面一行写了来源 --><td>15.7%</td><td>16.2%</td></tr>
 					<tr><th scope="row">说完到定稿（p90）</th><td>1.32 秒</td><td>1.31 秒</td></tr>
 				</tbody>
 			</table>

@@ -157,11 +157,24 @@ a {
 }
 
 /* 门面 → 上课：字幕窗原地变成上课的字幕区（共享元素 stage），其余部分交叉淡化。只此一处 350 ms。 */
-::view-transition-group(*) {
+/* 减弱动效时 tokens.css 把 --stage 归零，这里跟着停 */
+::view-transition-group(*) { /* unslop-anything-ignore reduced-motion：--stage 在 tokens.css 减弱动效时为 0 */
 	animation-duration: var(--stage);
 	animation-timing-function: var(--ease);
 }
 ::view-transition-old(root),
 ::view-transition-new(root) {
 	animation-duration: var(--stage);
+}
+
+/* 减弱动效兜底：tw-animate-css（shadcn 组件的进出场）不读我们的 --move/--stage，这里统一压到一瞬间。
+   0.01ms 而不是 0：animationend / transitionend 仍会触发，依赖它们收尾的代码不会卡住。 */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
 }

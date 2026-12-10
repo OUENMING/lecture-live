@@ -1187,10 +1187,11 @@
 		justify-content: center;
 		padding: 0 16px;
 		pointer-events: none;
-		transition: right var(--move) var(--ease);
+		/* 开侧栏时整条往左挪半个侧栏宽 = 在剩下的区域里居中；用 transform，不让浏览器每帧重排 */
+		transition: transform var(--move) var(--ease);
 	}
 	.with-rail .dock-wrap {
-		right: var(--rail-w);
+		transform: translateX(calc(var(--rail-w) / -2));
 	}
 	/* 隐去的是控制条本身；「一些事儿」有没处理的就留在原位、变淡（像播放器的锁：有事就常驻） */
 	.idle .dock {
@@ -1647,7 +1648,8 @@
 	.stage {
 		position: absolute;
 		inset: 0;
-		transition: right var(--move) var(--ease);
+		/* 字幕区变窄要重新折行，换成 transform 会把字压扁；开关侧栏是偶尔一次的 200 ms，留着 */
+		transition: right var(--move) var(--ease); /* unslop-anything-ignore animate-layout：宽度变了字要重新折行 */
 		box-sizing: border-box;
 		padding: clamp(40px, 6vh, 72px) clamp(20px, 7vw, 140px) clamp(104px, 15vh, 144px);
 	}
@@ -1986,9 +1988,11 @@
 		cursor: pointer;
 	}
 	@media (max-width: 860px) {
-		.with-rail .stage,
-		.with-rail .dock-wrap {
+		.with-rail .stage {
 			right: 0;
+		}
+		.with-rail .dock-wrap {
+			transform: none;
 		}
 		.rail,
 		.rail-row {

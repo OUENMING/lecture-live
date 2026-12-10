@@ -169,6 +169,7 @@ export class LiveSession {
 	#shownDraftZh = '';
 	/** Soniox 中文草稿模式：每句第一次看到 Soniox 中文的墙钟（毫秒），和 DeepSeek 首字比延迟 */
 	#sxAt = new Map<number, number>();
+	// ⚠️ 单端：网页，待重构时进共用核心（2026-12-10 owen-60：两端都要用时才放进 core-py；桌面没有 Soniox 中文草稿）
 	/**
 	 * sxzh：封口后等这句 Soniox 中文的尾巴再发定稿（seg → 放行）。依据（lec11 真流 54 句，12-10）：
 	 * 46 句封口后**恰好**再来一块译文（16–60 ms，最慢一句 238 ms），8 句没有；没有一句来两块。
@@ -364,6 +365,7 @@ export class LiveSession {
 			if (zh !== this.#shownDraftZh) this.#onDraftZh(zh);
 		}
 		// 投机定稿翻译：句末标点刚出现就先发（必须在上面的封口之后 —— 同一拍封了上一句、又出了下一句候选）
+		// ⚠️ 单端：网页，待重构时进共用核心（2026-12-10 owen-60：两端都要用时才放进 core-py；桌面没有 Soniox 中文草稿）
 		// sxzh 不投机：投机请求发在封口前，带不上这句的 Soniox 中文（接过来就绕过了定稿带草稿）；
 		// 而且 lec11 那盘 sxzh 真流 1417 个快照里一个 cand 都没有（开翻译后句末标点到时已是 final、当拍就封口）
 		if (vs.cand && !this.#deps.sonioxZh) this.#tr?.speculate(vs.cand);

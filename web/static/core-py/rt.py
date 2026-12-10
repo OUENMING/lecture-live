@@ -374,6 +374,7 @@ def build_draft_request(en: str, context_json: str, cfg: str, prev_zh: str = "")
                       ensure_ascii=False, sort_keys=True)
 
 
+#: ⚠️ 单端：网页，待重构时进共用核心（2026-12-10 owen-60：两端都要用时才放进 core-py；桌面没有 Soniox 中文草稿）
 #: 定稿带草稿（网页 sxzh 模式独有，桌面没有 Soniox 中文草稿）。措辞与 lecture-live 仓库 12-10 实验
 #: `~/.classlive/eval/frontier-exp-20261210/biasfinal/ab3.py` 的 `HEAD` + `V2` 一字不改：
 #: 84 句真课重放，整句被换 52→40、盲评通顺/好读/重点都赢不带草稿的、坏草稿漏进定稿 1/84

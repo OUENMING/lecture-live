@@ -1336,8 +1336,8 @@ class EngineRouter:
         """只读: 当前是否走云端(草稿译文线程据此决定要不要给定稿让路)。"""
         return self._use_cloud
 
-    def translate_draft(self, en, on_zh=None, context=None) -> str:
-        """草稿译文（高频）。⚠️ 云端失败**一律不走 `_fallback`**（2026-10-15）。
+    def translate_draft(self, en, on_zh=None, context=None, prev_zh=None) -> str:
+        """草稿译文（高频）。`prev_zh` = 同一句上一版草稿译文（偏置重译，2026-12-10），原样转给云端。⚠️ 云端失败**一律不走 `_fallback`**（2026-10-15）。
 
         草稿每几秒一条，一次失败就翻 `_use_cloud` 会把**定稿**那条路也一起降级 ——
         而草稿失败完全说明不了定稿链路有问题（同 `answer` / `hint` 的那个决定）。
@@ -1348,6 +1348,8 @@ class EngineRouter:
         if not self._use_cloud:
             return ""
         try:
+            if prev_zh:
+                return self._cloud.translate_draft(en, on_zh, context=context, prev_zh=prev_zh)
             return self._cloud.translate_draft(en, on_zh, context=context)
         except Exception:                         # noqa: BLE001
             return ""

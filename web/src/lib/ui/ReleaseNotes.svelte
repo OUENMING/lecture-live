@@ -2,9 +2,14 @@
 	// 首页右栏顶上的「更新记录」（Owen 2026-12-02：弹窗弹完，更新记录要一直留在网页上）。
 	// 最新一版摊开；更早的收在「更早的更新」里，点开在框里滚。版号即当前网页版版号。
 	// 数据与弹窗同一份（lib/whatsnew.ts）；样式跟门面纸面走（白底、墨色、不加彩色），标签与弹窗同一套中性小方块。
-	import { WEB_RELEASES, splitTag } from '#lib/whatsnew.ts';
+	// 单条可带「去看看 →」（同弹窗，lib/whatsnew.ts 的 links）；这里是普通链接，点了记一条 wn_click。
+	import { onDestroy } from 'svelte';
+	import { WEB_RELEASES, splitTag, linkOf } from '#lib/whatsnew.ts';
+	import { pageTracker } from '#lib/telemetry/page-track.ts';
 
 	const [cur, ...older] = WEB_RELEASES;
+	const tel = pageTracker();
+	onDestroy(() => tel.stop());
 </script>
 
 {#if cur}
@@ -14,11 +19,16 @@
 			<span class="meta">网页版 {cur.ver} · <time datetime={cur.day}>{cur.date}</time></span>
 		</header>
 		<ul>
-			{#each cur.lines as line (line)}
+			{#each cur.lines as line, i (line)}
 				{@const l = splitTag(line)}
+				{@const href = linkOf(cur, i)}
 				<li class:greet={!l.tag}>
 					{#if l.tag}<span class="chip">{l.tag}</span>{/if}
-					<span>{l.text}</span>
+					<span
+						>{l.text}{#if href}<a class="go" {href} onclick={() => tel.track('wn_click', { ver: cur.ver, href, where: 'notes' })}
+								>去看看 →</a
+							>{/if}</span
+					>
 				</li>
 			{/each}
 		</ul>
@@ -103,6 +113,23 @@
 		font-weight: 600;
 		line-height: 1;
 		transform: translateY(-1px);
+	}
+	.go {
+		margin-left: 8px;
+		font-size: var(--fs-xs);
+		font-weight: 600;
+		color: var(--ink-3);
+		text-decoration: none;
+		white-space: nowrap;
+		border-radius: var(--radius-xs);
+		transition: color var(--fast) var(--ease);
+	}
+	.go:hover {
+		color: var(--ink);
+	}
+	.go:focus-visible {
+		outline: 2px solid var(--ink);
+		outline-offset: 2px;
 	}
 	details {
 		margin-top: 14px;

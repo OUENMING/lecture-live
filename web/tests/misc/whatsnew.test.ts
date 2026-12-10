@@ -1,8 +1,8 @@
 // web/tests/misc/whatsnew.test.ts —— 网页版版号 + 更新弹窗该弹哪几版（lib/whatsnew.ts）
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { WEB_RELEASES, WEB_VERSION, cmpVer, markSeen, pendingReleases } from '../../src/lib/whatsnew.ts';
+import { LINK_ROUTES, WEB_RELEASES, WEB_VERSION, cmpVer, linkOf, markSeen, pendingReleases } from '../../src/lib/whatsnew.ts';
 
 /** 像 localStorage：数据是自身可枚举属性（Object.keys 能列出来），方法在原型上 */
 function fakeStore(init: Record<string, string> = {}): Storage {
@@ -54,4 +54,24 @@ test('老格式（12-02 上午存的是日期）：同一天后发的 1.2.0 照�
 		pendingReleases(fakeStore({ 'cl.pass': 'x', 'cl.whatsnew.seen': '2026-12-01' })).map((r) => r.ver),
 		WEB_RELEASES.filter((r) => cmpVer(r.ver, '1.0.0') > 0).slice(0, 3).map((r) => r.ver)
 	);
+});
+
+test('「去看看 →」链接：linkOf 只认 LINK_ROUTES 里的页，没带 / 写坏都给 null', () => {
+	const rel = { links: { 1: '/library', 2: '/duties' } } as const;
+	assert.equal(linkOf(rel, 0), null);
+	assert.equal(linkOf(rel, 1), '/library');
+	assert.equal(linkOf(rel, 2), '/duties');
+	assert.equal(linkOf({}, 1), null);
+	assert.equal(linkOf({ links: { 0: '/librar' as never } }, 0), null, '拼错的路径不出链接');
+});
+
+test('「去看看 →」链接：每版的 links 下标落在 lines 里；LINK_ROUTES 的每个页都真有路由', () => {
+	for (const r of WEB_RELEASES)
+		for (const k of Object.keys(r.links ?? {})) {
+			const i = Number(k);
+			assert.ok(Number.isInteger(i) && i >= 0 && i < r.lines.length, `${r.ver} 的 links 下标 ${k} 超出 lines`);
+			assert.ok(linkOf(r, i), `${r.ver} 第 ${i} 条的链接不在 LINK_ROUTES 里`);
+		}
+	for (const href of LINK_ROUTES)
+		assert.ok(existsSync(new URL(`../../src/routes${href}/+page.svelte`, import.meta.url)), `${href} 没有这个页面`);
 });

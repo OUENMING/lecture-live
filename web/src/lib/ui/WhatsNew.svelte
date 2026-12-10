@@ -4,8 +4,11 @@
 	// 只挂在门面（上课页不弹，别打断课）；用过网页的人每版看一次，一次最多摊开 3 版。数据与判据在 lib/whatsnew.ts。
 	// 用原生 <dialog> showModal：焦点关在卡里、Esc 原生能关、背后的表单点不到（旧版放在表单上方，会把按钮往下推）。
 	// 点「知道了」/ Esc / 点卡外 都算看过。
-	import { onMount } from 'svelte';
-	import { pendingReleases, markSeen, splitTag, type WebRelease } from '#lib/whatsnew.ts';
+	// 单条可带「去看看 →」（links，12-10 owen-60）：先关弹窗、记已看，再跳页；点了记一条 wn_click。
+	import { onDestroy, onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { pendingReleases, markSeen, splitTag, linkOf, type LinkRoute, type WebRelease } from '#lib/whatsnew.ts';
+	import { pageTracker } from '#lib/telemetry/page-track.ts';
 
 	let rels = $state.raw<WebRelease[]>([]);
 	let dlg: HTMLDialogElement | undefined;
@@ -18,6 +21,8 @@
 	function open(el: HTMLDialogElement) {
 		dlg = el;
 		if (!el.open) el.showModal();
+		// showModal 会把焦点给第一个能聚焦的元素 —— 有了「去看看」链接后那就成了链接（还带焦点框）；焦点留在「知道了」
+		el.querySelector<HTMLButtonElement>('footer button')?.focus();
 		return () => {
 			dlg = undefined;
 		};
@@ -27,6 +32,14 @@
 		if (rels[0]) markSeen(rels[0].ver);
 		rels = [];
 		dlg?.close();
+	}
+	const tel = pageTracker();
+	onDestroy(() => tel.stop());
+	function go(e: MouseEvent, ver: string, href: LinkRoute) {
+		e.preventDefault();
+		tel.track('wn_click', { ver, href, where: 'popup' });
+		close();
+		void goto(href);
 	}
 	// 点在卡外（::backdrop 也算 dialog 自己）才关；卡里的点击不关
 	function onBackdrop(e: MouseEvent) {
@@ -56,11 +69,12 @@
 					<section>
 						<h3><span class="v">{rel.ver}</span><time datetime={rel.day}>{rel.date}</time></h3>
 						<ul>
-							{#each rel.lines as line (line)}
+							{#each rel.lines as line, i (line)}
 								{@const l = splitTag(line)}
+								{@const href = linkOf(rel, i)}
 								<li class:greet={!l.tag}>
 									{#if l.tag}<span class="chip">{l.tag}</span>{/if}
-									<span>{l.text}</span>
+									<span>{l.text}{#if href}<a class="go" {href} onclick={(e) => go(e, rel.ver, href)}>去看看 →</a>{/if}</span>
 								</li>
 							{/each}
 						</ul>
@@ -172,6 +186,24 @@
 		color: var(--on-glass-2);
 		font: 600 var(--fs-xs) / 1 var(--cl-font);
 		transform: translateY(-1px);
+	}
+	/* 跟在这条后面的小链接：比正文退一级，悬停回到正文色；不加下划线免得整卡花 */
+	.go {
+		margin-left: 8px;
+		font-size: var(--fs-xs);
+		font-weight: 600;
+		color: var(--on-glass-2);
+		text-decoration: none;
+		white-space: nowrap;
+		border-radius: var(--radius-xs);
+		transition: color var(--fast) var(--ease);
+	}
+	.go:hover {
+		color: var(--on-glass);
+	}
+	.go:focus-visible {
+		outline: 1.5px solid var(--on-glass-3);
+		outline-offset: 2px;
 	}
 	footer {
 		display: flex;

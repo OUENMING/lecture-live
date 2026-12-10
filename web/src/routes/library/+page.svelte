@@ -2,7 +2,8 @@
 	// 笔记库：服务器列表为准、并上这台电脑还没传完的课，按课名分组（规则在 lib/library/library.ts）。
 	// 左栏是课（最后一组「还没归课」），右边是这门课的每一节；没归课的那几节每行能直接归到一门课。
 	// 搜索只搜这台电脑上的字幕和全部标题，不上传。版式照 docs/design/redesign-20261208/a3-library.png。
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { pageTracker } from '#lib/telemetry/page-track.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { api, getSigs, putCourseNeg, type AutoTerm, type TermsCourse } from '#lib/api/index.ts';
 	import { marksOf } from '#lib/env.ts';
@@ -84,6 +85,10 @@
 	});
 
 	const ready = $derived(local !== null && server !== null);
+
+	// 遥测（12-10 owen-60 D）：进页面、搜索、归课。只带计数 / 动作，不带课名、标题、搜的词
+	const tel = pageTracker();
+	onDestroy(() => tel.stop());
 	const groups = $derived<LibGroup[]>(ready ? libraryOf(server!, local!, srvOf) : []);
 	const named = $derived(groups.filter((g) => g.course !== ''));
 	const loose = $derived(groups.find((g) => g.course === '') ?? null);
@@ -142,18 +147,43 @@
 	});
 	const hits = $derived(query.trim() ? searchLibrary(everything, (l) => linesBy[l], query) : []);
 
+	// 进页面记一次：两边都读完（成功或失败）再记，计数才准
+	let viewed = false;
+	$effect(() => {
+		if (!ready || viewed) return;
+		viewed = true;
+		tel.track('library_view', {
+			courses: named.length,
+			loose: loose?.items.length ?? 0,
+			sessions: everything.length,
+			server_err: serverErr,
+			local_err: localErr
+		});
+	});
+	// 搜索：停手 1.2 s、字幕读完了才记一条（敲一个字记一条太碎）；只记词长和命中数
+	$effect(() => {
+		const len = query.trim().length;
+		const n = hits.length;
+		if (!len || indexing) return;
+		const t = setTimeout(() => tel.track('library_search', { len, hits: n }), 1200);
+		return () => clearTimeout(t);
+	});
+
 	// ---- 还没归课的一节：直接归到一门课 ----
 	let filing = $state<Record<string, 'busy' | 'err'>>({});
-	async function fileTo(it: LibItem, course: string) {
+	/** via：'server' = 点服务器猜的「归到 X」，'pick' = 下拉框自己选 */
+	async function fileTo(it: LibItem, course: string, via: 'server' | 'pick') {
 		if (!course || filing[it.id] === 'busy') return;
 		filing[it.id] = 'busy';
 		try {
 			if (it.local && store) await renameCourse({ store, api, local_session_id: it.local, course });
 			else if (it.server) await api.renameSession(it.server, course);
 			delete filing[it.id];
+			tel.track('library_file', { via, n: 1, ok: true });
 			await reload();
 		} catch {
 			filing[it.id] = 'err';
+			tel.track('library_file', { via, n: 1, ok: false });
 		}
 	}
 
@@ -169,9 +199,11 @@
 				else if (it.server) await api.renameSession(it.server, course);
 			}
 			hintState = '';
+			tel.track('library_file', { via: 'hint', n: items.length, ok: true });
 			await reload();
 		} catch {
 			hintState = 'err';
+			tel.track('library_file', { via: 'hint', n: items.length, ok: false });
 		}
 	}
 	async function rejectHint(course: string, items: LibItem[]) {
@@ -184,8 +216,10 @@
 				sigs = { ...sigs, negatives: neg };
 			}
 			hintState = '';
+			tel.track('library_hint_no', { n: items.length, ok: true });
 		} catch {
 			hintState = 'err';
+			tel.track('library_hint_no', { n: items.length, ok: false });
 		}
 	}
 
@@ -367,7 +401,7 @@
 								<div class="state">
 									{#if !it.course && it.suggest.length}
 										{#each it.suggest as c (c)}
-											<button type="button" class="pill small" disabled={filing[it.id] === 'busy'} onclick={() => fileTo(it, c)}>
+											<button type="button" class="pill small" disabled={filing[it.id] === 'busy'} onclick={() => fileTo(it, c, 'server')}>
 												归到 {c}
 											</button>
 										{/each}
@@ -381,7 +415,7 @@
 													const el = e.currentTarget as HTMLSelectElement;
 													const c = el.value;
 													el.value = ''; // 失败后能再选同一门课重试
-													void fileTo(it, c);
+													void fileTo(it, c, 'pick');
 												}}
 											>
 												<option value="" selected>{it.suggest.length ? '其他课…' : '归到…'}</option>

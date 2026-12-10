@@ -7,12 +7,15 @@
 ```sh
 npm install
 npm run dev        # 开发（/api 经 vite 代理到线上 Worker，见 .env.development；线上 Worker 部署 CORS 之前只能这样跑）
+DEV_PROXY_ORIGIN=https://class.bldcam.page npm run dev   # 本机要测同步 / 术语 / 笔记库（/v1/web/*）时用：见下
 npm run vendor     # 自托管 Pyodide / pdf.js → static/vendor/（prebuild 自动跑，已存在跳过）
 node scripts/e2e-live.mjs --wav <16k wav> --secs 120   # 真链路端到端（Chrome 假麦，test key，会花钱）
 npm run check      # svelte-check，须零错误
 npm run build      # 纯静态产物 → build/
 npx wrangler dev   # 本地按静态 Worker 跑 build/
 ```
+
+本机 `npm run dev` 下侧栏「服务器暂时连不上」、/v1/web/* 全是 403 是正常的：Worker 只放行 Origin 正好是 `https://class.bldcam.page` 的网页接口，而 vite 代理默认冒充的是 `https://asr.bldcam.page`。翻译（chat/completions）走老路由、不查 Origin，所以照常出。要测同步就加 `DEV_PROXY_ORIGIN=https://class.bldcam.page`，这时数据真写进线上存储：只用 test1 码，课名用 `ZZTEST` 开头。headless 跑真课用固定浏览器目录（Playwright `launchPersistentContext`），不然每轮占一个设备名额。
 
 技术：SvelteKit 3（`adapter-static`，`ssr = false`，开课页 / 说明页预渲染）+ Svelte 5 runes + Tailwind v4 + shadcn-svelte（vega / neutral）。部署是只有 `assets` 的 Worker（`wrangler.jsonc`），与桌面版接口 Worker 分开。
 

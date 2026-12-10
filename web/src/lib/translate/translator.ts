@@ -31,6 +31,16 @@ export interface TranslatorDeps {
 	onFinal: (ev: { seg: number; zh: string; en: string; done: boolean; failed: boolean }) => void;
 	/** 草稿译文变化（整段覆盖，空串 = 清掉） */
 	onDraft: (ev: { zh: string }) => void;
+	/**
+	 * 定稿请求发出那一刻这句屏上的 Soniox 中文草稿（只有 sxzh 模式给；不给 / 回空 = 不带，请求与原来逐字相同）。
+	 * 每次发请求现取（重试也是）：Soniox 的译文封口后还会往后长，越晚取越全。
+	 */
+	draftOf?: (seg: number) => string;
+	/**
+	 * 这句的定稿请求要不要先等草稿长完（只有 sxzh 模式给）：回 `null` = 不等，照原样立刻发（关着时一个微任务都不多）；
+	 * 回 Promise = 等它 resolve 再取 `draftOf`。只在第一次发请求时等，重试不等。
+	 */
+	draftReady?: (seg: number) => Promise<void> | null;
 	/** 排障打点（可选，旁路）：每次请求一条。抛错被吞，不影响翻译 */
 	onTrace?: (ev: TraceEvent) => void;
 	/** 注入的等待（退避用）；默认 setTimeout，`close()` 会让它提前醒 */
@@ -519,6 +529,14 @@ export class Translator {
 		for (;;) {
 			job.attempt += 1;
 			if (this.#closed) return;
+			// sxzh：第一次发之前等这句 Soniox 中文长完（接投机流的不等 —— 那条请求早发出去了）。算进 wait_ms，不算进 first_ms
+			if (job.attempt === 1 && !job.spec) {
+				const ready = this.#deps.draftReady?.(job.seg);
+				if (ready) {
+					await ready;
+					if (this.#closed) return;
+				}
+			}
 			zh = '';
 			enFixed = '';
 			const t0 = this.#now();
@@ -555,7 +573,11 @@ export class Translator {
 					spec.sink = (d) => parser.feed(d);
 					text = await spec.result;
 				} else {
-					const prompt = await this.#deps.prompt.final(job.en, job.context, this.#deps.cfg);
+					const zhDraft = this.#deps.draftOf?.(job.seg) ?? '';
+					// 没草稿时参数个数也和原来一样（老测试按调用参数逐个比）
+					const prompt = zhDraft
+						? await this.#deps.prompt.final(job.en, job.context, this.#deps.cfg, zhDraft)
+						: await this.#deps.prompt.final(job.en, job.context, this.#deps.cfg);
 					const { url, headers } = this.#deps.endpoint();
 					text = await this.#chat({
 						url,

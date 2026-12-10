@@ -246,6 +246,9 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 						if (ev.done || ev.failed) persist(ev.seg, ev.en, ev.failed ? '' : ev.zh);
 					},
 					onDraft: hooks.onDraft,
+					// sxzh：定稿带上屏上的 Soniox 草稿（RESEARCH-frontier-supplement-20261209 ①）；关着时回空串、请求不变
+					draftOf: hooks.draftOf,
+					draftReady: hooks.draftReady,
 					onTrace: (ev) => ct.trace(ev)
 				}),
 			// 云端翻译放弃的句子用浏览器本机机翻补（只记来源和原因，不记正文）

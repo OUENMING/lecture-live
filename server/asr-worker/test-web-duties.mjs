@@ -172,6 +172,45 @@ test("W2 GET recap：同课（去空白不分大小写）最近一节有回顾�
   assert.equal(r.status, 404, "没课名不弹回顾（界面侧也不该调）");
 });
 
+test("W4 PUT duties 可选 date（2026-12-10）：keep 带合法 YYYY-MM-DD 才收，写 {action, at, date}", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const sid = await h.open(code, "ECON10770");
+  const hash = await codeHashHex(code, 16);
+  await h.putSummary(code, sid, { session_id: sid, updated_at: "x", final: false, chapters: [],
+    duties: [DUTY("abc123def456", { date: "2026-12-18", alt_date: "2026-12-11" })] });
+
+  // keep + 合法 date → 204；duties.json 里存 {action, at, date}
+  assert.equal((await h.putDuty(code, sid, { id: "abc123def456", action: "keep", date: "2026-12-11" })).status, 204);
+  const dec = JSON.parse(await h.env.WEB_DATA.map.get(`web/${hash}/sessions/${sid}/duties.json`));
+  assert.equal(dec.abc123def456.action, "keep");
+  assert.ok(dec.abc123def456.at);
+  assert.equal(dec.abc123def456.date, "2026-12-11");
+
+  // 没带 date → 旧形状 {action, at}（没有 date 键）
+  await h.putDuty(code, sid, { id: "abc123def456", action: "ignore" });
+  const dec2 = JSON.parse(await h.env.WEB_DATA.map.get(`web/${hash}/sessions/${sid}/duties.json`));
+  assert.equal(dec2.abc123def456.action, "ignore");
+  assert.equal(dec2.abc123def456.date, undefined, "没带就不写 date 键");
+
+  // 非法 date 一律 400 bad_body detail "date"：真实日历没有的那天 / 形状不对 / 非字串 / ignore 带date
+  for (const body of [
+    { id: "abc123def456", action: "keep", date: "2026-02-30" },   // 2 月没有 30 号
+    { id: "abc123def456", action: "keep", date: "2026-13-01" },   // 没有 13 月
+    { id: "abc123def456", action: "keep", date: "2026-2-11" },    // 不是 YYYY-MM-DD
+    { id: "abc123def456", action: "keep", date: "12/11/2026" },
+    { id: "abc123def456", action: "keep", date: 1211 },           // 非字串
+    { id: "abc123def456", action: "ignore", date: "2026-12-11" }, // ignore 不许改日期
+  ]) {
+    const r = await h.putDuty(code, sid, body);
+    assert.equal(r.status, 400, JSON.stringify(body));
+    assert.equal((await r.json()).detail, "date", JSON.stringify(body));
+  }
+  // date 空串 / null 当没带，不 400
+  assert.equal((await h.putDuty(code, sid, { id: "abc123def456", action: "keep", date: "" })).status, 204);
+  assert.equal((await h.putDuty(code, sid, { id: "abc123def456", action: "keep", date: null })).status, 204);
+});
+
 test("W3 DELETE /v1/web/data：duties.json / recap.json / summary.json 一个不剩，路由全 404/410", async () => {
   const h = harness();
   const code = await h.addCode();

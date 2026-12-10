@@ -68,9 +68,9 @@ runner 调模型：走 Worker 的 /v1/chat/completions、/v1/jev，用专用通�
 走现有 webRoute（通行码 + Origin + install + 查码，同 `GET /v1/web/session/:id`）：
 - `GET /v1/web/session/:id/note?fmt=html|md`（默认 html）→ `200` 原文（content-type `text/html; charset=utf-8` / `text/markdown; charset=utf-8`）；还没出 → `404 {"error":"not_ready"}`。
 - `GET /v1/web/session/:id/summary` → `200` summary.json 原文；还没有 → `404 {"error":"not_ready"}`。
-- `PUT /v1/web/session/:id/duties` body `{id, action:"keep"|"ignore"}` → `204`；`id` 不在本节 summary 的 duties 里 → `404`（别人猜不到 id，也不许给别的课写决定）。按 id 合并写 R2 `web/<hash>/sessions/<id>/duties.json`（后写覆盖；`GET /v1/runner/context` 拿它的决定合成 `decision`）（2026-12-08）。
+- `PUT /v1/web/session/:id/duties` body `{id, action:"keep"|"ignore", date?}` → `204`；`id` 不在本节 summary 的 duties 里 → `404`（别人猜不到 id，也不许给别的课写决定）。按 id 合并写 R2 `web/<hash>/sessions/<id>/duties.json`（后写覆盖；`GET /v1/runner/context` 拿它的决定合成 `decision`）（2026-12-08）。**2026-12-10 可选 `date`**：只有 `action:"keep"` 能带（「改成 <备选日期>」按钮），必须真实日历上的 `YYYY-MM-DD`（`2026-02-30` → `400 bad_body detail "date"`）；`ignore` 带 `date` → `400`；存进 duties.json 的 `{action, at, date}`（没带不写 date 键，保持旧形状）。
 - `GET /v1/web/recap?course=<课名>` → `200 {session_id, date, recap}` / `404 {"error":"not_ready"}`。找法同 context 的 `prev_recap`（同码同课名、去空白不分大小写），但**不排除任何一节**、只挑有 `recap.json` 的最近一节；没课名 / 没有都 → `404`（2026-12-08）。`recap` 里多一个 `title`（第一章中文标题，2026-12-09 runner 侧补；老 recap 没有 → 前端兑底）。
-- `GET /v1/web/duties?decision=keep|ignore|undecided`（2026-12-09，缺省 keep、非法 400）→ `{duties:[{id, type, title, quote, date, undecided, course, session_id, session_date}]}`：扫本码最近 50 节（summary 的 duties 合成 duties.json 的决定，同 context 口径）；`course` = 账本当前课名（改过名用新名）、`session_date` = 开课日（会话 tz）；`date` 升序、没日期垫底、同日按 `session_date`；单节读失败跳过；上限 200 条。
+- `GET /v1/web/duties?decision=keep|ignore|undecided`（2026-12-09，缺省 keep、非法 400）→ `{duties:[{id, type, title, quote, date, alt_date, phrase, undecided, course, session_id, session_date}]}`：扫本码最近 50 节（summary 的 duties 合成 duties.json 的决定，同 context 口径）；`course` = 账本当前课名（改过名用新名）、`session_date` = 开课日（会话 tz）；`alt_date` / `phrase` 照 summary 透传（老 summary 没有就 `""`，2026-12-10）；决定里改过 `date` 的用它覆盖并重排；`date` 升序、没日期垫底、同日按 `session_date`；单节读失败跳过；上限 200 条。
 - `GET /v1/web/session/:id/lines?after=<seq>&limit=<n>`（2026-12-09，下载字幕用）→ `{lines:[{seq, en, zh, t_ms?, speaker?}], next_after?: number}`：只回已确认的句、按 `seq` 升序；`limit` 缺省 500 / 上限 1000，还有下一页才给 `next_after`。只能读本码的节（别的码 `404`）；已删 `410`；空节 `{"lines":[]}`。实现复用 `/v1/runner/lines` 的分页读法（`fetchLinesPage`），字段映射：R2 行 `t`（课内秒）→ `t_ms`（毫秒）。
 
 `DELETE /v1/web/data` 删的前缀 `web/<hash>/` 覆盖 `summary.json` / `recap.json` / `duties.json` / `sessterms/<sid>.json`（测试钉住）。
@@ -82,11 +82,11 @@ runner 调模型：走 Worker 的 /v1/chat/completions、/v1/jev，用专用通�
   "chapters": [ { "idx": 1, "title": "需求的价格弹性", "start_seq": 1, "end_seq": 48, "closed": true,
                   "summary": "（中文首段 / 封章总结正文）", "points": ["…"] } ],
   "duties": [ { "id": "sha1(quote) 前 12 位", "type": "考试", "title": "（中文摘要）", "quote": "（原话或转述）",
-                "quote_kind": "verbatim|paraphrase", "date": "2026-12-04", "time": "",
-                "inferred": true, "phrase": "next Friday", "undecided": false } ] }
+                "quote_kind": "verbatim|paraphrase", "date": "2026-12-04", "alt_date": "2026-11-27",
+                "time": "", "inferred": true, "phrase": "next Friday", "undecided": false } ] }
 ```
 字段名就这几个；`points` / `duties` 可为空数组；`closed=false` 的是正在讲的那一章（只有开章首段）。`final=true` = 下课后的最后一版。
-`duties`（2026-12-08，docs/PLAN-web-recap-duties-20261208.md）：runner 的 `summary_job` 收 `live_summary` 的 deadline payload、过桌面 `duty.candidate` 那道闸门后的条目；`id` = `sha1(quote)` 前 12 位（同一条话只留一份）；`date` 按开课当天（job 的 tz）推算；`undecided=true` = 说到时间但没算出日期。浏览器「记下 / 忽略」按 `id` 写 `duties.json`，不回写 `summary.json`。
+`duties`（2026-12-08，docs/PLAN-web-recap-duties-20261208.md）：runner 的 `summary_job` 收 `live_summary` 的 deadline payload、过桌面 `duty.candidate` 那道闸门后的条目；`id` = `sha1(quote)` 前 12 位（同一条话只留一份）；`date` 按开课当天（job 的 tz）推算；`undecided=true` = 说到时间但没算出日期。浏览器「记下 / 忽略」按 `id` 写 `duties.json`，不回写 `summary.json`。**2026-12-10 加 `alt_date`**：原话另一种合理读法对应的日期（`duty_when.alternate`，只有 `next <星期几>` 与「裸星期几 = 上课当天」两种真歧义；没歧义 / 老条目 → `""`），网页「改成 <备选日期>」按钮用它，由 runner 算、网页不自己猜。
 
 ## 6. 计费接口（W22 实现「只记账」，W23 / W24 发头）
 

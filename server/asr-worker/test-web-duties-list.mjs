@@ -174,7 +174,7 @@ test("② GET /v1/web/duties：三种 decision 过滤、排序、改名后用新
   assert.deepEqual(keep.map((d) => d.id), ["fff666aaa111", "ddd444eee555", "aaa111bbb222", "eee555fff666"]);
   assert.equal(keep.find((d) => d.id === "ddd444eee555").course, "微观经济学", "改名后用新名");
   assert.deepEqual(Object.keys(keep[0]), ["id", "type", "title", "quote", "date",
-    "undecided", "course", "session_id", "session_date"]);
+    "alt_date", "phrase", "undecided", "course", "session_id", "session_date"]);
   assert.equal(keep.find((d) => d.id === "ddd444eee555").session_date, "2026-12-09", "开课日按会话 tz");
   assert.equal(keep.find((d) => d.id === "fff666aaa111").session_date, "2026-12-01");
 
@@ -189,6 +189,38 @@ test("② GET /v1/web/duties：三种 decision 过滤、排序、改名后用新
   assert.equal((await h.duties(code, "?decision=maybe")).status, 400);
   const bob = await h.addCode("bob");
   assert.deepEqual((await (await h.duties(bob)).json()).duties, []);
+});
+
+test("④ date 改写入口（2026-12-10）：keep 带 date 覆盖 summary 的 date 并重排；alt_date / phrase 透传，老 summary 没有就 空串", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const s1 = await h.open(code, "ECON10770", { started_at: "2026-12-07T02:00:00Z" });
+  const s2 = await h.open(code, "ECON10740", { started_at: "2026-12-08T16:00:00Z" });
+  // s1：next Friday 那条（summary 的 date 12-18，alt 12-11）；s2：老形状条目 12-15（没 alt_date / phrase）
+  await h.putSummary(code, s1, { session_id: s1, updated_at: "x", final: false, chapters: [], duties: [
+    DUTY("aaa111bbb222", { date: "2026-12-18", alt_date: "2026-12-11", phrase: "next Friday", inferred: true }),
+  ] });
+  await h.putSummary(code, s2, { session_id: s2, updated_at: "x", final: false, chapters: [], duties: [
+    DUTY("ccc333ddd444", { date: "2026-12-15" }),
+  ] });
+  await h.putDuty(code, s1, { id: "aaa111bbb222", action: "keep" });
+  await h.putDuty(code, s2, { id: "ccc333ddd444", action: "keep" });
+
+  // 没改日期前：12-15 在 12-18 前；alt_date / phrase 照 summary 给，老条目兑空串
+  let rows = (await (await h.duties(code)).json()).duties;
+  assert.deepEqual(rows.map((r) => r.id), ["ccc333ddd444", "aaa111bbb222"]);
+  assert.equal(rows[1].date, "2026-12-18");
+  assert.equal(rows[1].alt_date, "2026-12-11");
+  assert.equal(rows[1].phrase, "next Friday");
+  assert.equal(rows[0].alt_date, "", "老 summary 没有 alt_date → 空串");
+  assert.equal(rows[0].phrase, "", "老 summary 没有 phrase → 空串");
+
+  // 「改成 12 月 11 日」：keep 带 date → 列表用改过的 date 并重排；alt_date 照原样
+  assert.equal((await h.putDuty(code, s1, { id: "aaa111bbb222", action: "keep", date: "2026-12-11" })).status, 204);
+  rows = (await (await h.duties(code)).json()).duties;
+  assert.deepEqual(rows.map((r) => r.id), ["aaa111bbb222", "ccc333ddd444"], "date 用改过的，重排");
+  assert.equal(rows[0].date, "2026-12-11");
+  assert.equal(rows[0].alt_date, "2026-12-11", "alt_date 照原样返回，不跟着改");
 });
 
 test("③ DELETE /v1/web/data 后：duties 列表为空、sessions 也空", async () => {

@@ -354,6 +354,7 @@ cl setkey [key]        # 填 API key（面板就绪条点「翻译引擎」也�
 | `CLASSLIVE_TERM_ZH_MAX` | `8` | 译名注入的**条数上限**（`translator.select_term_zh`） | 运维开关，长期（调大 = 更全也更占上下文） |
 | `CLASSLIVE_LIVE_LOG` | 平时关、测试模式开 | 现场采集 `<会话>.live.jsonl` —— `livemetrics.py` | 运维开关，长期 |
 | `CLASSLIVE_UPLOAD` | `1` | 测试模式课后上传；测试 / 探针一律设 `0` | 运维开关，长期 |
+| `CLASSLIVE_UPLOAD_LIVE` | `1` | 上课中把转好的音频段限速（64 kbps）边转边传；`0` = 回到下课才传 | 运维开关，长期 |
 | `CLASSLIVE_UPLOAD_ENDPOINT` / `_TOKEN` | 内置 | 上传端点与 write-only 令牌（测试指到本机假服务器） | 测试接缝，长期 |
 | `CLASSLIVE_CLOUD_ASR` | 未设 | `0` = 本进程强制本地定稿：不发请求、不写 `cloud-asr.json` / `install-id`、不弹告知（探针 / 回放脚本默认设 0） | 隐私开关，长期 |
 | `CLASSLIVE_STREAM_ASR` | `auto` | `off` = 关 Soniox 实时识别（`stream_asr.py`，可用时草稿与定稿都由它出、一句封口就送翻译）；`auto` 时还要**有通行码 + 云端定稿开着 + 翻译档不是 `raw`** 才真启用。不可用/额度尽 → 本节课退回现有本地流水线（走 notice 提示一次） | 发布开关：真课过闸、一版没出事后评估退役旧草稿/定稿路径 |

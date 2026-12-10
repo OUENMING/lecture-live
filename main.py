@@ -440,7 +440,24 @@ def start_upload(tester) -> dict:
     except Exception:                                 # noqa: BLE001
         pass
     if n or _left:
-        th = threading.Thread(target=q.pump, kwargs={"max_items": 1}, daemon=True,
+        # ⭐ 2026-12-10：先传**这一节**（report / 最后一段 / 逐字稿），再按老规矩补一条旧的。
+        #    原来 `pump(max_items=1)` 挑队首到点的条目 —— 12-10 实测下课那一轮先去补了
+        #    12-08 的残段，本节录音一段没传就合盖了。上课止损推进的退避也先清掉（`make_due`）。
+        _stem = tester.stem.name
+        try:
+            q.make_due(_stem)
+        except Exception:                             # noqa: BLE001
+            pass
+
+        import upload as _up
+
+        def _end_pump(_q=q, _k=_up.session_key(_stem)):
+            try:
+                _q.pump(max_items=1, key=_k)
+                _q.pump(max_items=1)
+            except Exception:                         # noqa: BLE001
+                pass
+        th = threading.Thread(target=_end_pump, daemon=True,
                               name="cl-upload")
         th.start()
     return {"queued": n, "pending": pending, "thread": th}

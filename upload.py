@@ -343,6 +343,25 @@ class UploadQueue:
             self._save_ledger(stem, key)
         return len(add)
 
+    def make_due(self, stem: str) -> bool:
+        """把**这一节**的条目提前到"现在"（下课收尾调）。返回动没动。
+
+        ⭐ 2026-12-10：上课上传止损时会把本节条目推进退避（1 min 起）；下课那条全速
+           pump 又尊重 `next_at` → 刚止损的本节被跳过，录音等到下次开 App 才传。
+           下课是一次性事件（一节课只来一次），所以这里不设 `WAKE_RETRY_MAX` 那种上限；
+           只动 `next_at`，不动 `tries`。
+        """
+        now = self._now()
+        with self._lock:
+            for it in self._items:
+                if str(it.get("stem") or "") == str(stem):
+                    if float(it.get("next_at") or 0) > now:
+                        it["next_at"] = now
+                        self._save()
+                        return True
+                    return False
+        return False
+
     def retry_now(self) -> int:
         """把**还没到点**的条目提前到"现在"（睡醒 / 网络刚恢复时调）。返回动了几条。
 

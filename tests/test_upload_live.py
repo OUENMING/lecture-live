@@ -490,6 +490,62 @@ def _part_acc(tmp: pathlib.Path) -> None:
         slow.close()
 
 
+def _part_endorder(tmp: pathlib.Path) -> None:
+    """T-U9：下课那条全速路先传本节、并清掉上课止损推的退避（`make_due` + `main.start_upload`）。"""
+    print("\n--- T-U9 ⭐⭐ 下课先传本节（不先补旧条目），止损的退避先清掉 ---")
+    import main
+    clock = [1_000_000.0]
+    srv = tmp / "srv_end"
+    _ls = upload.make_local_send(str(srv))
+    order: list[str] = []
+
+    def _rec(local, key):
+        order.append(key.split("/")[0])
+        return _ls(local, key)
+    q = upload.UploadQueue(_rec, root=tmp / "q_end", now=lambda: clock[0])
+    old = tmp / "old.report.json"
+    old.write_text("{}", encoding="utf-8")
+    q.enqueue([old], "old-sess")                        # 队首：旧条目（12-10 实测的形状）
+    stem = tmp / "cur-sess"
+    a1 = tmp / "cur-sess.001.opus"
+    _opus(a1)
+    q.add_files([a1], stem.name)
+    with q._lock:                                       # 模拟上课止损：本节进退避 60 s
+        for it in q._items:
+            if it["stem"] == stem.name:
+                it["next_at"] = clock[0] + 60
+    rep = tmp / "cur-sess.report.json"
+    rep.write_text("{}", encoding="utf-8")
+
+    class _T:
+        pass
+    t = _T()
+    t.stem = stem
+    t.session_path = None
+    t.upload_files = lambda: [rep, a1]
+    saved = main._upload_q_shared
+    main._upload_q_shared = q
+    try:
+        r = main.start_upload(t)
+        th = r.get("thread")
+        if th is not None:
+            th.join(timeout=10)
+    finally:
+        main._upload_q_shared = saved
+    kc, ko = upload.session_key(stem.name), upload.session_key("old-sess")
+    # 变异验证：start_upload 里删掉 make_due → 本节在退避里被跳过，这条红；
+    #          把 pump(key=本节) 换回 pump(max_items=1) → 先发旧条目、本节没发，这条也红。
+    check("⭐⭐ 本节 report + 录音在下课那一轮就传上去了",
+          (srv / kc / "report.json").exists() and (srv / kc / "audio.001.opus").exists(),
+          str(sorted(x.name for x in (srv / kc).glob("*")) if (srv / kc).exists() else "无"))
+    check("⭐⭐ 先发本节、后补旧条目（不是队首先到先发）",
+          bool(order) and order[0] == kc and order[-1] == ko, str(order))
+    check("⭐ 旧条目随后照老规矩补一条（不被饿死）",
+          (srv / ko / "report.json").exists(), str(q.items()))
+    check("⭐ `make_due` 对不在退避里的条目返回 False（不乱动）",
+          q.make_due("不存在的课") is False)
+
+
 def main() -> int:
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="cl_uplive_"))
     try:
@@ -497,6 +553,7 @@ def main() -> int:
         _part_live(tmp)
         _part_gates(tmp)
         _part_acc(tmp)
+        _part_endorder(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     bad = [n for n, ok, _ in RESULTS if not ok]

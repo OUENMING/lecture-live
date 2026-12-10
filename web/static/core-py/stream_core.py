@@ -54,6 +54,34 @@ def _is_end(tok: str) -> bool:
     return tok.strip().endswith(END_PUNCT)
 
 
+def _decimal_dot(toks: Sequence[Tok], k: int) -> bool | None:
+    """`toks[k]` 这个句号是不是**小数点**：`True` 是 / `False` 不是 / `None` 还看不出（后面没 token）。
+
+    ⭐ 2026-12-05：Soniox 把 18.9 吐成 `" 1" "8" "." "9"` —— 小数点是单独的 `"."`，后面的数字
+    **不带前导空格**；真句末后面是 `<end>` 或带空格的词（11-24 原录音 4 段重放，
+    `docs/experiments/decimal-split-20261205/`）。只看 `"."` 本身会把「18.」「9 billion」切成两句，
+    翻译成「90亿」。
+    """
+    s = toks[k].text.rstrip()
+    if not s.endswith("."):
+        return False
+    before = s[:-1] or (toks[k - 1].text if k > 0 else "")
+    if not before or not before[-1].isdigit():
+        return False
+    if k + 1 >= len(toks):
+        return None
+    nxt = toks[k + 1].text
+    return bool(nxt) and nxt[0].isdigit()
+
+
+def _end_at(toks: Sequence[Tok], k: int) -> bool | None:
+    """`toks[k]` 算不算句末：`True` / `False` / `None`（「数字.」后面还没 token，先别封）。"""
+    if not _is_end(toks[k].text):
+        return False
+    dec = _decimal_dot(toks, k)
+    return None if dec is None else not dec
+
+
 # ══════════════════════════════════════════════════════════════════════
 # 第一层：纯逻辑核心
 # ══════════════════════════════════════════════════════════════════════
@@ -166,6 +194,9 @@ class StreamCore:
         #: 新句的句号会出现在后面，取最后那个会让计时一直重来，前一句要等到 final 才封）。
         self._cand_key: tuple[str, int] | None = None
         self._cand_at: float | None = None
+        #: 「数字.」挂在最后、后面还没 token（看不出是不是小数点）：从什么时候开始等。
+        #: 等满 `stable_s` 还没下文 → 当句末封（`tick` 里判；真句末只多等这一小会儿）。
+        self._hold_at: float | None = None
 
     # ---- 输入
 
@@ -322,7 +353,11 @@ class StreamCore:
         断点全部处理完。
         """
         while True:
-            end = next((t for t in self._final if _is_end(t.text)), None)
+            end, held = self._first_end(len(self._final))
+            if held is None:
+                self._hold_at = None
+            elif self._hold_at is None:
+                self._hold_at = self._clock()
             sw = self._switch_mark()
             if sw is not None and (end is None or sw.end_ms < end.end_ms):
                 end = sw                             # 换人比句末标点更早 → 先在换人处断
@@ -347,8 +382,23 @@ class StreamCore:
             prev = t
         return None
 
+    def _first_end(self, hi: int, lo: int = 0) -> tuple[Tok | None, Tok | None]:
+        """`final + nonfinal` 里下标 `[lo, hi)` 中第一个句末 token；第二个值 = 挂着等下文的「数字.」。
+
+        看「下一个 token」时跨过 final / non-final 的界（小数点 final 了、后面的数字还是 non-final 也认得出）。
+        """
+        seq = self._final + self._nonfinal
+        for k in range(lo, min(hi, len(seq))):
+            e = _end_at(seq, k)
+            if e:
+                return seq[k], None
+            if e is None:
+                return None, seq[k]
+        return None, None
+
     def _update_candidate(self) -> None:
-        end = next((t for t in self._nonfinal if _is_end(t.text)), None)
+        n = len(self._final)
+        end, _ = self._first_end(n + len(self._nonfinal), n)
         if end is None:
             self._cand_key, self._cand_at = None, None
             return
@@ -360,18 +410,28 @@ class StreamCore:
         self._cand_key, self._cand_at = (end.text, end.start_ms), self._clock()
 
     def _maybe_seal(self) -> None:
+        self._seal_held()
         if self._cand_key is None or self._cand_at is None:
             return
         if self._clock() - self._cand_at < self._stable_s:
             return
-        end = next((t for t in self._nonfinal
-                    if _is_end(t.text) and abs(t.start_ms - self._cand_key[1]) <= self.CAND_TOL_MS),
+        seq, n = self._final + self._nonfinal, len(self._final)
+        end = next((seq[k] for k in range(n, len(seq))
+                    if _end_at(seq, k) and abs(seq[k].start_ms - self._cand_key[1]) <= self.CAND_TOL_MS),
                    None)
         if end is not None:
             self._seal(end)
         else:
             self._cand_key, self._cand_at = None, None
         self._update_candidate()                    # 后面可能还挂着下一句的句号：从现在起计时
+
+    def _seal_held(self) -> None:
+        """挂着的「数字.」等满 `stable_s` 还是最后一个 final token、后面也没 non-final → 当句末封。"""
+        if self._hold_at is None or self._clock() - self._hold_at < self._stable_s:
+            return
+        self._hold_at = None
+        if self._final and not self._nonfinal and _decimal_dot(self._final, len(self._final) - 1) is None:
+            self._seal(self._final[-1])
 
     def _seal(self, end: Tok) -> None:
         """封出「到 `end` 这个句末 token 为止」的那一句（final 尾巴 + non-final），水位线推到它的 end_ms。"""
@@ -385,6 +445,7 @@ class StreamCore:
         self._final = [t for t in self._final if t.end_ms > self._wm_ms]
         self._nonfinal = [t for t in self._nonfinal if t.end_ms > self._wm_ms]
         self._cand_key, self._cand_at = None, None
+        self._hold_at = None
 
 _DOMAINS = {
     "ECON": "economics", "SOC": "sociology", "COMP": "computer science",

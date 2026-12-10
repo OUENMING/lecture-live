@@ -2257,6 +2257,85 @@ def t_drop_windows() -> None:
     assert w[0]["s"] == m["dropped_s"], (w, m)
 
 
+# ---- 小数点不断句（2026-12-05；token 形状取自 11-24 原录音重放，docs/experiments/decimal-split-20261205/）
+
+def _seq(parts, final, t0=0):
+    """[" 1", "8", "."] → token dict 列表，每个 100 ms。"""
+    return [tok(x, t0 + i * 100, t0 + i * 100 + 60, final) for i, x in enumerate(parts)]
+
+
+def _texts(c) -> list[str]:
+    return [x.text for x in c.take_sentences()]
+
+
+def t_core_decimal_same_msg_not_split() -> None:
+    c = StreamCore(clock=lambda: 0.0, stable_s=0.3)
+    c.feed_msg({"tokens": _seq(["Up", " to", " 1", "8", ".", "9", " bill", "ion", " grid", "."], True)})
+    assert _texts(c) == ["Up to 18.9 billion grid."]
+
+
+def t_core_decimal_next_digit_nonfinal() -> None:
+    c = StreamCore(clock=lambda: 0.0, stable_s=0.3)
+    c.feed_msg({"tokens": _seq(["Was", " 4", "."], True) + [tok("1", 300, 360), tok("%", 400, 460)]})
+    assert _texts(c) == [] and c.draft_text() == "Was 4.1%", c.draft_text()
+
+
+def t_core_decimal_held_then_digit() -> None:
+    clk = {"t": 0.0}
+    c = StreamCore(clock=lambda: clk["t"], stable_s=0.3)
+    c.feed_msg({"tokens": _seq(["At", " 2", "."], True)})
+    clk["t"] += 0.1
+    assert c.tick() == []
+    c.feed_msg({"tokens": _seq(["6", " to", " 3", " now", "."], True, 300)})
+    assert _texts(c) == ["At 2.6 to 3 now."]
+
+
+def t_core_number_end_then_space_word_splits() -> None:
+    c = StreamCore(clock=lambda: 0.0, stable_s=0.3)
+    c.feed_msg({"tokens": _seq(["Just", " 1", "1", "0", ".", " 1", "1", "0", " harm", "."], True)})
+    assert _texts(c) == ["Just 110.", " 110 harm."]
+
+
+def t_core_number_end_held_seals_after_stable() -> None:
+    clk = {"t": 0.0}
+    c = StreamCore(clock=lambda: clk["t"], stable_s=0.3)
+    c.feed_msg({"tokens": _seq(["Still", " 9", "0", "0", "."], True)})
+    assert _texts(c) == [], "数字句末先等一下下文"
+    clk["t"] += 0.29
+    assert c.tick() == []
+    clk["t"] += 0.02
+    assert [x.text for x in c.tick()] == ["Still 900."]
+    assert c.draft_text() == ""
+
+
+def t_core_number_end_held_then_word() -> None:
+    c = StreamCore(clock=lambda: 0.0, stable_s=0.3)
+    c.feed_msg({"tokens": _seq(["Still", " 9", "0", "0", "."], True)})
+    c.feed_msg({"tokens": [tok(" So", 500, 560)]})
+    assert _texts(c) == ["Still 900."] and c.draft_text() == " So"
+
+
+def t_core_decimal_nonfinal_p_stable() -> None:
+    clk = {"t": 0.0}
+    c = StreamCore(clock=lambda: clk["t"], stable_s=0.3)
+    m = {"tokens": _seq(["Was", " 4", ".", "1", "%", " now"], False)}
+    c.feed_msg(m)
+    clk["t"] += 0.31
+    c.feed_msg(m)
+    assert _texts(c) == [], "non-final 的小数点不该当句号计时"
+    m = {"tokens": _seq(["Was", " 4", ".", "1", "%", "."], False)}
+    c.feed_msg(m)
+    clk["t"] += 0.31
+    c.feed_msg(m)
+    assert _texts(c) == ["Was 4.1%."]
+
+
+def t_core_period_after_word_unchanged() -> None:
+    c = StreamCore(clock=lambda: 0.0, stable_s=0.3)
+    c.feed_msg({"tokens": _seq(["Hi", ".", " 2", " go", "."], True)})
+    assert _texts(c) == ["Hi.", " 2 go."]
+
+
 def main() -> int:
     print("stream_asr 判据（全部离线）")
     for name, fn in [
@@ -2329,6 +2408,14 @@ def main() -> int:
         ("transport: region= 进领 key 请求体", t_transport_region_goes_to_worker),
         ("transport: model_not_available → 换 v5 重连一次", t_transport_model_not_available_retries_v5),
         ("transport: 有连接无出词 → 判 stale 重连（11-09）", t_no_token_stall_reconnects),
+        ("core: 小数点同一条消息不断句（12-05）", t_core_decimal_same_msg_not_split),
+        ("core: 小数点后数字还是 non-final（12-05）", t_core_decimal_next_digit_nonfinal),
+        ("core: 小数点挂着、下一条来数字（12-05）", t_core_decimal_held_then_digit),
+        ("core: 数字句末 + 空格新词照断（12-05）", t_core_number_end_then_space_word_splits),
+        ("core: 数字句末无下文 → 等 stable_s 封（12-05）", t_core_number_end_held_seals_after_stable),
+        ("core: 数字句末 → 来了新词立刻封（12-05）", t_core_number_end_held_then_word),
+        ("core: non-final 小数点不计时（12-05）", t_core_decimal_nonfinal_p_stable),
+        ("core: 词后句号不变（12-05）", t_core_period_after_word_unchanged),
         ("core: 中文全角句末封口 + lang（L-1）", t_core_zh_fullwidth_seal_lang),
         ("core: 英文封口不变（L-1）", t_core_en_seal_unchanged_with_lang),
         ("core: 手动收口 seal_open（11-09）", t_core_seal_open),

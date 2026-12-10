@@ -40,10 +40,12 @@
 	// ---- 待确认的那张卡：一次只给一条 ----
 	const ask = $derived(pending[0] ?? null);
 	let deciding = $state<'' | 'busy' | 'err'>('');
-	async function decide(d: DutyRow, action: DutyAction) {
+	// 原话日期有两种读法时（「next Friday」= 这周五还是下周五），服务器给 alt_date，卡上多一个「改成 X」
+	const altOf = (d: DutyRow) => (d.alt_date && d.alt_date !== d.date && !d.undecided ? d.alt_date : '');
+	async function decide(d: DutyRow, action: DutyAction, date?: string) {
 		deciding = 'busy';
 		try {
-			await putDutyDecision(d.session_id, d.id, action);
+			await putDutyDecision(d.session_id, d.id, action, date);
 			pending = pending.filter((x) => x.id !== d.id);
 			if (action === 'keep') kept = await listDuties('keep').catch(() => [...(kept ?? []), d]);
 			deciding = '';
@@ -95,10 +97,20 @@
 						<p class="when">
 							{#if ask.undecided || !ask.date}没说哪天{:else}{dayLabel(ask.date, today)}，{weekdayName(ask.date)}{/if}
 						</p>
+						{#if altOf(ask)}
+							<p class="alt">
+								{ask.phrase ? `「${ask.phrase}」` : '原话'}也可能是 {dayLabel(altOf(ask), today)}，{weekdayName(altOf(ask))}
+							</p>
+						{/if}
 						<div class="do">
 							<button type="button" class="pill solid" disabled={deciding === 'busy'} onclick={() => decide(ask, 'keep')}>
 								{ask.date && !ask.undecided ? `记下 ${dayLabel(ask.date, today)}` : '记下'}
 							</button>
+							{#if altOf(ask)}
+								<button type="button" class="pill" disabled={deciding === 'busy'} onclick={() => decide(ask, 'keep', altOf(ask))}>
+									改成 {dayLabel(altOf(ask), today)}
+								</button>
+							{/if}
 							<button type="button" class="pill quiet" disabled={deciding === 'busy'} onclick={() => decide(ask, 'ignore')}>不用记</button>
 							{#if deciding === 'err'}<span class="err" role="status">没存上，再点一次</span>{/if}
 						</div>
@@ -244,6 +256,11 @@
 		margin: 0;
 		font-size: var(--fs-m);
 		color: var(--t2);
+	}
+	.ask .alt {
+		margin: 4px 0 0;
+		font-size: var(--fs-s);
+		color: var(--t3);
 	}
 	.do {
 		display: flex;

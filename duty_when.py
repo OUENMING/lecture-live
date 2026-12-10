@@ -382,6 +382,36 @@ def resolve(quote: str, *, day, tz=None) -> When | None:
     return When(date=d, time=t, phrase=phrase)
 
 
+def alternate(quote: str, *, day, tz=None) -> datetime.date | None:
+    """原话的**另一种合理读法**对应的日期（2026-12-10，「改成 <备选日期>」按钮用）。
+
+    只认两种**真歧义**，其余一律 `None`（宁缺勿错 —— 一个错日期写进提醒事项比没有严重）：
+      a. `next <weekday>`：`resolve` 取「下一个 ISO 周的那天」；"next" 在口语里也常指
+         「不早于今天的下一个该星期几」。后者更早、且**严格晚于上课日** → 返回它；
+         两种读法同一天（周末上课那档）→ `None`。
+      b. 裸星期几恰好是上课当天的星期几（`due Friday` 在周五说）：`resolve` 给当天，
+         另一种读法是 +7 天 → 返回当天 + 7。
+
+    ⚠️ 与 `resolve` 命中**同一条规则**才作数 —— 判据用 `resolve` 返回的 `phrase`，
+       不在原话里另起一次搜索（那可能命中别的片段）；`resolve` 返回 `None` → 这里
+       也是 `None`；备选等于主日期 → `None`（那是同一种读法，不是备选）。
+    """
+    anchor = _as_date(day, tz)
+    when = resolve(str(quote or ""), day=anchor)
+    if when is None:
+        return None
+    d, phrase = when.date, when.phrase
+    alt = None
+    m = _R_REL_WD.search(phrase)
+    if m and m.group(1).lower() == "next":           # a. next <weekday>
+        cand = _weekday_coming(anchor, _WD_EN[m.group(2).lower()])
+        if anchor < cand < d:
+            alt = cand
+    elif _R_BARE_WD.fullmatch(phrase.strip()) and d == anchor:   # b. 裸星期几 = 上课当天
+        alt = d + datetime.timedelta(days=7)
+    return None if alt is None or alt == d else alt
+
+
 def fmt_date(d: datetime.date, *, anchor: datetime.date | None = None) -> str:
     """`2026-10-14` → `10-14（周三）`；跨年时带上年份（`2027-01-05（周二）`）。"""
     s = d.strftime("%m-%d")

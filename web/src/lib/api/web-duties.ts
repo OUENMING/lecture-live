@@ -1,5 +1,6 @@
 // lib/api/web-duties.ts —— 一些事儿 / 课前回顾的网页接口（docs/PLAN-web-recap-duties-20261208.md）。
-// 对外：putDutyDecision(sessionId, id, action) —— 「记下 / 忽略」写服务端 duties.json（204）；
+// 对外：putDutyDecision(sessionId, id, action, date?) —— 「记下 / 忽略 / 改成 <备选日期>」写服务端
+//       duties.json（204）；date 只有传了才进 body（keep 专用，2026-12-10）；
 //       getRecap(course) —— 同课上一节的回顾；还没有（404 not_ready）回 null，不抛。
 //       listDuties(decision?) —— 跨课「一些事儿」列表（开课台，2026-12-09）。
 // 一律经 `lib/api/http.request` + `identity.headers('web')`（鉴权那套在 http.ts / Worker 侧），
@@ -13,18 +14,23 @@ export interface DutyDecisionOptions {
 
 export type DutyAction = 'keep' | 'ignore';
 
-/** PUT /v1/web/session/:id/duties —— id 不在本节 summary 的 duties 里时服务端回 404。 */
+/** PUT /v1/web/session/:id/duties —— id 不在本节 summary 的 duties 里时服务端回 404。
+ * 可选 date（"YYYY-MM-DD"，只有 keep 能带）：「改成 <备选日期>」按钮的写入口；
+ * 只有传了才放进 body（空串 / undefined 都当没带），格式与日历合法性由服务端校验。 */
 export async function putDutyDecision(
 	sessionId: string,
 	id: string,
 	action: DutyAction,
+	date?: string,
 	opts: DutyDecisionOptions = {}
 ): Promise<void> {
 	if (action !== 'keep' && action !== 'ignore') {
 		throw new Error(`action 只认 keep / ignore：${action}`);
 	}
+	const body: { id: string; action: DutyAction; date?: string } = { id, action };
+	if (date) body.date = date;
 	await request(`/v1/web/session/${encodeURIComponent(sessionId)}/duties`,
-		{ id, action }, { call: 'web_recap', ...opts, method: 'PUT' });
+		body, { call: 'web_recap', ...opts, method: 'PUT' });
 }
 
 /** recap.json 那份回顾数据（服务端怎么存就怎么给；`card()` 负责过滤坏形状） */
@@ -80,6 +86,11 @@ export interface DutyRow {
 	quote: string;
 	/** "YYYY-MM-DD"；没算出日期的（undecided / 空）是 ""，排序时垫底（服务端已排好） */
 	date: string;
+	/** 备选日期 "YYYY-MM-DD"：原话另一种合理读法（runner 算，网页不自己猜）；
+	 * 没歧义 / 老 summary 没有这个字段都是 ""（2026-12-10） */
+	alt_date: string;
+	/** 推算依据：原话里命中的那一段（date / alt_date 都从它来）；没算出是 ""（2026-12-10） */
+	phrase: string;
 	undecided: boolean;
 	/** 会话账本当前课名（改过名用新名） */
 	course: string;

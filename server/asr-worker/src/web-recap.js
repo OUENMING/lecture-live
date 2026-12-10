@@ -20,6 +20,14 @@ const DUTIES_BODY_MAX = 64 * 1024;
 /** duties.json 里 id 的形状 = summary 那头定的 sha1 前 12 位 */
 const DUTY_ID_RE = /^[0-9a-f]{12}$/;
 
+/** 合法日历日 YYYY-MM-DD（真实日历校验：2026-02-30 这种不认）。 */
+export function validDutyDate(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 export const RECAP_KINDS = ["duties_put", "recap_get", "duties_list"];
 
 /** `/v1/web/session/:id/duties` 与 `/v1/web/recap` 与 `/v1/web/duties` 的方法 + 路径 → kind（不对 → null，上层回 404）。 */
@@ -61,9 +69,11 @@ export async function findRecap(env, hash, course, { exclude = "" } = {}) {
 
 // ---- 浏览器路由（鉴权 / 查码在 handler.webRoute 已过，这里只认形状）--------------------
 
-/** PUT /v1/web/session/:id/duties —— 用户对一条一些事儿的决定：{id, action:"keep"|"ignore"}。
+/** PUT /v1/web/session/:id/duties —— 用户对一条一些事儿的决定：{id, action:"keep"|"ignore", date?}。
  * id 必须在本节 summary 的 duties 里（否则 404 —— 别人猜不到 id，也不许给别的课写决定）；
- * 按 id 合并写 duties.json（后写覆盖，幂等）。 */
+ * 可选 date（只有 keep 能带，「改成 12 月 14 日」那个按钮用）：必须真实日历上的 YYYY-MM-DD，
+ * 否则 400 bad_body detail "date"；ignore 带 date → 400。按 id 合并写 duties.json
+ * （后写覆盖，幂等）：{action, at, date?} —— date 只在带时写入。 */
 export async function dutiesPutRoute(request, env, hash, sid) {
   if (!env.WEB_DATA) return err("upstream", 503, "web_data");
   const len = Number(request.headers.get("content-length"));
@@ -76,6 +86,13 @@ export async function dutiesPutRoute(request, env, hash, sid) {
   const action = b?.action;
   if (!DUTY_ID_RE.test(id)) return err("bad_body", 400, "id");
   if (action !== "keep" && action !== "ignore") return err("bad_body", 400, "action");
+  // 可选 date：undefined / null / "" 当没带；只有 keep 能带；真实日历校验
+  let date = "";
+  if (b?.date !== undefined && b?.date !== null && b?.date !== "") {
+    if (action !== "keep") return err("bad_body", 400, "date");   // ignore 不许改日期
+    date = String(b.date).trim();
+    if (!validDutyDate(date)) return err("bad_body", 400, "date"); // 2026-02-30 这种不认
+  }
 
   // id 必须在本节 summary 的 duties 里：还没出 summary / id 不在这节课 → 404（没拿漏后台面）
   const sum = await env.WEB_DATA.get(`web/${hash}/sessions/${sid}/summary.json`);
@@ -86,7 +103,7 @@ export async function dutiesPutRoute(request, env, hash, sid) {
     return err("not_found", 404);
   }
 
-  // 按 id 合并（后写覆盖）：duties.json = { "<id>": {action, at} }
+  // 按 id 合并（后写覆盖）：duties.json = { "<id>": {action, at, date?} }
   const key = dutiesKey(hash, sid);
   let decisions = {};
   const cur = await env.WEB_DATA.get(key);
@@ -96,7 +113,9 @@ export async function dutiesPutRoute(request, env, hash, sid) {
       if (v && typeof v === "object" && !Array.isArray(v)) decisions = v;
     } catch { /* 坏了就重建 */ }
   }
-  decisions[id] = { action, at: new Date().toISOString() };
+  const rec = { action, at: new Date().toISOString() };
+  if (date) rec.date = date;                    // 只在带时写入（没带保持旧形状）
+  decisions[id] = rec;
   await env.WEB_DATA.put(key, JSON.stringify(decisions),
     { httpMetadata: { contentType: "application/json" } });
   return new Response(null, { status: 204 });
@@ -165,7 +184,9 @@ const localDay = (iso, tz) => {
 /** GET /v1/web/duties?decision=keep|ignore|undecided（缺省 keep，非法 400）——
  * 最近 DUTIES_SCAN_MAX 节：summary.json 的 duties[] 合成 duties.json 的决定（同 contextDuties）；
  * `course` = 账本当前课名（改过名用新名），`session_date` = 开课日（会话 tz）。
- * 按 date 升序、没日期垫底、同日按 session_date；单节读失败跳过；上限 200 条。 */
+ * 每行带 `alt_date` / `phrase`（老 summary 没有就 ""）；决定里改过 `date`（keep 带的可选 date）
+ * 覆盖 summary 的 date，排序也按它算。按 date 升序、没日期垫底、同日按 session_date；
+ * 单节读失败跳过；上限 200 条。 */
 export async function dutiesListRoute(env, hash, url) {
   if (!env.WEB_DATA || !env.WEB_SESSIONS) return err("upstream", 503, "web_data");
   const decision = url.searchParams.get("decision") || "keep";
@@ -212,9 +233,14 @@ export async function dutiesListRoute(env, hash, url) {
         const action = dec && typeof dec === "object" ? String(dec.action || "") : "";
         const decided = action === "keep" || action === "ignore" ? action : "";
         if (decided !== decision && !(decision === "undecided" && !decided)) continue;
+        // 决定里带了改过的 date（「改成 12 月 14 日」）→ 覆盖 summary 的 date，排序也按它算
+        const overridden = dec && typeof dec === "object"
+          && typeof dec.date === "string" ? dec.date : "";
         out.push({
           id, type: String(d.type || ""), title: String(d.title || ""),
-          quote: String(d.quote || ""), date: String(d.date || ""),
+          quote: String(d.quote || ""), date: overridden || String(d.date || ""),
+          alt_date: String(d.alt_date || ""),        // 2026-12-10：备选日期，老 summary 没有就 ""
+          phrase: String(d.phrase || ""),             // 2026-12-10：推算依据，老 summary 没有就 ""
           undecided: !!d.undecided, course, session_id: sid, session_date: sdate,
         });
       }

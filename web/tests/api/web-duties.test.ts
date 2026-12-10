@@ -43,7 +43,7 @@ beforeEach(() => {
 
 test('putDutyDecision：PUT /v1/web/session/:id/duties，头是 web 那套，body 就 {id, action}', async () => {
 	const { calls, fetch } = fakeFetch(() => new Response(null, { status: 204 }));
-	await putDutyDecision(SID, 'abc123def456', 'keep', { fetch });
+	await putDutyDecision(SID, 'abc123def456', 'keep', undefined, { fetch });
 	assert.equal(calls.length, 1);
 	assert.equal(calls[0].url, `${apiBase()}/v1/web/session/${SID}/duties`);
 	assert.equal(calls[0].method, 'PUT');
@@ -53,15 +53,31 @@ test('putDutyDecision：PUT /v1/web/session/:id/duties，头是 web 那套，bod
 	assert.deepEqual(calls[0].body, { id: 'abc123def456', action: 'keep' });
 });
 
+test('putDutyDecision：带 date → body 是 {id, action, date}；没带（undefined / 空串）就不进 body', async () => {
+	const a = fakeFetch(() => new Response(null, { status: 204 }));
+	await putDutyDecision(SID, 'abc123def456', 'keep', '2026-12-11', { fetch: a.fetch });
+	assert.equal(a.calls.length, 1);
+	assert.equal(a.calls[0].method, 'PUT');
+	assert.deepEqual(a.calls[0].body, { id: 'abc123def456', action: 'keep', date: '2026-12-11' });
+
+	const b = fakeFetch(() => new Response(null, { status: 204 }));
+	await putDutyDecision(SID, 'abc123def456', 'keep', undefined, { fetch: b.fetch });
+	assert.deepEqual(b.calls[0].body, { id: 'abc123def456', action: 'keep' }, 'date 没传就不进 body');
+
+	const c = fakeFetch(() => new Response(null, { status: 204 }));
+	await putDutyDecision(SID, 'abc123def456', 'keep', '', { fetch: c.fetch });
+	assert.deepEqual(c.calls[0].body, { id: 'abc123def456', action: 'keep' }, '空串当没带');
+});
+
 test('putDutyDecision：action 不在 keep / ignore 里 → 本地就拒，不发请求', async () => {
 	const { calls, fetch } = fakeFetch(() => new Response(null, { status: 204 }));
-	await assert.rejects(putDutyDecision(SID, 'abc123def456', 'maybe' as 'keep', { fetch }));
+	await assert.rejects(putDutyDecision(SID, 'abc123def456', 'maybe' as 'keep', undefined, { fetch }));
 	assert.equal(calls.length, 0);
 });
 
 test('putDutyDecision：id 不在本节 summary（404）照常抛 ApiError', async () => {
 	const { fetch } = fakeFetch(() => json(404, { error: 'not_found' }));
-	await assert.rejects(putDutyDecision(SID, 'fff999fff999', 'keep', { fetch }), (e: unknown) => {
+	await assert.rejects(putDutyDecision(SID, 'fff999fff999', 'keep', undefined, { fetch }), (e: unknown) => {
 		assert.ok(e instanceof ApiError);
 		assert.equal((e as ApiError).status, 404);
 		return true;
@@ -99,7 +115,8 @@ test('getRecap：回包形状不对 → null；5xx 照常抛', async () => {
 
 test('listDuties：GET /v1/web/duties?decision=（缺省 keep）；回包原样给、没有 duties 当空数组', async () => {
 	const rows = [{ id: 'abc123def456', type: '作业截止', title: 'Problem set 6', quote: 'ps6',
-		date: '2026-12-15', undecided: false, course: 'ECON10770', session_id: SID, session_date: '2026-12-09' }];
+		date: '2026-12-15', alt_date: '2026-12-11', phrase: 'next Friday', undecided: false,
+		course: 'ECON10770', session_id: SID, session_date: '2026-12-09' }];
 	const { calls, fetch } = fakeFetch(() => json(200, { duties: rows }));
 	assert.deepEqual(await listDuties('keep', { fetch }), rows);
 	assert.equal(calls[0].method, 'GET');

@@ -686,6 +686,7 @@
 		else if (e.key === '=' || e.key === '+') setScale(scaleIdx + 1);
 		else if (e.key === '-') setScale(scaleIdx - 1);
 		else if (e.key === 'm' || e.key === 'M') markLatest();
+		else if (e.key === 's' || e.key === 'S') toggleRail();
 		else if ((e.key === 'p' || e.key === 'P') && pipSupported) void togglePip();
 		else if (e.key === 'Escape' && (more || dutyOpen)) more = dutyOpen = false;
 		else if (e.key === 'Escape' && !following) stream?.follow();
@@ -1219,6 +1220,23 @@
 		{/if}
 	</main>
 
+	{#if phase === 'demo' || phase === 'live'}
+		<!-- 侧栏开关：右上角常驻（Owen 12-10：不要再进「更多」找）；开着时贴在侧栏左边，关着时贴屏幕右边 -->
+		<button
+			class="rail-toggle"
+			type="button"
+			aria-pressed={rail}
+			aria-label={rail ? '收起侧栏' : '展开侧栏'}
+			title={rail ? '收起侧栏（S）' : '展开侧栏：实时总结和没听懂（S）'}
+			onclick={toggleRail}
+		>
+			<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+				<rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+				<path d="M12.5 4v12" stroke="currentColor" stroke-width="1.5" />
+				<rect class="pane" x="12.5" y="4.5" width="4" height="11" rx="1" fill="currentColor" />
+			</svg>
+		</button>
+	{/if}
 	{#if rail && (phase === 'demo' || phase === 'live')}
 		<aside class="rail" aria-label="这节课">
 			<div
@@ -1308,6 +1326,7 @@
 			<footer class="keys">
 				<span><kbd>M</kbd> 标记</span>
 				<span><kbd>F</kbd> 全屏</span>
+				<span><kbd>S</kbd> 侧栏</span>
 				{#if pipSupported}<span><kbd>P</kbd> 小窗</span>{/if}
 				<span><kbd>+</kbd><kbd>−</kbd> 字号</span>
 				<span>往上滚回看，<kbd>Esc</kbd> 回到最新</span>
@@ -1927,6 +1946,49 @@
 	.room {
 		--rail-w: clamp(260px, 22vw, 340px);
 	}
+	/* 侧栏开关：右上角一个安静的图标钮；开着时跟侧栏一起往左让出侧栏宽（transform，不重排） */
+	.rail-toggle {
+		position: absolute;
+		top: 31px; /* 和侧栏顶上「实时总结 / 没听懂」那条分段同一水平中线 */
+		right: 14px;
+		z-index: 6;
+		width: 34px;
+		height: 34px;
+		display: grid;
+		place-items: center;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-pill);
+		background: transparent;
+		color: var(--on-glass-2);
+		cursor: pointer;
+		transition:
+			transform var(--move) var(--ease),
+			opacity var(--move) var(--ease),
+			background-color var(--fast) var(--ease),
+			color var(--fast) var(--ease);
+	}
+	.with-rail .rail-toggle {
+		transform: translateX(calc(var(--rail-w) * -1));
+	}
+	.rail-toggle .pane {
+		opacity: 0;
+		transition: opacity var(--fast) var(--ease);
+	}
+	.rail-toggle[aria-pressed='true'] .pane {
+		opacity: 0.55;
+	}
+	.rail-toggle:hover {
+		background: var(--glass-hover);
+		color: var(--on-glass);
+	}
+	.rail-toggle:focus-visible {
+		outline: 2px solid var(--on-glass-2);
+		outline-offset: 2px;
+	}
+	.idle .rail-toggle {
+		opacity: 0;
+	}
 	.rail {
 		--rail-bg: oklch(from var(--glass-ground) calc(l + 0.015) c h);
 		--cl-sum-ground: var(--rail-bg);
@@ -2222,7 +2284,8 @@
 			transform: none;
 		}
 		.rail,
-		.rail-row {
+		.rail-row,
+		.rail-toggle {
 			display: none;
 		}
 	}

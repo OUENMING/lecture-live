@@ -26,16 +26,16 @@ export const LINK_ROUTES = ['/library', '/duties'] as const;
 export type LinkRoute = (typeof LINK_ROUTES)[number];
 
 export const WEB_RELEASES: WebRelease[] = [
-	// 12-10 草稿，等 Owen 定稿；发的时候把 day/date 改成发布当天。
+	// 12-10 Owen 定稿；发的时候把 day/date 改成发布当天。
 	{
 		ver: '1.4.0',
 		day: '2026-12-10',
 		date: '12 月 10 日',
 		lines: [
-			'[新增] 全新界面：底部控制条，实时总结放进侧栏（按 S 开关）',
-			'[新增] 笔记库按课整理以前的笔记，下课会帮你猜这节是哪门课',
-			'[新增] 老师说的作业、截止日期会自动记下来，可以一键加进日历',
-			'[改进] 中文字幕出得更快；云端没译出来的句子，可以用本机翻译补上'
+			'[新增] 全新界面',
+			'[新增] 笔记库：按课程整理以前的笔记',
+			'[新增] 从桌面端移植「一些事儿」：老师说的作业、截止日期会自动记下来',
+			'[改进] 优化翻译链路'
 		],
 		links: { 1: '/library', 2: '/duties' }
 	},

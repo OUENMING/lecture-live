@@ -137,7 +137,7 @@ test('一块失败不带走整场：进 failed，其余块照常出词', async (
 	});
 	assert.ok(res.stats.chunks >= 2, `应该分了至少两块（实际 ${res.stats.chunks}）`);
 	assert.equal(res.failed.length, 1, '失败的那块要报出来');
-	assert.match(res.failed[0].reason, /服务器出错|upstream/i);
+	assert.match(res.failed[0].reason, /没处理成/); // 文案来自 lib/api/http.ts 的 server 档，只钉稳定的那段
 	assert.deepEqual([...res.terms].sort(), ['marginal revenue', 'opportunity cost'], '另一块照样出词');
 });
 

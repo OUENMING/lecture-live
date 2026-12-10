@@ -18,7 +18,7 @@ test('registerAutoPip：浏览器不认动作名（抛）→ null；认 → 注�
 	assert.deepEqual(calls.map(([a, h]) => [a, h === null]), [['enterpictureinpicture', false], ['enterpictureinpicture', true]]);
 });
 
-test('离开提示：每节一次、离开太短 / 小窗开过都不提示；auto 没弹也提示', () => {
+test('离开提示：每节一次、离开太短 / 小窗开过都不提示；auto 没弹给遥测标记', () => {
 	let t = 0;
 	const h = createLeaveHint({ now: () => t, minAwayS: 10 });
 	h.hidden(); t = 5_000;
@@ -30,7 +30,7 @@ test('离开提示：每节一次、离开太短 / 小窗开过都不提示；au
 	h.hidden(); t += 20_000;
 	assert.equal(h.shown('none', false), null, '这节已经提示过');
 	assert.equal(createLeaveHint().shown('none', false), null, '没离开过');
-	// auto：浏览器真开了小窗就不提示；注册了但浏览器没调（离开期间没开过）→ 照样提示一次
+	// auto：浏览器真开了小窗就什么都不给；注册了但没调 → 给 auto 标记（页面不展示，只记 pip_auto_miss）
 	const a = createLeaveHint({ now: () => t, minAwayS: 10 });
 	a.hidden(); t += 20_000;
 	assert.equal(a.shown('auto', true), null, '自动开成了');

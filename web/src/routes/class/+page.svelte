@@ -20,7 +20,7 @@
 	import { holdWakeLock, watchHidden, type WakeDeps, type WakeLockHandle } from '#lib/live/wake.ts';
 	import { createAutoEnd, type AutoEnd } from '#lib/live/autoend.ts';
 	import { createBackAsk } from '#lib/live/back-ask.ts';
-	import { createLeaveHint, pipCap, registerAutoPip, type PipCap } from '#lib/live/auto-pip.ts';
+	import { LEAVE_HINT, createLeaveHint, pipCap, registerAutoPip, type PipCap } from '#lib/live/auto-pip.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import { api, type LiveSummary, type SummaryDuty } from '#lib/api/index.ts';
 	import { pollEvery } from '#lib/summary/poll.ts';
@@ -509,9 +509,9 @@
 				// 回来了：自动开的小窗自动收（Chrome 一般自己会收，这里兜底）
 				if (pipWin && pipAuto) pipWin.close();
 				const hint = leaveHint.shown(pipCapNow, pipDuringAway);
-				// 自动小窗没弹的那次记一笔（不带正文）：看多少人的浏览器其实没调我们
-				if (hint && pipCapNow === 'auto') live.track('pip_auto_miss', { ua: navigator.userAgent.slice(0, 200) });
-				if (hint) {
+				// 自动小窗没弹：不提示（Owen 12-10），只记一笔（不带正文），看多少人的浏览器其实没调我们
+				if (hint === LEAVE_HINT.auto) live.track('pip_auto_miss', { ua: navigator.userAgent.slice(0, 200) });
+				else if (hint) {
 					leaveNote = hint;
 					clearTimeout(leaveTimer);
 					leaveTimer = setTimeout(() => (leaveNote = ''), 15_000);

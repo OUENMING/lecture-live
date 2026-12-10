@@ -72,6 +72,30 @@ test('定稿句请求体与桌面逐字相同（含两种上下文布局 / 术�
 	}
 });
 
+// 定稿带 Soniox 草稿（sxzh，2026-12-10）：措辞是 12-10 A/B 的 B2（ab3.py 的 HEAD + V2），一字不改；
+// 这里抄一份当判据 —— 有人改 rt.py 的 FINAL_DRAFT_HEAD 就红（改它要重跑那轮 A/B）。
+const FINAL_DRAFT_HEAD =
+	"Machine draft of this utterance already shown to the viewer (fast and literal; may contain mistranslations, " +
+	'wrong terms, ASR errors, filler words or stiff word-for-word phrasing. ' +
+	'Write your translation exactly as you normally would (natural, concise, fillers and false starts dropped); only where your wording ' +
+	"and the draft's are equally good, prefer the draft's so the viewer's text changes less. Never copy an error):\n";
+
+test('定稿带草稿：草稿空 = 与桌面逐字相同；有草稿 = 只在 ASR utterance 段后插一段，system 不变', async () => {
+	const p = await prompt();
+	for (const [i, c] of fx.cases.entries()) {
+		const plain = await p.final(c.en, c.context, c.cfg as never, '');
+		assert.equal(plain.user, c.final.user, `case ${i}: 空草稿也必须与 fixture 逐字相同`);
+		const zh = '价格，呃，会下降。';
+		const got = await p.final(c.en, c.context, c.cfg as never, zh);
+		assert.equal(got.system, c.final.system, `case ${i}: system 不许动（Worker 白名单按它的哈希放行）`);
+		const mark = `ASR utterance:\n${c.en}\n\n`;
+		const at = c.final.user.lastIndexOf(mark) + mark.length;
+		assert.ok(at > mark.length - 1, `case ${i}: fixture 里没有 ASR utterance 段`);
+		const want = c.final.user.slice(0, at) + FINAL_DRAFT_HEAD + zh + '\n\n' + c.final.user.slice(at);
+		assert.equal(got.user, want, `case ${i}: 草稿段位置或措辞不对`);
+	}
+});
+
 test('草稿句请求体与桌面逐字相同（含偏置重译：同句第二版带上上一版中文）', async () => {
 	const p = await prompt();
 	for (const [i, c] of fx.cases.entries()) {

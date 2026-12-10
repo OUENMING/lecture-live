@@ -626,3 +626,35 @@ test('close() 时 3 个在途：全部 resolve（不挂），之后不再发新�
 	await Promise.race([Promise.all(pending), guard]);
 	assert.equal(calls.length, 3, 'close 之后不再发新请求（队列里的立刻收工）');
 });
+
+test('定稿带草稿：draftOf 有值 → 请求里带这句草稿；重试时现取最新的；没给 / 回空 → 请求不带', async () => {
+	const p = await prompt();
+	const users: string[] = [];
+	let n = 0;
+	const chat: ChatFn = async (opts) => {
+		users.push(String((opts.prompt as { user: string }).user));
+		n += 1;
+		if (n === 1) {
+			draft = '价格下降了。'; // 第一次请求在途时 Soniox 的译文又长了一截
+			throw Object.assign(new Error('回显'), { name: 'Error', aborted: false });
+		}
+		opts.onDelta?.('ZH: 价格下降。\nEN: Prices fall.');
+		return 'ZH: 价格下降。\nEN: Prices fall.';
+	};
+	let draft = '价格';
+	const { tr, events } = bare(p, chat, { draftOf: (seg: number) => (seg === 1 ? draft : '') });
+	const done = tr.final(1, 'Prices fall.');
+	await done;
+	assert.equal(users.length, 2, '第一次软失败、第二次成功');
+	assert.ok(users[0].includes('Machine draft of this utterance') && users[0].includes('\n价格\n\n'), '第一次带当时的草稿');
+	assert.ok(users[1].includes('\n价格下降了。\n\n'), '重试时现取最新的草稿');
+	assert.ok(events.at(-1)?.done && !events.at(-1)?.failed);
+	users.length = 0;
+	n = 1;
+	await tr.final(2, 'Then they rise.');
+	assert.ok(!users[0].includes('Machine draft'), 'draftOf 回空 → 不带草稿段');
+	const { tr: tr2 } = bare(p, chat);
+	users.length = 0;
+	await tr2.final(3, 'No hook here.');
+	assert.ok(!users[0].includes('Machine draft'), '没给 draftOf → 不带');
+});

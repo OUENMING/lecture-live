@@ -70,7 +70,7 @@ scope.onmessage = (ev: MessageEvent<In>) => {
 function callByName(p: PromptBuilder, name: string, a: readonly unknown[]): unknown {
 	switch (name) {
 		case 'build_request':
-			return p.final(String(a[0]), a[1] as string[], a[2] as never);
+			return p.final(String(a[0]), a[1] as string[], a[2] as never, a[3] as string | undefined);
 		case 'build_draft_request':
 			return p.draft(String(a[0]), a[1] as string[], a[2] as never, a[3] as string | undefined);
 		case 'draft_begin':

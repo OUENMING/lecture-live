@@ -65,3 +65,16 @@ test('关：草稿照旧走 DeepSeek、核心的 draftZh 不进草稿槽', async
 	assert.equal(calls.draft, 1);
 	assert.notEqual(s.draftZh, ' 今天我们'); // 测试的 runes 垫片里没赋过值的 $state 是个包装对象，只比「没被写成 Soniox 的」
 });
+
+test('定稿带草稿：开着时 draftOf 给这句屏上的 Soniox 中文（含晚到的那块）；关着时给空串', async () => {
+	const on = await setup(true);
+	on.push([on.row(1, 'final', 'Today we talk about power.', ' 今天我们'), on.row(2, 'draft', 'Next')], '');
+	assert.equal(on.hooks().draftOf(1), '今天我们');
+	on.push([on.row(1, 'final', 'Today we talk about power.', ' 今天我们 讲市场力量。'), on.row(2, 'draft', 'Next')], '');
+	assert.equal(on.hooks().draftOf(1), '今天我们 讲市场力量。', '请求发出时取最新的占位');
+	assert.equal(on.hooks().draftOf(9), '', '没这句 → 空');
+	const off = await setup(false);
+	off.push([off.row(1, 'draft', 'Today we talk')], ' 今天');
+	off.push([off.row(1, 'final', 'Today we talk about power.')], '');
+	assert.equal(off.hooks().draftOf(1), '', 'sxzh 关着：定稿请求必须和原来一样，不带任何草稿');
+});

@@ -335,17 +335,22 @@ def _context(context_json: str) -> list[str]:
     return [str(x) for x in ctx] if isinstance(ctx, list) else []
 
 
-def build_request(en: str, context_json: str, cfg: str) -> str:
+def build_request(en: str, context_json: str, cfg: str, zh_draft: str = "") -> str:
     """定稿句的请求体 → `{"system", "user"}`（JSON 字符串）。
 
     拼法全在 `prompt_core.user_content`（两种布局 / 译名段位置 / 前缀缓存顺序都是它的判据），
     这里只补尾句 —— 与桌面 `fix_and_translate_stream` 逐字相同。
+    `zh_draft` 非空 = 这句屏上已有的 Soniox 中文草稿（只有网页 sxzh 模式会传，2026-12-10）：
+    插在「ASR utterance」那段之后、尾句之前（见 `FINAL_DRAFT_HEAD`）。空则一个字符都不加，
+    与桌面逐字相同（fixture 钉着）。system 不动 → Worker 白名单不用重生成。
     """
     c = _config(cfg)
     user = prompt_core.user_content(
         c["domain"], c["terms"], c["core"], c["always"], c["term_zh"],
         en, _context(context_json), TRANSLATE_TAIL,
         ctx_chunk=c["ctx_chunk"], max_context=c["max_context"], zh=True)
+    if zh_draft.strip():
+        user = _final_draft(user, en, zh_draft.strip())
     return json.dumps({"system": SYSTEM_PROMPT_CLOUD, "user": user},
                       ensure_ascii=False, sort_keys=True)
 
@@ -367,6 +372,28 @@ def build_draft_request(en: str, context_json: str, cfg: str, prev_zh: str = "")
         user = _draft_bias(user, en, prev_zh)
     return json.dumps({"system": DRAFT_SYSTEM_CLOUD, "user": user},
                       ensure_ascii=False, sort_keys=True)
+
+
+#: 定稿带草稿（网页 sxzh 模式独有，桌面没有 Soniox 中文草稿）。措辞与 lecture-live 仓库 12-10 实验
+#: `~/.classlive/eval/frontier-exp-20261210/biasfinal/ab3.py` 的 `HEAD` + `V2` 一字不改：
+#: 84 句真课重放，整句被换 52→40、盲评通顺/好读/重点都赢不带草稿的、坏草稿漏进定稿 1/84
+#: （docs/design/redesign-20261208/RESEARCH-frontier-supplement-20261209.md ①）。
+#: ⚠️ 别改成「对的沿用」那种写法：同一实验里它把 Soniox 的直译腔和「呃」带进定稿，好读输给不带草稿。
+FINAL_DRAFT_HEAD = (
+    "Machine draft of this utterance already shown to the viewer (fast and literal; may contain mistranslations, "
+    "wrong terms, ASR errors, filler words or stiff word-for-word phrasing. "
+    "Write your translation exactly as you normally would (natural, concise, fillers and false starts dropped); only where your wording "
+    "and the draft's are equally good, prefer the draft's so the viewer's text changes less. Never copy an error):\n")
+
+
+def _final_draft(user: str, en: str, zh_draft: str) -> str:
+    """把草稿段插在最后一个「ASR utterance:\n<en>\n\n」之后（user_content 以它 + 尾句收尾）。"""
+    mark = "ASR utterance:\n" + en + "\n\n"
+    at = user.rfind(mark)
+    if at < 0:
+        return user
+    cut = at + len(mark)
+    return user[:cut] + FINAL_DRAFT_HEAD + zh_draft + "\n\n" + user[cut:]
 
 
 #: 偏置段的抬头。措辞与桌面 `cloud_translator.DRAFT_BIAS_HEAD`（源头：lecture-live 仓库

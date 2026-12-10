@@ -243,6 +243,8 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 						if (ev.done || ev.failed) persist(ev.seg, ev.en, ev.failed ? '' : ev.zh);
 					},
 					onDraft: hooks.onDraft,
+					// sxzh：定稿带上屏上的 Soniox 草稿（RESEARCH-frontier-supplement-20261209 ①）；关着时回空串、请求不变
+					draftOf: hooks.draftOf,
 					onTrace: (ev) => ct.trace(ev)
 				}),
 			// 复读环自愈：识别流被主动重开一次就记一笔（2026-11-30 一节课冒 528 句 "Yeah."）

@@ -82,6 +82,8 @@ export interface LiveDeps {
 export interface TranslationHooks {
 	onFinal: (ev: TranslationEvent) => void;
 	onDraft: (ev: { zh: string }) => void;
+	/** 定稿请求要带的这句 Soniox 中文草稿（sxzh 模式 = 屏上的占位；关着 = 空串）。交给 `Translator` 的 `draftOf` */
+	draftOf: (seg: number) => string;
 }
 
 interface Waiter {
@@ -163,7 +165,8 @@ export class LiveSession {
 			try {
 				this.#tr = this.#deps.makeTranslator({
 					onFinal: (ev) => this.#onTranslation(ev),
-					onDraft: (ev) => this.#onDraftZh(ev.zh)
+					onDraft: (ev) => this.#onDraftZh(ev.zh),
+					draftOf: (seg) => (this.#deps.sonioxZh ? (this.#trRows.get(seg)?.ph ?? '') : '')
 				});
 			} catch (e) {
 				// 翻译起不来不该挡字幕：英文照出，只是没有中文

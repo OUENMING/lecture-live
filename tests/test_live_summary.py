@@ -1350,7 +1350,23 @@ def main() -> int:
 
         _live = _ov.Overlay._chapter_bar_text(_Live())
         check("⭐ 有章节之后那句占位**被替换掉**（作者原话：「直到有总结信息再替换掉」）",
-              _live.strip() != "实时总结" and "T1" in _live, repr(_live))
+              _live.strip() != "实时总结" and "题一" in _live, repr(_live))
+        # 12-10 Owen：有中文标题就用中文、时间只到分钟、不夹英文 since
+        check("章节条用中文标题、时间到分钟（不夹英文 since）",
+              _live.endswith("题一 · 15:05 起") and "since" not in _live and "T1" not in _live, repr(_live))
+
+        class _LiveEn(_Live):
+            _trans_mode = "en"
+
+        _live_en = _ov.Overlay._chapter_bar_text(_LiveEn())
+        check("「只看英文」档章节条用英文标题", "T1" in _live_en and "题一" not in _live_en, repr(_live_en))
+
+        class _Win(_Bare):
+            _outline = {"chapters": {}, "windows": [{"t": "15:01:02", "topic": "Silos", "topic_zh": "部门壁垒"}],
+                        "gaps": [], "marks": [], "deadlines": [], "atoms": []}
+
+        _win = _ov.Overlay._chapter_bar_text(_Win())
+        check("只有窗口没章节：主题也用中文", _win.endswith("部门壁垒 · 15:01 起"), repr(_win))
 
         # ⚠️ 同一个假 `fits` 的坑：夹具放宽到 60 字符，否则空状态那行会被折成两行
         _fold3 = lambda t: _ov.fold_rows(t, lambda x: len(x) <= 60, lambda w: w[:60])  # noqa: E731

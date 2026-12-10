@@ -227,8 +227,9 @@
 		/* 底边渐隐只在真能滚时出现：渐隐高度挂在这块自己的滚动进度上（滚到底归零）；
 		   不能滚 = 时间轴不生效 = 用基础值 0，最后一行不被吃掉。不支持滚动时间轴的浏览器就没有渐隐 */
 		--fade: 0px;
-		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
-		mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+		/* 渐隐按缓动曲线多放几个色标：直线渐变的上沿会看出一道边 */
+		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), rgb(0 0 0 / 0.74) calc(100% - var(--fade) * 0.7), rgb(0 0 0 / 0.42) calc(100% - var(--fade) * 0.45), rgb(0 0 0 / 0.16) calc(100% - var(--fade) * 0.2), transparent);
+		mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), rgb(0 0 0 / 0.74) calc(100% - var(--fade) * 0.7), rgb(0 0 0 / 0.42) calc(100% - var(--fade) * 0.45), rgb(0 0 0 / 0.16) calc(100% - var(--fade) * 0.2), transparent);
 		animation: unfade linear both;
 		animation-timeline: scroll(self);
 	}
@@ -319,8 +320,11 @@
 	.go:hover {
 		color: var(--t1);
 	}
-	.go:hover svg {
-		transform: translateX(2px);
+	/* 箭头右移只给真有鼠标的设备（触屏上 hover 会卡在按下后的状态） */
+	@media (hover: hover) and (pointer: fine) {
+		.go:hover svg {
+			transform: translateX(2px);
+		}
 	}
 	.go:focus-visible {
 		outline: 1.5px solid var(--t3);

@@ -80,6 +80,36 @@ WAKE_RETRY_MAX = 3
 #: ⚠️ 它同时挡在服务端保留期前面：手动清掉的对象，本机队列**不该还想重传**。
 EXPIRE_S = 14 * 86400
 
+# ---- ⭐ 上课中限速上传（desk-upload-live-20261210）----
+#: 上课中上传的限速（**比特/秒**，64 kbps = 8 KB/s）。数字来源：
+#: · 测试模式每 `AUDIO_SEG_S=600` s 切一段 wav，转出的 opus 实测约 2.7 MB ——
+#:   64 kbps 发一段 ≈ 5.6 min < 一段 10 min：**转好一段、下一段还没转完就发完了**，
+#:   队列不会越积越长（这是「边上课边传」能追平产速的最低速率）。
+#: · 上课时 Soniox 实时流是 pcm_s16le 16 kHz = **256 kbps 持续上行**；64 kbps 只有
+#:   它的 1/4 —— 而**整份 PUT 一口吞 2.7 MB** 会瞬间占满上行、拖慢实时字幕与翻译，
+#:   这正是要限速的原因（见 `LiveUploader` 的 docstring）。
+LIVE_UPLOAD_RATE_BPS = 64_000
+
+#: 限速发送的块大小（字节）。4 KB 一块：块间 sleep 控节奏；块足够小，
+#: 单块写卡住也只影响一拍（见 `make_http_send(rate_bps=...)`）。
+LIVE_UPLOAD_CHUNK_B = 4096
+
+#: **堵塞止损**：累计落后超过它（秒）就放弃这次发送、返回 False（留给下课再传）。
+#: 「落后」= 实际时刻 − 按速率该到的时刻，含义见 `make_http_send` 的 docstring。
+#: 20 s：一段 2.7 MB @ 64 kbps 正常 5.6 min，落后 20 s ≈ 对面持续比我们慢一拍以上
+#: —— 再等下去这节都传不完，不如留给下课那条全速路。
+LIVE_STALL_MAX_LAG_S = 20.0
+
+
+def live_upload_enabled() -> bool:
+    """上课中限速上传的开关（`CLASSLIVE_UPLOAD_LIVE=0` 完全回到老行为）。⚠️ 唯一定义点。
+
+    ⚠️ 它只管「上课中那条线程」；下课收尾的全速上传不受它管（那本来就该传完）。
+    ⚠️ `upload_enabled()`（`CLASSLIVE_UPLOAD`）是**总闸** —— 它关着时本开关开了
+       也没人发（`testmode.attach_live_upload` 两道都判）。
+    """
+    return os.environ.get("CLASSLIVE_UPLOAD_LIVE", "1") == "1"
+
 
 def upload_enabled() -> bool:
     """上传总开关（`CLASSLIVE_UPLOAD=0` 关）。⚠️ **唯一定义点**。
@@ -365,8 +395,16 @@ class UploadQueue:
                     return total, total - len(set(it.get("sent_files") or []))
         return 0, 0
 
-    def pump(self, max_items: int = 1) -> dict:
+    def pump(self, max_items: int = 1, *, key: str | None = None, send=None,
+             stop=None) -> dict:
         """试一轮。返回 `{sent, failed, expired, pending}`。
+
+        ⭐ `key`：**只挑这个 key 的条目**（上课上传线程先 pump 本节、再顺带补旧条目）。
+        ⭐ `send`：这一轮用的发送器（默认 `self._send`）—— 上课线程传**限速**的那一个；
+           收尾 / drainer 不传 = 全速。两者缺省时与原来**一模一样**。
+        ⭐ `stop`：每个文件之前问一声（上课线程收摊用）—— 叫停就**当前文件发完即停**，
+           条目既不算成也不算败、退避不动：剩下的留给下课那条全速路立刻接着传，
+           不会被慢速线程继续占着、也不会被误记一次失败把 `next_at` 推出去。
 
         ⚠️ **逐文件失败分开**（Sentry 那条）：一节课里某个文件挂了，**别的条目不受影响**；
            同一条目下次重试**只补没传成的那些**（逐文件进度在 `sent_files` 里，
@@ -393,11 +431,17 @@ class UploadQueue:
                     break
                 if now < float(it.get("next_at") or 0):
                     continue                                  # 还没到重试时刻
+                if key is not None and it.get("key") != key:
+                    continue                                  # 只挑指定的 key
                 todo.append(it)
 
         for it in todo:
             ok = True
+            stopped = False
             for f in list(it.get("files") or []):
+                if stop is not None and stop():
+                    stopped = True                 # 当前文件发完即停；这条不记成败
+                    break
                 local = pathlib.Path(f)
                 if not local.is_file():
                     continue                                  # 文件没了 -> 跳过（不是失败）
@@ -419,7 +463,8 @@ class UploadQueue:
                     self._inflight.add(claim)
                 staged = self._prepare(local)
                 try:
-                    good = bool(self._send(staged, f"{it['key']}/{remote}"))
+                    good = bool((self._send if send is None else send)(
+                        staged, f"{it['key']}/{remote}"))
                 except Exception:                             # noqa: BLE001
                     good = False                              # send 不许抛，但兜一层
                 finally:
@@ -438,7 +483,9 @@ class UploadQueue:
                         it.setdefault("sent_files", []).append(remote)
                         self._save()
             with self._lock:
-                if ok:
+                if stopped:
+                    pass                             # 既不算成也不算败（见 docstring）
+                elif ok:
                     # ⚠️ 3.10.1：本轮开始后 `add_files` 可能又并进了新文件（诊断包在收尾
                     #    最后才排）—— 只发了快照里那几个就整条移走，新文件就永远不发了。
                     #    还有没发的 → 留着（到点即发），不算失败。
@@ -709,7 +756,25 @@ def _resume_transcode(q: UploadQueue, jobs: list, transcode, sd: pathlib.Path) -
         pass
 
 
-def make_http_send(base_url: str, token: str, *, timeout: float = 60.0):
+class _SendOutcome(int):
+    """限速 `send` 的返回值：`0/1`（`bool()` 与 `== True/False` 照常），带一格 `aborted`。
+
+    为什么不是「失败原因枚举」：`send` 的契约是**布尔**（调用方是退避循环，
+    `pump` 只认 `bool(...)`）；把「堵塞止损」塞进返回值的属性里，既不破坏契约、
+    又让 `LiveUploader` 能把它与普通失败分开记账（`blocks.upload_live.seg_aborted`）。
+    ⚠️ 别拿 `is True` 判它 —— 用 `bool(...)` / `==`（`tests/test_upload.py` T15
+       钉的是**不限速**那条路，那里仍返回裸 bool）。
+    """
+
+    def __new__(cls, ok: bool, aborted: bool = False):
+        o = super().__new__(cls, 1 if ok else 0)
+        o.aborted = bool(aborted)
+        return o
+
+
+def make_http_send(base_url: str, token: str, *, timeout: float = 60.0,
+                   rate_bps: float | None = None,
+                   stall_lag_s: float = LIVE_STALL_MAX_LAG_S):
     """造一个「HTTPS PUT 到 Worker」的 `send`。**生产用的那一个。**
 
     ⚠️⚠️ **为什么是 HTTP 不是 rsync**：rsync 那条路要求用户机器上有 ssh 别名 +
@@ -727,19 +792,77 @@ def make_http_send(base_url: str, token: str, *, timeout: float = 60.0):
        `open(...)` 交给 httpx：那样 httpx 会走 **chunked**（无 `Content-Length`），
        而 Worker 的体积闸门正是读 `Content-Length` → chunked 会被当成 0 拒掉。
        发 bytes 才保证带上 `Content-Length`。
+
+    ⭐ `rate_bps`（**比特/秒**；默认 None = 不限速，与原来**完全一样**）：上课中那条路用。
+       `content` 换成按 `LIVE_UPLOAD_CHUNK_B` 一小块一小块的生成器，块间 sleep 控节奏，
+       并**显式带 `Content-Length` 头** —— 实测（httpx 0.28，判据 tests/test_upload_live.py
+       用本机服务器钉着）：生成器 + 显式 Content-Length **不会**加 `Transfer-Encoding:
+       chunked`，服务器收到的就是定长 body。
+    ⭐⭐ **堵塞止损**：socket 写入卡住（对面慢读 / 网络堵）时生成器的 `yield` 迟迟不回来；
+       每块之后量「累计落后」（实际时刻 − 按速率该到的时刻），超过 `stall_lag_s` 就
+       放弃这次发送、返回 False（**不许抛**；这一份留给下课那条全速路再传）。
+       返回值是 `_SendOutcome`（布尔兼容）—— `aborted=True` 那次就是止损。
     """
     import httpx
 
-    def send(local: pathlib.Path, key: str) -> bool:
+    if rate_bps is None:
+        # ⭐ 不限速：与原来完全一样（整份读进来、一口吞；返回裸 bool）。
+        def send(local: pathlib.Path, key: str) -> bool:
+            try:
+                with httpx.Client(timeout=timeout) as c:
+                    r = c.put(f"{base_url.rstrip('/')}/{key}",
+                              content=local.read_bytes(),
+                              headers={"Authorization": f"Bearer {token}",
+                                       "Content-Type": "application/octet-stream"})
+                    return 200 <= r.status_code < 300
+            except Exception:                                     # noqa: BLE001
+                return False
+        return send
+
+    # ⭐ 限速：小块生成器 + 显式 Content-Length + 堵塞止损。
+    rate = max(1.0, float(rate_bps) / 8.0)                       # 比特/秒 → 字节/秒
+
+    def send(local: pathlib.Path, key: str):
+        try:
+            size = local.stat().st_size
+        except Exception:                                         # noqa: BLE001
+            return False
+        aborted = [False]
+        t0 = time.monotonic()
+
+        def gen():
+            sent = 0
+            with open(local, "rb") as f:
+                while True:
+                    blk = f.read(LIVE_UPLOAD_CHUNK_B)
+                    if not blk:
+                        return
+                    due = t0 + sent / rate
+                    now_ = time.monotonic()
+                    if now_ < due:
+                        time.sleep(due - now_)                   # 控节奏：匀速吐小块
+                    yield blk
+                    sent += len(blk)
+                    # ⭐ 堵塞止损：`yield` 回来得越晚 = 对面消费得越慢（慢读 / 网络堵）。
+                    #    「累计落后」= 实际时刻 − 按速率该到的时刻；超过阈值就别等了。
+                    if time.monotonic() - (t0 + sent / rate) > stall_lag_s:
+                        aborted[0] = True
+                        raise RuntimeError("upload stall: 对面太慢，止损放弃这次发送")
+
+        ok = False
         try:
             with httpx.Client(timeout=timeout) as c:
                 r = c.put(f"{base_url.rstrip('/')}/{key}",
-                          content=local.read_bytes(),
+                          content=gen(),
                           headers={"Authorization": f"Bearer {token}",
-                                   "Content-Type": "application/octet-stream"})
-            return 200 <= r.status_code < 300
-        except Exception:                                     # noqa: BLE001
-            return False
+                                   "Content-Type": "application/octet-stream",
+                                   # ⚠️ 显式带 Content-Length（不带的话 httpx 对生成器
+                                   #    会走 chunked，Worker 体积闸门把它当 0 拒掉）。
+                                   "Content-Length": str(size)})
+                ok = 200 <= r.status_code < 300
+        except Exception:                                         # noqa: BLE001
+            ok = False                                            # 含止损那次：不许抛
+        return _SendOutcome(ok, aborted[0])
     return send
 
 
@@ -771,6 +894,165 @@ def make_prod_send():
     """
     import upload_endpoint as _ue
     return make_http_send(_ue.endpoint(), _ue.token())
+
+
+def make_live_prod_send():
+    """上课中限速的那一个 `send` —— **单一工厂**（同 `make_prod_send` 的纪律：
+    两处各抄一份，端点 / 令牌 / 限速参数漂移之后会传到两个落点去）。
+
+    ⚠️ 与全速那份**同一端点同一令牌**，只多限速（`LIVE_UPLOAD_RATE_BPS`，64 kbps）
+       与堵塞止损（`LIVE_STALL_MAX_LAG_S`，20 s）。
+    """
+    import upload_endpoint as _ue
+    return make_http_send(_ue.endpoint(), _ue.token(), rate_bps=LIVE_UPLOAD_RATE_BPS)
+
+
+class LiveUploader:
+    """上课中把**已转好的音频段**限速传出去：一条后台线程、同一时刻只发一个文件。
+
+    ## 为什么要有它
+
+    中国区用户下课**马上合盖**：一节课十几段录音在收尾那几十秒里几乎每次都传不完，
+    只能等下次打开 app（退避 1→120 min）。改为**边上课边传**：转码工人每转好一段
+    opus（`testmode._TranscodeWorker` → `on_done` → `submit`），这里就把它并进
+    本节课的上传条目（`add_files`，key 照旧 `session_key(stem)`）并按
+    `LIVE_UPLOAD_RATE_BPS` 慢慢发 —— 一段 10 min、发一段 ≈ 5.6 min，追得上产速。
+
+    ## 纪律（都钉在 tests/test_upload_live.py 里）
+
+    - **一条线程**（第一个 `submit` 才起）：上课期间不许跟 Soniox 实时流 / 翻译抣
+      上行 —— 64 kbps 只是实时流（256 kbps）的 1/4；整份 PUT 一口吞会瞬间占满。
+    - **先本节、再顺带补旧**：每轮先 `pump(key=本节)`；本节没得发（传完 / 退避中）
+      才 `pump()` 补**别的旧条目**里没传完的文件（今天实测就有别的日期的残段卡在
+      队列里）。`next_at` 退避由 `pump` 自己尊重，这里不多算一份。
+    - **发送走 `pump`**：逐文件进度 / `_inflight` 占位 / 退避全用队列**既有**那套
+      （D7 的教训：不在旁边再写一份）。
+    - **永不抛、不死等**：`stop()` 只置位 + 有界 join（收尾绝不因它卡住）；当前发着的
+      那个文件发完就退 —— 收尾的全速 `pump` 与它并发也安全：`_inflight` 保证同一个
+      对象不会被发两遍。
+    """
+
+    def __init__(self, queue: "UploadQueue", stem, send=None, *,
+                 poll_s: float = 1.0, clock=time.monotonic):
+        self._q = queue
+        self._stem = str(stem)
+        self._key = session_key(self._stem)
+        self._poll_s = float(poll_s)
+        self._clock = clock
+        self._wake = threading.Event()
+        self._stop_ev = threading.Event()
+        self._th: threading.Thread | None = None
+        self._mu = threading.Lock()
+        #: 每次发送的账：`{ok, aborted, bytes, s, local, key}` —— `summary()` 汇进
+        #: report 的 `blocks.upload_live`；`sent_local_paths()` 供收尾别重传。
+        #: ⚠️ `send` 是判据注入的假发送器时，`records` 里没有止损信息（只有真假）。
+        self.records: list = []
+        self._send = send if send is not None else make_live_prod_send()
+
+    # ---- 账 ----
+    def _send_logged(self, local, key: str):
+        """把发送包一层记账（成败 / 止损 / 字节 / 用时 / 是哪个文件）。**不许抛。**
+
+        ⚠️ `local` 记的是 `pump._prepare` 交来的那份：`.json` 是脱敏后的临时文件，
+           音频原样 —— `sent_local_paths()` 只拿来对音频段去重，临时名对不上真路径，
+           自然不会误剔。
+        """
+        t0 = self._clock()
+        try:
+            n = pathlib.Path(local).stat().st_size
+        except OSError:
+            n = 0
+        ok, aborted = False, False
+        try:
+            r = self._send(local, key)
+            ok = bool(r)
+            aborted = (not ok) and bool(getattr(r, "aborted", False))
+        except Exception:                                 # noqa: BLE001
+            ok = False
+        with self._mu:
+            self.records.append({"ok": ok, "aborted": aborted, "bytes": int(n),
+                                 "s": round(self._clock() - t0, 2),
+                                 "local": str(local), "key": str(key)})
+        return ok
+
+    def sent_local_paths(self) -> set:
+        """上课中**已传成**的本地文件路径 —— 收尾的 `upload_files` 别再列它们
+        （重复传 = 一段 2.7 MB 白传，判据 T-U7 钉着）。"""
+        with self._mu:
+            return {r["local"] for r in self.records if r["ok"] and not r["aborted"]}
+
+    def summary(self) -> dict:
+        """`blocks.upload_live` 的内容。⚠️ 只写计数 / 字节 / 用时 / 速率 ——
+        `local` / `key` 不进报告（文件名本来就不进上传 key；`key` 收件端自己看得见）。"""
+        with self._mu:
+            recs = list(self.records)
+        bytes_ok = sum(r["bytes"] for r in recs if r["ok"] and not r["aborted"])
+        secs = sum(r["s"] for r in recs)
+        return {
+            "seg_sent": sum(1 for r in recs if r["ok"] and not r["aborted"]),
+            "seg_failed": sum(1 for r in recs if not r["ok"] and not r["aborted"]),
+            "seg_aborted": sum(1 for r in recs if r["aborted"]),
+            "bytes_ok": bytes_ok,
+            "sends": [{"ok": r["ok"], "aborted": r["aborted"],
+                       "bytes": r["bytes"], "s": r["s"]} for r in recs],
+            "avg_bps": round(bytes_ok * 8 / secs, 1) if secs > 0 and bytes_ok else 0.0,
+        }
+
+    # ---- 喂 / 停 ----
+    def submit(self, path) -> None:
+        """转好一段 → 并进本节课的上传条目 + 叫醒线程。**永不抛**；`stop` 后安静返回。"""
+        try:
+            if self._stop_ev.is_set():
+                return
+            p = pathlib.Path(path)
+            if not p.is_file():
+                return
+            self._q.add_files([p], self._stem)
+            self._wake.set()
+            self._ensure_thread()
+        except Exception:                                 # noqa: BLE001
+            pass
+
+    def stop(self, timeout_s: float = 1.0) -> bool:
+        """收尾时叫停：**有界** join，绝不把收尾卡在这里。返回「真停了没有」。
+
+        没停成 = 还在发手上那个文件（5.6 min 量级）—— 它会自己发完再退（daemon）；
+        收尾那边的全速 `pump` 与它并发也安全（`_inflight` 占位，见类 docstring）。
+        """
+        self._stop_ev.set()
+        self._wake.set()
+        with self._mu:
+            th = self._th
+        if th is None:
+            return True
+        th.join(timeout=max(0.0, timeout_s))
+        return not th.is_alive()
+
+    # ---- 内部 ----
+    def _ensure_thread(self) -> None:
+        with self._mu:
+            if self._th is not None and self._th.is_alive():
+                return
+            self._th = threading.Thread(target=self._run, daemon=True,
+                                         name="cl-upload-live")
+            self._th.start()
+
+    def _run(self) -> None:
+        while not self._stop_ev.is_set():
+            try:
+                r = self._q.pump(max_items=1, key=self._key, send=self._send_logged,
+                                 stop=self._stop_ev.is_set)
+                if not (r.get("sent") or r.get("failed")):
+                    # 本节没得发（传完 / 退避中）→ 顺带补**别的**旧条目（pump 自己尊重 next_at）。
+                    r = self._q.pump(max_items=1, send=self._send_logged,
+                                     stop=self._stop_ev.is_set)
+                if not (r.get("sent") or r.get("failed")):
+                    # 谁都没轮到：等叫醒（新一段转好）或定期醒来看退避到点没有。
+                    if self._wake.wait(self._poll_s):
+                        self._wake.clear()
+            except Exception:                             # noqa: BLE001
+                time.sleep(self._poll_s)                  # 队列炸了也别把线程带崩
+
 
 
 # ══════════════════════════════════════════════════════════════════════

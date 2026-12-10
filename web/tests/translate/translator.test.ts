@@ -658,3 +658,38 @@ test('定稿带草稿：draftOf 有值 → 请求里带这句草稿；重试时�
 	await tr2.final(3, 'No hook here.');
 	assert.ok(!users[0].includes('Machine draft'), '没给 draftOf → 不带');
 });
+
+test('等草稿长完：draftReady 回 Promise → 等它放行才发、发出去带长完的草稿；重试不再等；回 null → 不等', async () => {
+	const p = await prompt();
+	const users: string[] = [];
+	let n = 0;
+	const chat: ChatFn = async (opts) => {
+		users.push(String((opts.prompt as { user: string }).user));
+		n += 1;
+		if (n === 1) throw Object.assign(new Error('回显'), { name: 'Error', aborted: false });
+		opts.onDelta?.('ZH: 价格下降了。\nEN: Prices fall.');
+		return 'ZH: 价格下降了。\nEN: Prices fall.';
+	};
+	let draft = '价格';
+	let release!: () => void;
+	let asked = 0;
+	const gate = new Promise<void>((r) => (release = r));
+	const { tr } = bare(p, chat, {
+		draftOf: () => draft,
+		draftReady: () => (asked++, gate)
+	});
+	const done = tr.final(1, 'Prices fall.');
+	await new Promise((r) => setTimeout(r, 30));
+	assert.equal(users.length, 0, '没放行前不发');
+	draft = '价格下降了。';
+	release();
+	await done;
+	assert.equal(users.length, 2, '第一次软失败、第二次成功');
+	assert.ok(users[0].includes('\n价格下降了。\n\n'), '放行后取到长完的草稿');
+	assert.equal(asked, 1, '重试不再等');
+	users.length = 0;
+	n = 1;
+	const { tr: tr2 } = bare(p, chat, { draftOf: () => '价', draftReady: () => null });
+	await tr2.final(2, 'Then they rise.');
+	assert.equal(users.length, 1, '回 null → 直接发');
+});

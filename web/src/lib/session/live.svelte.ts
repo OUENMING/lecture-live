@@ -52,6 +52,8 @@ export const BRIDGE_RATIO = 0.6;
 /** 本机机翻兜底在界面上的状态（见 `LiveSession.mtState`） */
 export type MtUi = '' | 'offer' | 'downloading' | 'on' | 'off';
 /** 本机机翻刚启用时往回补几句（更早的已经滚出屏幕，补了没人看） */
+/** sxzh：封口后最多等这么久让 Soniox 中文的尾巴到（实测最慢 238 ms，见 `#phWait`）；不长也不再等 */
+export const PH_SETTLE_MS = 300;
 export const MT_BACKFILL = 20;
 
 export interface LiveDeps {
@@ -98,6 +100,8 @@ export interface TranslationHooks {
 	onDraft: (ev: { zh: string }) => void;
 	/** 定稿请求要带的这句 Soniox 中文草稿（sxzh 模式 = 屏上的占位；关着 = 空串）。交给 `Translator` 的 `draftOf` */
 	draftOf: (seg: number) => string;
+	/** 定稿请求发之前要不要等这句 Soniox 中文长完（sxzh 且封口时有草稿 → Promise；否则 null）。交给 `Translator` 的 `draftReady` */
+	draftReady: (seg: number) => Promise<void> | null;
 }
 
 interface Waiter {
@@ -165,6 +169,14 @@ export class LiveSession {
 	#shownDraftZh = '';
 	/** Soniox 中文草稿模式：每句第一次看到 Soniox 中文的墙钟（毫秒），和 DeepSeek 首字比延迟 */
 	#sxAt = new Map<number, number>();
+	/**
+	 * sxzh：封口后等这句 Soniox 中文的尾巴再发定稿（seg → 放行）。依据（lec11 真流 54 句，12-10）：
+	 * 46 句封口后**恰好**再来一块译文（16–60 ms，最慢一句 238 ms），8 句没有；没有一句来两块。
+	 * 所以「长完」= 封口后这句的占位长过一次；一直没长就等满 `PH_SETTLE_MS` 放行。
+	 */
+	#phWait = new Map<number, () => void>();
+	/** 同一批等待的 Promise，交给翻译器取一次就删 */
+	#phPromise = new Map<number, Promise<void>>();
 	/** 复读环检测（2026-11-30）：整句附和词扎堆 = Soniox 陷进去了，重开识别流 */
 	#guard: LoopGuard = createLoopGuard();
 
@@ -193,7 +205,8 @@ export class LiveSession {
 				this.#tr = this.#deps.makeTranslator({
 					onFinal: (ev) => this.#onTranslation(ev),
 					onDraft: (ev) => this.#onDraftZh(ev.zh),
-					draftOf: (seg) => (this.#deps.sonioxZh ? (this.#trRows.get(seg)?.ph ?? '') : '')
+					draftOf: (seg) => (this.#deps.sonioxZh ? (this.#trRows.get(seg)?.ph ?? '') : ''),
+					draftReady: (seg) => this.#phReady(seg)
 				});
 			} catch (e) {
 				// 翻译起不来不该挡字幕：英文照出，只是没有中文
@@ -262,6 +275,7 @@ export class LiveSession {
 		} catch {
 			/* 翻译收尾失败不影响下课 */
 		}
+		for (const go of [...this.#phWait.values()]) go();
 		this.#tr?.close();
 		try {
 			this.#asr?.close();
@@ -350,7 +364,9 @@ export class LiveSession {
 			if (zh !== this.#shownDraftZh) this.#onDraftZh(zh);
 		}
 		// 投机定稿翻译：句末标点刚出现就先发（必须在上面的封口之后 —— 同一拍封了上一句、又出了下一句候选）
-		if (vs.cand) this.#tr?.speculate(vs.cand);
+		// sxzh 不投机：投机请求发在封口前，带不上这句的 Soniox 中文（接过来就绕过了定稿带草稿）；
+		// 而且 lec11 那盘 sxzh 真流 1417 个快照里一个 cand 都没有（开翻译后句末标点到时已是 final、当拍就封口）
+		if (vs.cand && !this.#deps.sonioxZh) this.#tr?.speculate(vs.cand);
 		if (draftEn !== this.draftEn) {
 			this.draftEn = draftEn;
 			if (!this.#deps.sonioxZh && draftEn.trim() !== '' && this.#gate.admit(draftSeg, draftEn, Date.now() / 1000)) {
@@ -374,6 +390,7 @@ export class LiveSession {
 		if (sx && ph && !this.#sxAt.has(seg)) this.#sxAt.set(seg, Date.now());
 		this.#trRows.set(seg, { zh: '', en, state: 'none', ph, spk });
 		if (ph && !sx) this.#onDraftZh('');
+		if (sx && ph) this.#armPhWait(seg);
 		this.#samples.set(seg, {
 			// 段尾 → 封口：最后一次看到这句还是草稿的时刻（桌面 `seg_to_zh` 的拆分口径）
 			tAudioEnd: this.#draftStartAt.get(seg) ?? null,
@@ -523,7 +540,29 @@ export class LiveSession {
 		if (!r || r.ph === zh) return;
 		r.ph = zh;
 		if (!this.#sxAt.has(seg)) this.#sxAt.set(seg, Date.now());
+		this.#phWait.get(seg)?.();
 		this.#render();
+	}
+
+	/** 封口时有草稿才等；没草稿不等（照 owen-60 定的规矩）。到点 / 长过一次 / 下课 都放行，放行只一次。 */
+	#armPhWait(seg: number): void {
+		let release!: () => void;
+		const p = new Promise<void>((r) => (release = r));
+		const timer = setTimeout(() => go(), PH_SETTLE_MS);
+		const go = () => {
+			clearTimeout(timer);
+			this.#phWait.delete(seg);
+			release();
+		};
+		this.#phWait.set(seg, go);
+		this.#phPromise.set(seg, p);
+	}
+
+	#phReady(seg: number): Promise<void> | null {
+		const p = this.#phPromise.get(seg);
+		if (!p) return null;
+		this.#phPromise.delete(seg);
+		return p;
 	}
 
 	#onDraftZh(zh: string): void {

@@ -509,6 +509,8 @@
 				// 回来了：自动开的小窗自动收（Chrome 一般自己会收，这里兜底）
 				if (pipWin && pipAuto) pipWin.close();
 				const hint = leaveHint.shown(pipCapNow, pipDuringAway);
+				// 自动小窗没弹的那次记一笔（不带正文）：看多少人的浏览器其实没调我们
+				if (hint && pipCapNow === 'auto') live.track('pip_auto_miss', { ua: navigator.userAgent.slice(0, 200) });
 				if (hint) {
 					leaveNote = hint;
 					clearTimeout(leaveTimer);
@@ -541,7 +543,10 @@
 					// ① 切走自动开小窗：页面在用麦克风时 Chrome 120+ 会调这个动作；注册不了就降成手动
 					pipCapNow = pipCap(globalThis as never);
 					if (pipCapNow === 'auto') {
-						unAutoPip = registerAutoPip(navigator.mediaSession as never, () => void openPip(true));
+						unAutoPip = registerAutoPip(navigator.mediaSession as never, () => {
+							console.info('[pip] 浏览器调了自动小窗');
+							void openPip(true);
+						});
 						if (!unAutoPip) pipCapNow = 'manual';
 					}
 					if (h.resumed) {

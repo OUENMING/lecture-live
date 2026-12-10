@@ -47,6 +47,8 @@ export function registerAutoPip(ms: MediaSessionLike | undefined, open: () => vo
 }
 
 export const LEAVE_HINT = {
+	// 能力是 auto、可浏览器没调我们（站点的「自动画中画」被关、Edge 等没开这条、条件不满足）：照实说，给两条路
+	auto: '刚才切走时小窗没自己弹出来。可以在地址栏左边的站点信息里打开「自动画中画」，或者下次切走前先点「小窗」（P）。',
 	none: '这个浏览器切走时用不了小窗，字幕只在这页出。想边看课件边看字幕，请换电脑上的 Chrome 或 Edge。',
 	manual: '切走时小窗不会自己弹出。下次切走前先点「小窗」（或按 P），字幕就浮在课件上面。'
 } as const;
@@ -57,7 +59,10 @@ export interface LeaveHint {
 	shown(cap: PipCap, pipOpened: boolean): string | null;
 }
 
-/** 回来提示一次：离开 ≥ minAwayS 秒、这节还没提示过、能力不是 auto、离开期间小窗没开过 */
+/**
+ * 回来提示一次：离开 ≥ minAwayS 秒、这节还没提示过、离开期间小窗没开过。
+ * auto 也提示：能注册不等于浏览器真会调（12-10 Owen 在 Edge 158 上切走没弹，原来 auto 一律不提示 = 静默失败）。
+ */
 export function createLeaveHint(opts: { now?: () => number; minAwayS?: number } = {}): LeaveHint {
 	const now = opts.now ?? (() => Date.now());
 	const minAwayMs = (opts.minAwayS ?? 10) * 1000;
@@ -70,7 +75,7 @@ export function createLeaveHint(opts: { now?: () => number; minAwayS?: number } 
 		shown(cap, pipOpened) {
 			const at = hiddenAt;
 			hiddenAt = null;
-			if (done || at === null || cap === 'auto' || pipOpened || now() - at < minAwayMs) return null;
+			if (done || at === null || pipOpened || now() - at < minAwayMs) return null;
 			done = true;
 			return LEAVE_HINT[cap];
 		}

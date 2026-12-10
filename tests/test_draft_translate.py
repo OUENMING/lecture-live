@@ -331,8 +331,10 @@ class SealedLock(unittest.TestCase):
         self.bad = set()
         self.boom = set()
 
-        def tr(en, on_zh, ctx):
-            self.calls.append((en, list(ctx)))
+        def tr(en, on_zh, ctx, prev_zh=None):
+            # 偏置重译（2026-12-10）：同句重译时第 4 个参数 = 上一版显示的中文；没带就不记，
+            # 老的断言（二元组）照旧成立。
+            self.calls.append((en, list(ctx)) + ((prev_zh,) if prev_zh else ()))
             if en in self.boom:
                 raise RuntimeError("本地模型没装（可选）")
             if en not in self.bad:
@@ -359,7 +361,8 @@ class SealedLock(unittest.TestCase):
         self.assertEqual(calls, [("A b c.", ["prev final"]), ("D e", ["A b c."])])
         self.assertEqual(out, (1, 0, "<A b c.><D e>"))
         calls, out = self.go(2, 0, "A b c. D e f")           # 只译尾巴，前半句中文原样
-        self.assertEqual(calls, [("D e f", ["A b c."])])
+        self.assertEqual(calls, [("D e f", ["A b c."], "<D e>")],
+                         "同句第二版要带上一版显示的中文（偏置重译）")
         self.assertEqual(out, (2, 0, "<A b c.><D e f>"))
 
     def test_tail_that_raises_does_not_drop_the_sealed_sentence(self):
@@ -380,7 +383,8 @@ class SealedLock(unittest.TestCase):
     def test_second_seal_only_translates_the_new_sentence(self):
         self.go(1, 0, "A b c. D e")
         calls, out = self.go(2, 0, "A b c. D e f. G")
-        self.assertEqual(calls, [("D e f.", ["A b c."]), ("G", ["D e f."])])
+        # 刚封口那句 = 同一句的重译（上一版是它没说完时的草稿）→ 带上一版；尾巴 G 是新句首版 → 不带
+        self.assertEqual(calls, [("D e f.", ["A b c."], "<D e>"), ("G", ["D e f."])])
         self.assertEqual(out, (2, 0, "<A b c.><D e f.><G>"))
 
     def test_draft_no_longer_starts_with_lock_falls_back_to_whole(self):
@@ -392,7 +396,8 @@ class SealedLock(unittest.TestCase):
     def test_new_segment_resets_lock(self):
         self.go(1, 0, "A b c. D e")
         calls, _ = self.go(2, 1, "D e f")
-        self.assertEqual(calls, [("D e f", ["prev final"])])
+        # 锁作废（上下文回退到定稿前文）；但文本接着长 = 同一句跨段续写 → 上一版照带
+        self.assertEqual(calls, [("D e f", ["prev final"], "<D e>")])
 
     def test_new_generation_resets_lock(self):
         """同 seg 但句子代次变了：封口锁必须作废（否则旧中文前缀被拼进新句）。"""
@@ -410,7 +415,8 @@ class SealedLock(unittest.TestCase):
         self.assertEqual(out, (1, 0, "<A b c. D e>"))
         self.bad.clear()
         calls, _ = self.go(2, 0, "A b c. D e f")              # 下一轮再试着锁
-        self.assertIn(("A b c.", ["prev final"]), calls)
+        self.assertIn(("A b c.", ["prev final"], "<A b c. D e>"), calls,
+                      "重新试锁的封口句也是同一句重译 → 带上一版")
 
     def test_nothing_new_after_lock_shows_locked_only(self):
         self.go(1, 0, "A b c. D e")
@@ -525,6 +531,77 @@ class LongUnsealedDraft(SealedLock):
         self.assertTrue(calls[0][0].endswith("r119"))
         self.assertTrue(out[2].startswith("<A b c.>"))
         self.assertTrue(out[2].endswith("r119>"))
+
+
+class DraftBias(unittest.TestCase):
+    """⭐ 偏置重译（2026-12-10，A/B 4）：同句的草稿重译带上屏上正显示的那版中文。
+
+    判「同一句」用现有的 `continues()`（比的是**送翻的**那截英文）；
+    换句 / clear（代次变）/ 上一版中文为空 / 英文没接着长 → 都不带。
+    生产接线里「clear → 代次 +1」由 `DraftView` 做，这里直接用它的真判据。"""
+
+    def setUp(self):
+        self.calls, self.out = [], []
+
+        def tr(en, on_zh, ctx, prev_zh=None):
+            self.calls.append((en, list(ctx)) + ((prev_zh,) if prev_zh else ()))
+            on_zh(f"[{en}]")
+
+        self.t = D.DraftTranslator(
+            translate=tr, output=lambda s, g, z: self.out.append((s, g, z)),
+            mode_ok=lambda: True, should_yield=lambda: False,
+            context=lambda: ["prev final"], stats={"stale": 0, "yield_local": 0, "errors": 0})
+
+    def go(self, seq, seg, text, gen=None):
+        self.calls.clear()
+        self.t.submit(seq, seg, text, gen=gen)
+        self.t.step(0)
+        return list(self.calls), (self.out[-1] if self.out else None)
+
+    def test_same_sentence_second_version_carries_prev_zh(self):
+        self.go(1, 0, "hello world")
+        calls, _ = self.go(2, 0, "hello world again")
+        self.assertEqual(calls, [("hello world again", ["prev final"], "[hello world]")],
+                         "同句接着长 → 第 4 参 = 上一版显示的中文")
+
+    def test_new_sentence_does_not_carry_prev_zh(self):
+        self.go(1, 0, "hello world")
+        calls, _ = self.go(2, 0, "a completely different topic", gen=2)
+        self.assertEqual(calls, [("a completely different topic", ["prev final"])],
+                         "代次变了（换句）→ 不带上一版")
+
+    def test_clear_via_draft_view_does_not_carry_prev_zh(self):
+        """生产接线：主线程判 clear → 代次 +1 → 工作线程据此作废上一版。"""
+        view = D.DraftView()
+        g1 = view.generation()
+        self.go(1, 0, "hello world", gen=g1)
+        self.assertTrue(view.on_draft(0, "换了一句，清屏"))          # clear → gen +1
+        g2 = view.generation()
+        calls, _ = self.go(2, 0, "换了一句，清屏 接着说", gen=g2)
+        self.assertEqual(calls, [("换了一句，清屏 接着说", ["prev final"])],
+                         "clear 后不带上一版")
+
+    def test_empty_prev_zh_does_not_carry(self):
+        def tr(en, on_zh, ctx, prev_zh=None):
+            self.calls.append((en, list(ctx)) + ((prev_zh,) if prev_zh else ()))
+            on_zh("")                                          # 第一版：什么都没译出来
+        self.t._translate = tr
+        self.go(1, 0, "hello world")
+        self.calls.clear()
+        self.t._translate = tr
+        self.go(2, 0, "hello world again")
+        self.assertEqual(self.calls, [("hello world again", ["prev final"])],
+                         "上一版中文为空 → 不带")
+
+    def test_window_slide_skips_bias_for_one_round(self):
+        """尾巴窗口滑动那一轮，送翻英文开头对不上 → 不带；下一轮对齐了再带。"""
+        self.go(1, 0, _words(193))                       # 窗口起点 w160（33 词）
+        calls, _ = self.go(2, 0, _words(200))            # 起点 w160（40 词）→ 接着长
+        self.assertEqual(len(calls[0]), 3, f"对齐的那轮该带：{calls}")
+        calls, _ = self.go(3, 0, _words(201))            # 起点滑到 w168 → 对不上
+        self.assertEqual(len(calls[0]), 2, f"滑动那一轮不该带：{calls}")
+        calls, _ = self.go(4, 0, _words(208))            # 起点 w168 不再滑 → 又对上了
+        self.assertEqual(len(calls[0]), 3, f"重新对齐后该带：{calls}")
 
 
 class TranslatorRun(unittest.TestCase):

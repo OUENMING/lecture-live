@@ -211,43 +211,6 @@
 		}
 	}
 
-	// ---- 申请删除全部数据（Owen 12-10：不自动删）：服务器只记申请、通知作者，作者手动删；点两次才发 ----
-	const WIPE_KEY = 'cl.deleteRequested';
-	let wipeState = $state<'' | 'armed' | 'busy' | 'err' | 'done'>('');
-	let wipeAt = $state<number | null>(null);
-	let wipeTimer: ReturnType<typeof setTimeout> | undefined;
-	$effect(() => {
-		const v = Number(localStorage.getItem(WIPE_KEY));
-		if (v) {
-			wipeAt = v;
-			wipeState = 'done';
-		}
-	});
-	const wipeDate = $derived(wipeAt ? `${new Date(wipeAt).getMonth() + 1} 月 ${new Date(wipeAt).getDate()} 日` : '');
-	async function wipe() {
-		if (wipeState === '' || wipeState === 'err') {
-			wipeState = 'armed';
-			clearTimeout(wipeTimer);
-			wipeTimer = setTimeout(() => wipeState === 'armed' && (wipeState = ''), 5000);
-			return;
-		}
-		if (wipeState !== 'armed') return;
-		clearTimeout(wipeTimer);
-		wipeState = 'busy';
-		try {
-			wipeAt = (await api.requestDelete()) ?? Date.now();
-		} catch {
-			wipeState = 'err';
-			return;
-		}
-		try {
-			localStorage.setItem(WIPE_KEY, String(wipeAt));
-		} catch {
-			/* 记不住只影响下次打开还显示按钮 */
-		}
-		wipeState = 'done';
-	}
-
 	const marks = (it: LibItem) => (it.local ? marksOf(it.local).length : 0);
 	const href = (it: LibItem, seq?: number) =>
 		`/after?session=${encodeURIComponent(it.id)}${seq !== undefined ? `#l${seq}` : ''}`;
@@ -305,18 +268,6 @@
 						</button>
 					{/if}
 				</nav>
-			{/if}
-			{#if ready && (groups.length || wipeState === 'done')}
-				<div class="wipe">
-					{#if wipeState === 'done'}
-						<p role="status">{wipeDate} 申请过删除全部数据。作者收到通知后会手动删掉服务器上的字幕、笔记和录音。</p>
-					{:else}
-						<button type="button" class:armed={wipeState === 'armed'} disabled={wipeState === 'busy'} onclick={wipe}>
-							{#if wipeState === 'armed'}再点一次：发给作者，由作者手动删掉服务器上的全部数据{:else if wipeState === 'busy'}正在发…{:else}申请删除我的全部数据{/if}
-						</button>
-						{#if wipeState === 'err'}<p role="status">没发出去，网络好了再试。</p>{/if}
-					{/if}
-				</div>
 			{/if}
 		</aside>
 
@@ -663,42 +614,6 @@
 		outline-offset: 3px;
 	}
 
-	/* ---- 申请删除全部数据：侧栏最底下一行小字，点一次才变成确认 ---- */
-	.wipe {
-		margin-top: 40px;
-		padding-top: 16px;
-		border-top: 1px solid var(--line);
-	}
-	.wipe button {
-		padding: 0;
-		border: 0;
-		background: none;
-		color: var(--t3);
-		font: inherit;
-		font-size: var(--fs-s);
-		line-height: var(--lh-body);
-		text-align: left;
-		cursor: pointer;
-		transition: color var(--fast) var(--ease);
-	}
-	.wipe button:hover,
-	.wipe button.armed {
-		color: var(--t1);
-	}
-	.wipe button:focus-visible {
-		outline: 2px solid var(--t2);
-		outline-offset: 3px;
-		border-radius: var(--radius-xs);
-	}
-	.wipe p {
-		margin: 8px 0 0;
-		font-size: var(--fs-s);
-		color: var(--t2);
-	}
-	.wipe p:first-child {
-		margin-top: 0;
-	}
-
 	/* ---- 建议条：一句话 + 两个动作，不用卡片阴影 ---- */
 	.hint {
 		display: flex;
@@ -996,21 +911,13 @@
 			grid-template-columns: minmax(0, 1fr);
 			gap: 24px;
 		}
-		/* 窄屏把侧栏拆开：搜索、课名在上，删除数据那行挪到页面最底下 */
 		.side {
-			display: contents;
-		}
-		.body {
-			order: 1;
-		}
-		.wipe {
-			order: 2;
-			margin-top: 16px;
+			position: static;
 		}
 		.courses {
 			flex-direction: row;
 			overflow-x: auto;
-			margin-top: -8px;
+			margin-top: 16px;
 			scrollbar-width: none;
 			/* 右边缘渐隐：告诉人还能往右滑 */
 			mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);

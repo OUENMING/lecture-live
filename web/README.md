@@ -39,3 +39,13 @@ npx wrangler dev   # 本地按静态 Worker 跑 build/
 - 每个 `.svelte` 文件过 `svelte-autofixer` 到零问题；只用 runes；`svelte-check` 零错误。
 - 逻辑不靠 `setInterval` 推时钟：挂在音频帧节拍或 WebSocket 消息上。
 - 课堂数据不进仓库；要花钱的调用只用 test key。
+
+## 单端判据（待重构时进共用核心）
+认课这套只有网页有，桌面没有，所以先写在 TS 里，当技术债记着（owen-60 与 Owen 12-10 定）。桌面重构时一起放进共用核心，改之前先看这几行。以后只有两端都要用的链路逻辑才进 `static/core-py`；只有网页有的写 TS，标「单端」。
+
+| 文件 | 管什么 | 门槛从哪来 |
+|---|---|---|
+| `lib/course/schedule.ts` | 开课时按「同星期、开课时刻相差 ≤30 分钟、70 天内上过 ≥2 节」猜是哪门课 | 文件头常数，按课表习惯定的，没做过实测 |
+| `lib/course/decide.ts` | 下课认课分三档：只猜一门 / 给候选问 / 先不动（T_ASK 0.14、T_GUESS 0.22、M_GUESS 0.02） | 留一实测：`docs/PLAN-web-course-match-20261208.md`「P0 结果」 |
+| `lib/course/signature.ts` | 节签名（命中共享池的术语，按 idf 取前 80）与 idf 加权 Jaccard 相似度 | 留一实测：`docs/experiments/course-match-20261208/eval_sigs.py` |
+| `lib/library/library.ts`、`lib/course/schedule.ts`、`lib/course/end-match.ts` | 服务器占位课名「未命名」当没起名（不成组、不当候选） | `lib/live/connect.ts` 的 UNNAMED（同步开课时发的占位名） |

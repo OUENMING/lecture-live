@@ -223,5 +223,72 @@ class Undecided(unittest.TestCase):
             self.assertFalse(duty_when.undecided(q), q)
 
 
+class Alternate(unittest.TestCase):
+    """备选日期（2026-12-10，卡片「改成 <备选日期>」按钮）：只认两种真歧义。
+
+    判据全部指向**具体日期**；`None` = 没有第二种合理读法（不是漏了）。
+    """
+
+    #: (quote, day, expected_alt)
+    AMBIG_NEXT = [
+        # 任务书那例：上课日周一 12-07，"next Friday" → resolve 12-18，alternate 12-11
+        ("That is due next Friday.", datetime.date(2026, 12, 7),
+         datetime.date(2026, 12, 11)),
+        # 同一话在周二说 → resolve 12-18，alternate 12-11（严格晚于上课日）
+        ("That is due next Friday.", datetime.date(2026, 12, 8),
+         datetime.date(2026, 12, 11)),
+        ("Quiz next Wednesday.", TUE, datetime.date(2026, 10, 14)),
+    ]
+    AMBIG_BARE = [
+        # 裸星期几恰好是上课当天：resolve 给当天，alternate +7
+        ("The problem set is due Friday.", datetime.date(2026, 10, 16),
+         datetime.date(2026, 10, 23)),
+        ("Hand it in Monday.", datetime.date(2026, 10, 12),
+         datetime.date(2026, 10, 19)),
+    ]
+    UNAMBIGUOUS = [
+        ("There is no class this Wednesday.", MON, None),      # this：不是 next
+        ("Submit it on 2026-10-20.", MON, None),                 # 显式日期
+        ("实验报告下周三交。", MON, None),                        # 中文下周三
+        ("Hand in your essay tomorrow.", MON, None),             # tomorrow
+        ("The problem set is due Friday.", MON, None),           # 裸 Friday 但不是上课当天
+        ("That is due next Friday.", SAT, None),                 # 周六上课：两种读法同一天
+        ("Coming Friday we have a quiz.", THU, None),            # coming：resolve 本来就是它
+        ("Classes end next term.", MON, None),                  # next term：没有星期几
+        ("The midterm is in week 6.", MON, None),                # resolve 都算不出
+    ]
+
+    def test_next星期几的备选(self):
+        for quote, day, want in self.AMBIG_NEXT:
+            with self.subTest(quote=quote, day=day):
+                self.assertEqual(duty_when.alternate(quote, day=day), want)
+                # 备选必须早于主日期、严格晚于上课日
+                w = duty_when.resolve(quote, day=day)
+                self.assertLess(want, w.date)
+                self.assertLess(day, want)
+
+    def test_裸星期几等于上课当天的备选(self):
+        for quote, day, want in self.AMBIG_BARE:
+            with self.subTest(quote=quote, day=day):
+                self.assertEqual(duty_when.alternate(quote, day=day), want)
+                w = duty_when.resolve(quote, day=day)
+                self.assertEqual(w.date, day, "resolve 给当天，alternate 才是 +7")
+
+    def test_不歧义的一律None(self):
+        for quote, day, want in self.UNAMBIGUOUS:
+            with self.subTest(quote=quote):
+                self.assertEqual(duty_when.alternate(quote, day=day), want)
+
+    def test_与resolve命中同一条规则(self):
+        # resolve 没算出来 → alternate 也是 None；命中的 phrase 一致
+        self.assertIsNone(duty_when.alternate("week 6", day=MON))
+        self.assertIsNone(duty_when.alternate("", day=MON))
+        # 这句话里 next Wednesday 在前、Friday 在后：resolve 命中前者，
+        # alternate 也只能按前者算，不许另搜一遍命中 Friday
+        q = "Next Wednesday we present, and it is due Friday."
+        self.assertEqual(duty_when.alternate(q, day=MON), datetime.date(2026, 10, 14))
+        self.assertEqual(duty_when.resolve(q, day=MON).phrase.lower(), "next wednesday")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2248,8 +2248,11 @@
 		gap: 8px;
 		padding: 7px 16px 7px 12px;
 		border-radius: var(--radius-pill);
-		background: var(--glass-raise);
-		box-shadow: inset 0 0 0 1px var(--glass-line);
+		/* 和控制条同一块实底：横幅压在字幕上面，半透明的底会让后面的字透出来跟提示叠在一起（12-10 真开课截图） */
+		background: color-mix(in oklch, var(--glass-ground), var(--on-glass) 5%);
+		box-shadow:
+			inset 0 0 0 1px var(--glass-line),
+			var(--dock-shadow);
 		color: var(--on-glass);
 		font-size: var(--fs-s);
 		font-weight: 600;

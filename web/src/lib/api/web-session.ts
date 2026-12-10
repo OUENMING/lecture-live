@@ -72,6 +72,10 @@ export interface SessionSummary {
 	note: { job_id: string; state: string } | null;
 	/** 该节 summary 第一章标题（Worker 2026-12-09 起；老 Worker / 没出笔记 = 空串或 undefined） */
 	title?: string;
+	/** 跳过起名时存的候选课（≤3，Worker 2026-12-10 起；老 Worker = undefined）—— 笔记库「一键归到 X」 */
+	course_suggest?: string[];
+	/** 第几讲（course-meta 存的；没有 = 空串或 undefined） */
+	lecture?: string;
 }
 
 export interface ListResult {

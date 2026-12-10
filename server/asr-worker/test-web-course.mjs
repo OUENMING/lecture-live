@@ -192,6 +192,22 @@ test("C5 PUT course-meta：只改给出的字段、合并进已有；幂等", as
   }
 });
 
+test("C5b GET /v1/web/sessions 每条带 course_suggest / lecture（2026-12-10，笔记库一键归课）：没设过的是 [] / \"\"", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const a = await h.open(code, "SOC10020", "2026-12-08T09:00:00Z");
+  const b = await h.open(code, "ECON10740", "2026-12-09T09:00:00Z");
+  await h.settle();
+  const r = await h.send(h.web(`/v1/web/session/${a}/course-meta`, { code, method: "PUT", body: { course_suggest: ["FE", "IE3"], lecture: "L3" } }));
+  assert.equal(r.status, 200);
+  const got = await (await h.send(h.web("/v1/web/sessions", { code, method: "GET" }))).json();
+  const by = Object.fromEntries(got.sessions.map((s) => [s.session_id, s]));
+  assert.deepEqual(by[a].course_suggest, ["FE", "IE3"]);
+  assert.equal(by[a].lecture, "L3");
+  assert.deepEqual(by[b].course_suggest, [], "没设过 → 空数组（字段一定在）");
+  assert.equal(by[b].lecture, "");
+});
+
 test("C6 PUT course-neg：追加 / 同对幂等 / 坏课名 400 / 别人的节 404", async () => {
   const h = harness();
   const a = await h.addCode("amy");

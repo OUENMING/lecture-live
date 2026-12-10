@@ -250,10 +250,14 @@ export class WebSessions extends DurableObjectBase {
     const out = [];
     for (const m of page) {
       const job = await this.storage.get(`job:${m.session_id}`);
+      // 课后课元数据（2026-12-10）：跳过起名时存的候选课（笔记库「一键归到 X」用）+ 第几讲；没有就 [] / ""。
+      const cm = (await this.storage.get(`cmeta:${m.session_id}`)) || {};
       out.push({
         session_id: m.session_id, course: m.course, state: m.state,
         created_at: m.created_at, lines_confirmed: m.confirmed_seq,
         note: job ? { job_id: job.job_id, state: job.status } : null,
+        course_suggest: Array.isArray(cm.course_suggest) ? cm.course_suggest : [],
+        lecture: typeof cm.lecture === "string" ? cm.lecture : "",
       });
     }
     const more = from + limit < metas.length;

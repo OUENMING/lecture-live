@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { playXmas, replayOk } from '#lib/ui/XmasIntro.svelte';
-	let { current = '' }: { current?: '' | 'about' | 'library' } = $props();
+	let { current = '' }: { current?: '' | 'about' | 'library' | 'duties' } = $props();
 	const tree = replayOk(); // 圣诞季才有 🎄（点了重播开场动画，同桌面标题行那颗）
 </script>
 
@@ -26,6 +26,7 @@
 	</a>
 	<nav>
 		<a href="/library" aria-current={current === 'library' ? 'page' : undefined}>笔记库</a>
+		<a href="/duties" aria-current={current === 'duties' ? 'page' : undefined}>一些事儿</a>
 		<a href="/about" aria-current={current === 'about' ? 'page' : undefined}>功能介绍</a>
 		<a href="/about#mac" class="mac">Mac 版</a>
 		<span class="links">

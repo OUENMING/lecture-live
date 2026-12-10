@@ -245,6 +245,7 @@
 					class="row"
 					class:marked={marked.has(row.id)}
 					class:pending={row.pending}
+					class:mt={row.mt && !!row.zh}
 					class:markable={!!onmark}
 					data-id={row.id}
 					style:--age={Math.min(AGE_MAX, shown.length - 1 - i + (showDraft ? 1 : 0))}
@@ -259,7 +260,7 @@
 					     两行各放一份，只显示看得见的那行里的（双语 / 只英 → 英文行，只中 → 中文行） -->
 					<p class="en" lang="en">{#if row.spk}<span class="spk" lang="zh-CN">说话人 {row.spk}</span>{/if}{row.en}</p>
 					<!-- 英文顶替中文只给「翻译失败」的句子；还在译的留空行（高度已预留），不闪英文 -->
-					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{row.zh || (row.pending ? '' : row.en)}</p>
+					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{#if row.mt && row.zh}<span class="spk mt-tag" title="云端翻译这句没译出来，这是机器翻译，可能不准">机翻</span>{/if}{row.zh || (row.pending ? '' : row.en)}</p>
 				</div>
 			{/each}
 			{#if showDraft}
@@ -398,6 +399,10 @@
 	}
 	/* 占位只换颜色、不换字重：字重一变宽度就变，换行跟着变，行高又跳 */
 	.pending .zh {
+		color: var(--draft-zh);
+	}
+	/* 本机机翻：和占位同色（不是定稿质量），行首挂「机翻」 */
+	.mt .zh {
 		color: var(--draft-zh);
 	}
 	.en {

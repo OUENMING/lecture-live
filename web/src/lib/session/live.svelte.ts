@@ -13,6 +13,7 @@ import type { ViewState } from '../state/viewstate';
 import type { Translator } from '../translate';
 import { latencyOf, type LatencyReport, type LatencySample } from '../translate';
 import { DraftGate } from '../translate/draft-gate';
+import type { LocalMt } from '../translate/local-mt';
 import { createLoopGuard, type LoopGuard } from '../live/loop-guard';
 
 export type LiveStatus = 'starting' | 'listening' | 'silent' | 'reconnecting' | 'ended' | 'error';
@@ -29,6 +30,8 @@ export interface CapRow {
 	pending?: boolean;
 	/** 说话人字母（主讲不标 → 没有）；同 demo 那份 */
 	spk?: string;
+	/** 中文是浏览器本机机翻（云端翻译这句放弃了才有）：界面标「机翻」 */
+	mt?: boolean;
 }
 
 /** 一份译文的一次变化（`Translator` 的回调；本模块只负责落进行和打点）。 */
@@ -46,6 +49,10 @@ export const SILENCE_FRAMES = 60;
 export const LOUD_LEVEL = 0.008;
 /** 草稿桥换手点：定稿中文长到占位（封口时的草稿译文）的这个比例就换上（桌面 caption_flow.BRIDGE_RATIO） */
 export const BRIDGE_RATIO = 0.6;
+/** 本机机翻兜底在界面上的状态（见 `LiveSession.mtState`） */
+export type MtUi = '' | 'offer' | 'downloading' | 'on' | 'off';
+/** 本机机翻刚启用时往回补几句（更早的已经滚出屏幕，补了没人看） */
+export const MT_BACKFILL = 20;
 
 export interface LiveDeps {
 	audio: AudioSource;
@@ -76,6 +83,13 @@ export interface LiveDeps {
 	 * 不再发 DeepSeek 草稿请求；定稿仍是 DeepSeek 整句替换（顺手修听错的词和术语）。
 	 */
 	sonioxZh?: boolean;
+	/**
+	 * 本机机翻兜底（`lib/translate/local-mt`，浏览器 Translator API）：云端翻译某句放弃了（`failed` 且没中文）
+	 * 才用它补一行灰字「机翻」。不给 = 照旧显示英文。
+	 */
+	localMt?: LocalMt;
+	/** 兜底补上一句时调一次（遥测挂这里；不带正文） */
+	onMt?: (ev: { reason: 'failed' | 'backfill'; src: 'browser' | 'soniox' }) => void;
 }
 
 /** 翻译器往回推的两个出口（`Translator` 的构造依赖就是这两条）。 */
@@ -99,6 +113,17 @@ export class LiveSession {
 	step = $state.raw<'core' | 'asr' | 'mic' | ''>('core');
 	/** 麦克风电平 0..1（每帧更新，给界面画电平条 / 静音提示） */
 	level = $state.raw(0);
+	/**
+	 * 本机机翻兜底的状态（界面据此出按钮）：'' = 没用到；offer = 云端译失败了、本机语言包还没下，
+	 * 等用户点「用本机机翻」（下载必须由点击触发）；downloading = 点了在下；on = 在用；off = 用不了。
+	 */
+	mtState = $state.raw<MtUi>('');
+	/** 同一份状态的普通字段（逻辑只读这份；$state 那份只给界面） */
+	#mt: MtUi = '';
+	#setMt(v: MtUi): void {
+		this.#mt = v;
+		this.mtState = v;
+	}
 	/** 出错 / 提示的中文说明（U6：失败不许静默） */
 	message = $state.raw('');
 
@@ -122,6 +147,8 @@ export class LiveSession {
 			ph: string;
 			/** 说话人字母（主讲 → 空串） */
 			spk: string;
+			/** zh 来自本机机翻 */
+			mt?: boolean;
 		}
 	>();
 	#samples = new Map<number, LatencySample & { tAudioEnd: number | null }>();
@@ -411,9 +438,9 @@ export class LiveSession {
 			const t = this.#sealedAt.get(seg) ?? 0;
 			const prev = this.#rowCache.get(seg);
 			const row: CapRow =
-				prev && prev.en === r.en && prev.zh === zh && prev.t === t && prev.pending === !settled && (prev.spk ?? '') === (r.spk ?? '')
+				prev && prev.en === r.en && prev.zh === zh && prev.t === t && prev.pending === !settled && (prev.spk ?? '') === (r.spk ?? '') && !!prev.mt === !!r.mt
 					? prev
-					: { id: seg, en: r.en, zh, t, pending: !settled, ...(r.spk ? { spk: r.spk } : {}) };
+					: { id: seg, en: r.en, zh, t, pending: !settled, ...(r.spk ? { spk: r.spk } : {}), ...(r.mt ? { mt: true } : {}) };
 			out.push(row);
 			next.set(seg, row);
 		}
@@ -433,6 +460,58 @@ export class LiveSession {
 		if (ev.en) row.en = ev.en;
 		row.state = ev.failed ? 'failed' : ev.done ? 'final' : 'draft';
 		this.#render();
+		if (ev.failed && !row.zh) void this.#fillMt(ev.seg, 'failed');
+	}
+
+	/** 云端放弃了的那句：本机机翻补一行。语言包还没下 → 只把状态置 offer，等用户点按钮（`enableMt`）。 */
+	async #fillMt(seg: number, reason: 'failed' | 'backfill'): Promise<void> {
+		const row = this.#trRows.get(seg);
+		if (!row) return;
+		// Soniox 中文草稿模式下这句本来就有一份机器译文（占位）：直接用它，比浏览器本机模型准
+		if (this.#deps.sonioxZh && row.ph) {
+			row.zh = row.ph;
+			row.mt = true;
+			this.#render();
+			this.#emitMt(reason, 'soniox');
+			return;
+		}
+		const mt = this.#deps.localMt;
+		if (!mt || this.#mt === 'off') return;
+		const zh = await mt.translate(row.en);
+		// 等的这会儿这句可能被别的结果填上了（重试成功 / 课已结束）：只补仍然空着的失败句
+		if (!zh) {
+			if (this.#mt === '' && (await mt.probe()) === 'downloadable' && this.#mt === '') this.#setMt('offer');
+			return;
+		}
+		if (row.state !== 'failed' || row.zh) return;
+		row.zh = zh;
+		row.mt = true;
+		if (this.#mt !== 'on') this.#setMt('on');
+		this.#render();
+		this.#emitMt(reason, 'browser');
+	}
+
+	#emitMt(reason: 'failed' | 'backfill', src: 'browser' | 'soniox'): void {
+		try {
+			this.#deps.onMt?.({ reason, src });
+		} catch {
+			/* 遥测出错不影响字幕 */
+		}
+	}
+
+	/** 用户点了「用本机机翻」：必须在点击处理函数里**同步**调起（下载语言包要用户激活）。成功后补最近没译出的句子。 */
+	enableMt(): Promise<boolean> {
+		const mt = this.#deps.localMt;
+		if (!mt) return Promise.resolve(false);
+		this.#setMt('downloading');
+		return mt.enable().then((ok) => {
+			this.#setMt(ok ? 'on' : 'off');
+			if (ok) {
+				const todo = [...this.#trRows].filter(([, r]) => r.state === 'failed' && !r.zh).map(([seg]) => seg);
+				for (const seg of todo.slice(-MT_BACKFILL)) void this.#fillMt(seg, 'backfill');
+			}
+			return ok;
+		});
 	}
 
 	/** Soniox 中文草稿模式：句号后晚到的那块译文补进已封口那句的占位（定稿译文还没回来时才看得见） */

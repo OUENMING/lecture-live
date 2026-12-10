@@ -9,6 +9,7 @@ import { createMicSource } from '../audio/mic';
 import type { AudioSource } from '../audio';
 import { createCore } from '../core';
 import { LiveSession } from '../session';
+import { createLocalMt } from '../translate/local-mt';
 import { openStore, type LineStore } from '../store';
 import { Translator, createPrompt } from '../translate';
 import { appendTerms, mergeForContext, termsForClass } from '../terms/cloud';
@@ -245,6 +246,9 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 					onDraft: hooks.onDraft,
 					onTrace: (ev) => ct.trace(ev)
 				}),
+			// 云端翻译放弃的句子用浏览器本机机翻补（只记来源和原因，不记正文）
+			localMt: createLocalMt(),
+			onMt: (ev) => ct.track('local_mt', { reason: ev.reason, src: ev.src, lang: 'zh' }),
 			// 复读环自愈：识别流被主动重开一次就记一笔（2026-11-30 一节课冒 528 句 "Yeah."）
 			onLoopReset: () => ct.track('asr_loop_reset', {})
 		});

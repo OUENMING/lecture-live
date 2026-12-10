@@ -674,9 +674,17 @@ const clientTz = (request) => {
 //             末两列 2026-11-07 加：`status=200 但内容坏` 只有这两列 + blob9 分得清）
 // ⚠️ 不写文本、音频、IP、完整码。列的顺序是 SQL 的 blob1… / double1…，改了要连 scripts/cl_admin_ui.py 一起改。
 const AE_PATHS = new Set(["/v1/transcribe", "/v1/chat/completions", "/v1/jev", "/v1/soniox/key"]);
+/** AE 的 path 维度（2026-12-10）：/v1/web/* 按路由模板记（会话 / 任务 id 换成 :id），不再一律 "other"。
+ * 只认字母数字、- 和 /，最长 64；其余（含别的前缀）照旧 "other" —— 基数有界，事件条数不变（原来就每请求一条）。 */
+export function aePath(path) {
+  if (AE_PATHS.has(path)) return path;
+  if (!path.startsWith("/v1/web/")) return "other";
+  const t = path.replace(/\/(?:s|j)_[0-9a-f]{8,32}(?=\/|$)/g, "/:id");
+  return /^[a-z0-9/:_-]{1,64}$/.test(t) ? t : "other";
+}
 function newEvent(request, path, t0 = Date.now()) {
   return {
-    path: AE_PATHS.has(path) ? path : "other", name: "-", model: "", up: "", ver: clientVer(request),
+    path: aePath(path), name: "-", model: "", up: "", ver: clientVer(request),
     country: String(request.cf?.country || "").slice(0, 2), colo: String(request.cf?.colo || "").slice(0, 4),
     tz: clientTz(request) || String(request.cf?.timezone || "").slice(0, 40),
     status: 0, ms: 0, audio_s: 0, tokens_in: 0, tokens_out: 0, cache_hit: 0, jev_q: 0, pending: null,

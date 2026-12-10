@@ -17,7 +17,13 @@ export type WebRelease = {
 	/** 给人看的日期 */
 	date: string;
 	lines: string[];
+	/** 哪几条带「去看看 →」：键是 lines 的下标（从 0 数），值只能是 LINK_ROUTES 里的站内页。不写 = 都不带 */
+	links?: Partial<Record<number, LinkRoute>>;
 };
+
+/** 更新条目能链去的页（写错路径会 404 —— 类型 + tests/misc/whatsnew.test.ts 双重钉着） */
+export const LINK_ROUTES = ['/library', '/duties'] as const;
+export type LinkRoute = (typeof LINK_ROUTES)[number];
 
 export const WEB_RELEASES: WebRelease[] = [
 	// 12-10 草稿，等 Owen 定稿；发的时候把 day/date 改成发布当天。
@@ -144,4 +150,10 @@ export function markSeen(ver: string, store: Storage | undefined = globalThis.lo
 export function splitTag(line: string): { tag: string; text: string } {
 	const m = /^\[(.+?)\]\s*(.*)$/.exec(line);
 	return m ? { tag: m[1], text: m[2] } : { tag: '', text: line };
+}
+
+/** 第 i 条（从 0 数）的链接；没带、或不是 LINK_ROUTES 里的页 → null（数据写坏了也只是不显示链接） */
+export function linkOf(rel: Pick<WebRelease, 'links'>, i: number): LinkRoute | null {
+	const href = rel.links?.[i];
+	return href && (LINK_ROUTES as readonly string[]).includes(href) ? href : null;
 }

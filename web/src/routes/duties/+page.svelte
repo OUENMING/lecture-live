@@ -2,7 +2,8 @@
 	// 一些事儿：老师课上说的考试、作业截止、调课，跨课列在一起（GET /v1/web/duties）。
 	// 顶上一张卡是还没决定的（decision=undecided）：记下 / 不用记；下面是记下的，按这周 / 以后 / 没说哪天分组。
 	// 右栏月历只标日子；每条能下载 .ics 加进手机日历（lib/duties/ics.ts）。版式照 docs/design/redesign-20261208/a3-duties.png。
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { pageTracker } from '#lib/telemetry/page-track.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { listDuties, putDutyDecision, type DutyAction, type DutyRow } from '#lib/api/web-duties.ts';
 	import { dayLabel, groupDuties, monthGrid, todayIso, weekdayName } from '#lib/duties/duties.ts';
@@ -14,6 +15,10 @@
 	let pending = $state<DutyRow[]>([]);
 	let err = $state(false);
 
+	// 遥测（12-10 owen-60 D）：只带计数和动作，不带标题、原话、课名（page-track 再过一遍）
+	const tel = pageTracker();
+	onDestroy(() => tel.stop());
+
 	async function load() {
 		err = false;
 		try {
@@ -24,6 +29,7 @@
 			kept = [];
 			err = true;
 		}
+		tel.track('duties_view', { kept: kept.length, undecided: pending.length, err });
 	}
 	onMount(() => void load());
 
@@ -45,6 +51,8 @@
 	const altOf = (d: DutyRow) => (d.alt_date && d.alt_date !== d.date && !d.undecided ? d.alt_date : '');
 	async function decide(d: DutyRow, action: DutyAction, date?: string) {
 		deciding = 'busy';
+		// alt = 点的是「改成 X」（改了日期）
+		const ev = { action, alt: !!date && date !== d.date, left: pending.length - 1 };
 		try {
 			await putDutyDecision(d.session_id, d.id, action, date);
 			// id 只在一节课里唯一（d1/d2…），跨课列表要连 session_id 一起比
@@ -52,8 +60,10 @@
 			if (action === 'keep')
 				kept = await listDuties('keep').catch(() => [...(kept ?? []), { ...d, undecided: false, date: date ?? d.date }]);
 			deciding = '';
+			tel.track('duty_decide', { ...ev, ok: true });
 		} catch {
 			deciding = 'err';
+			tel.track('duty_decide', { ...ev, ok: false });
 		}
 	}
 
@@ -71,6 +81,7 @@
 			{ course: d.course }
 		);
 		if (text) saveFile(`${d.title.slice(0, 40) || '一些事儿'}.ics`, text, 'text/calendar;charset=utf-8');
+		tel.track('duty_ics', { ok: !!text });
 	}
 
 	const from = (d: DutyRow) => `${d.course || '还没归课'}，${dayLabel(d.session_date, today) || '那节'}课上说的`;

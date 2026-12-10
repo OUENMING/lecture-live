@@ -198,6 +198,15 @@ class Candidate(unittest.TestCase):
         self.assertEqual(c["date"], "2026-10-16")
         self.assertEqual(c["time"], "17:00")
 
+    def test_备选日期进条目(self):
+        # next Friday 在周一说出口：主日期 10-23，备选 10-16；没歧义的 alt_date = ""
+        c = duty.candidate(payload("That is due next Friday."), day=MON)
+        self.assertEqual(c["date"], "2026-10-23")
+        self.assertEqual(c["alt_date"], "2026-10-16")
+        c2 = duty.candidate(payload("Hand in your essay tomorrow."), day=MON)
+        self.assertEqual(c2["date"], "2026-10-13")
+        self.assertEqual(c2["alt_date"], "")
+
     def test_没有时间指向返回None(self):
         self.assertIsNone(duty.candidate(
             payload("So the first thing is there is an assignment on Brightspace "

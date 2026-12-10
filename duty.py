@@ -216,6 +216,7 @@ def candidate(payload, *, day) -> dict | None:
     if not has_time_pointer(quote, day=day):
         return None
     when = duty_when.resolve(quote, day=day)
+    alt = duty_when.alternate(quote, day=day)
     t, _phrase = duty_when.time_in(quote)
     return {
         "t": str(p.get("t") or ""),
@@ -229,6 +230,9 @@ def candidate(payload, *, day) -> dict | None:
         # ⭐ 标题 = **中文摘要**（英文原话只留在 `quote` 那一行）
         "title": summary_zh(p.get("zh") or "", en=quote),
         "date": when.date.isoformat() if when else "",
+        #: ⭐ 2026-12-10 备选日期：原话另一种合理读法对应的日期（没歧义 = ""），
+        #:    卡片「改成 <备选日期>」按钮用 —— 由 runner 算，网页不自己猜。
+        "alt_date": alt.isoformat() if alt else "",
         "time": t.strftime("%H:%M") if t else "",
         "inferred": bool(when),                # ⭐ 卡片上标「推算」（PassAI 先例）
         "phrase": when.phrase if when else "",

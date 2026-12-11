@@ -49,7 +49,7 @@
 	<p class="banner" role="status">{pipFail}</p>
 {:else if micNote}
 	<p class="banner" role="status">{micNote}</p>
-{:else if sess && sess.status !== 'listening' && sess.status !== 'starting' && sess.status !== 'ended'}
+{:else if sess && sess.status !== 'listening' && sess.status !== 'starting' && sess.status !== 'ended' && !(sess.status === 'paused' && !sess.message)}
 	<p class="banner" role="status">
 		{#if (sess.status === 'reconnecting' || sess.status === 'error') && quotaOut()}
 			今天的网页额度用完了，识别已经停了。已经出来的字幕都存着，可以直接下课。

@@ -125,6 +125,43 @@
 	const status = $derived(classStatus(phase, liveError, sess?.status));
 
 	let elapsed = $state(0);
+	/** 暂停累计（毫秒）与这次暂停的起点：计时数字扣掉暂停的那段 */
+	let pausedMs = 0;
+	let pausedAt: number | null = null;
+	/** 暂停 / 继续按钮正在切换（收口要约 1–2 s）：防连点 */
+	let pauseBusy = $state(false);
+	const paused = $derived(phase === 'live' && !!sess?.paused);
+	/**
+	 * 暂停整条链路 / 续上（2026-12-11 Owen）。暂停 = 关麦克风 + 识别流收口结束（Soniox 按流时长计费，
+	 * 挂着连接也收钱，所以真关）；继续 = 新开识别流、重开麦克风，字幕接着往下。字幕和笔记里不标暂停段（Owen 定）。
+	 */
+	async function togglePause() {
+		const s = live?.session;
+		if (!s || pauseBusy || ending) return;
+		pauseBusy = true;
+		try {
+			if (s.paused) {
+				await s.resume();
+				// 麦克风没起来（留在暂停态、横幅提示）：计时继续停着
+				if (s.paused) return;
+				const segMs = pausedAt !== null ? performance.now() - pausedAt : 0;
+				pausedMs += segMs;
+				pausedAt = null;
+				// 暂停那段没出字不算「太久没新内容」：续上时自动下课的计时从现在重新算
+				autoEnd?.cancel();
+				autoNote = autoNote.startsWith('今天的网页额度') ? autoNote : '';
+				live?.track('resume', { paused_s: Math.round(segMs / 1000) });
+			} else {
+				pausedAt = performance.now();
+				// 「还在上课吗」正弹着：它的 60 s 倒计时不挂帧，暂停后照走会把课收掉 —— 点暂停 = 人在
+				if (backAsk) backAnswer(true);
+				live?.track('pause', { at_s: classS() });
+				await s.pause();
+			}
+		} finally {
+			pauseBusy = false;
+		}
+	}
 	// 同步状态是普通 getter（不是响应式）：跟着每秒的计时数字一起重读
 	const syncView = $derived.by(() => {
 		void elapsed;
@@ -303,6 +340,8 @@
 			return;
 		}
 		const v = backJudge.shown();
+		// 暂停着：帧本来就停了（会被当成「睡过」），人也是自己点的暂停 —— 不问「还在上课吗」
+		if (live.session?.paused) return;
 		const st = live.session?.status;
 		if (v.ask && st !== 'error' && st !== 'ended') {
 			backAsk = { awayS: v.awayS, leftS: 60 };
@@ -392,8 +431,12 @@
 				});
 		}
 		const t0 = performance.now();
-		// 只是界面上的计时数字，不推任何逻辑时钟
-		const id = setInterval(() => (elapsed = Math.floor((performance.now() - t0) / 1000)), 1000);
+		// 只是界面上的计时数字，不推任何逻辑时钟；暂停的那段不算（和识别、额度一样停）
+		const id = setInterval(() => {
+			const now = performance.now();
+			const off = pausedMs + (pausedAt !== null ? now - pausedAt : 0);
+			elapsed = Math.floor((now - t0 - off) / 1000);
+		}, 1000);
 		wake();
 		return () => {
 			clearInterval(id);
@@ -564,7 +607,7 @@
 
 			<div class="bar dock" role="toolbar" aria-label="上课控制">
 				<span class={['meter', { warn: !status.ok }]} title={status.text}>
-					<LevelBars level={phase === 'live' && sess ? sess.level : null} levels={phase === 'live' && sess ? sess.levels : null} />
+					<LevelBars level={phase === 'live' && sess && !sess.paused ? sess.level : null} levels={phase === 'live' && sess && !sess.paused ? sess.levels : null} />
 					{#if !status.ok}<span class="status">{status.text}</span>{/if}
 					<span class="clock">{clock}</span>
 					<span class="sr" role="status">{status.text}</span>
@@ -595,6 +638,18 @@
 				>
 					<span>更多</span>
 				</Btn>
+				{#if phase === 'live'}
+					<Btn
+						variant="tool"
+						class="wide"
+						onclick={() => void togglePause()}
+						disabled={!sess || pauseBusy || ending || (sess.status !== 'listening' && sess.status !== 'silent' && sess.status !== 'paused')}
+						aria-pressed={paused}
+						title={paused ? '继续上课：重新开麦克风，字幕接着往下' : '暂停：先关麦克风、停止识别，不计时不计费；再点继续'}
+					>
+						<span>{pauseBusy ? (paused ? '正在暂停…' : '正在继续…') : paused ? '继续' : '暂停'}</span>
+					</Btn>
+				{/if}
 				<Btn variant="end" onclick={() => void endClass()}>
 					{ending ? '正在收尾…' : '下课'}
 				</Btn>
@@ -623,6 +678,9 @@
 				{:else if sess?.status === 'reconnecting'}
 					<p class="big">网断了，正在重连</p>
 					<p class="small">连上后接着出。</p>
+				{:else if sess?.status === 'paused'}
+					<p class="big">已暂停</p>
+					<p class="small">点「继续」接着听。</p>
 				{:else if sess?.status === 'listening'}
 					<p class="big">正在听，等老师开口…</p>
 					<p class="small">说完一句稍等一下。</p>

@@ -7,6 +7,7 @@ const STATUS_TEXT: Record<string, string> = {
 	listening: '在听',
 	silent: '没听到声音',
 	reconnecting: '重连中',
+	paused: '已暂停',
 	ended: '已下课',
 	error: '连接断了'
 };

@@ -93,6 +93,8 @@ export interface SonioxOptions {
 	/** 续接窗口：掉线超过这么久就不再续接、直接领新 key 开新流；默认 18 s
 	 *  （官方窗口 = idle timeout 20 s，从服务端最后收到消息算；18 s 留余量，2026-12-02） */
 	resumeWindowMs?: number;
+	/** 暂停时等服务端把手上音频定稿（回 `<fin>`）最多多久；默认 1.5 s（官方：finalize 通常几百毫秒内回） */
+	finalizeWaitMs?: number;
 	/** 单次续接尝试的超时（五秒内没收到 `reconnected` 就丢掉这条连接、同一个 token 再试）；默认 5 s */
 	resumeTimeoutMs?: number;
 	/** 连上后等「流真开始」（`reconnect` / 首条回包）最多多久，超了当连接坏了；默认 15 s（2026-12-02） */
@@ -152,6 +154,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	const handshakeTimeoutMs = opts.handshakeTimeoutMs ?? 10000;
 	const resumeWindowMs = opts.resumeWindowMs ?? 18000;
 	const resumeTimeoutMs = opts.resumeTimeoutMs ?? 5000;
+	const finalizeWaitMs = opts.finalizeWaitMs ?? 1500;
 	/** 续接阶段的重试间隔（官方：5 s 没 reconnected 就同 token 再试）；用完停在最后一档 */
 	const RESUME_RETRY_MS: readonly number[] = [0, 250, 500];
 	const createSocket = opts.createSocket ?? browserSocket;
@@ -244,6 +247,10 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	// 用谓词而不是直接写 `state === …`：TS 会在循环条件里把 state 收窄，await 之后就不认别的值了
 	const isOpen = (): boolean => state === 'open';
 	const isTerminal = (): boolean => state === 'closed' || state === 'failed';
+	/** 不该再连的状态：终点，或用户暂停着（重连循环、退避后的重试都看它） */
+	const isStopped = (): boolean => isTerminal() || state === 'paused';
+	/** 暂停收口时等 `<fin>`：收到就放行（见 `pause()`） */
+	let finWaiter: (() => void) | null = null;
 
 	/** 一帧进缓冲并返回它的编号。溢出丢**最旧的**音频（新帧更接近当前）。
 	 *  在线时也走这里：编号 + 发送由调用方做，本函数只管队列。 */
@@ -368,6 +375,8 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 			streamLive = true;
 			return;
 		}
+		// 暂停收口：服务端把手上的音频都定稿后回一个 `<fin>` token（官方 manual finalization）
+		if (finWaiter && Array.isArray(m.tokens) && m.tokens.some((t) => (t as { text?: unknown })?.text === '<fin>')) finWaiter();
 		// 没开续接的流（或服务端没给 reconnect）：第一条正常回包也说明流已开始
 		if (!streamLive && (Array.isArray(m.tokens) || t === 'pong')) streamLive = true;
 		if (typeof m.seq === 'number') lastSeq = Math.max(lastSeq, m.seq);
@@ -453,7 +462,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 			ws.onclose = () => {
 				if (my !== gen) return;
 				socket = null;
-				if (state === 'closed') return;
+				if (state === 'closed' || state === 'paused') return;
 				const wasOpen = openedAt > 0;
 				const aliveMs = wasOpen ? Date.now() - openedAt : 0;
 				openedAt = 0;
@@ -629,7 +638,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 			ws.onclose = () => {
 				if (my !== gen) return;
 				socket = null;
-				if (state === 'closed') return;
+				if (state === 'closed' || state === 'paused') return;
 				const wasOpen = openedAt > 0;
 				const aliveMs = wasOpen ? Date.now() - openedAt : 0;
 				openedAt = 0;
@@ -656,18 +665,18 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	 *   空转把 6 次额度吃光，弹「连不上」却一次新流都没开。只有新开流失败才计额度。
 	 */
 	function scheduleReconnect(): void {
-		if (reconnecting || state === 'closed' || state === 'failed') return;
+		if (reconnecting || isStopped()) return;
 		reconnecting = true;
 		void (async () => {
 			try {
 				let resumeTries = 0;
-				while (!isOpen() && !isTerminal()) {
+				while (!isOpen() && !isStopped()) {
 					// 1) 续接阶段
 					if (resumeStillWorth()) {
 						const d = RESUME_RETRY_MS[Math.min(resumeTries, RESUME_RETRY_MS.length - 1)];
 						resumeTries += 1;
 						if (d > 0) await sleep(d);
-						if (isTerminal()) return;
+						if (isStopped()) return;
 						if (!resumeStillWorth()) {
 							// 超窗：凭证作废，落到新开流
 							dropResume();
@@ -693,7 +702,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 					const delay = backoff[attempts];
 					attempts += 1;
 					await sleep(delay);
-					if (isTerminal()) return;
+					if (isStopped()) return;
 					try {
 						await startOnce();
 					} catch {
@@ -707,6 +716,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	}
 
 	function send(pcm: ArrayBuffer): void {
+		if (state === 'paused') return; // 暂停着：音频不进缓冲（续上后不补发暂停那段）
 		const n = outboxPush(pcm);
 		if (state === 'open' && socket && socket.readyState === WS_OPEN) {
 			try {
@@ -755,7 +765,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	 *    新流的状态改成 reconnecting、再排一次重连）。
 	 */
 	function restart(): void {
-		if (isTerminal()) return; // 已经死透 / 下课了：没什么可重开的
+		if (isStopped()) return; // 已经死透 / 下课了 / 暂停着：没什么可重开的
 		const prev = state;
 		stopKeepalive();
 		gen += 1;
@@ -779,11 +789,66 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 		});
 	}
 
+	/**
+	 * 暂停：先把状态落到 paused（之后 send 丢帧、重连循环 / 迟到的 onclose 都不再连），
+	 * 流还开着就发 `{"type":"finalize"}`、等 `<fin>`（最多 `finalizeWaitMs`），这段时间的识别消息照常交给 core；
+	 * 然后用 1000 结束这条流（Soniox 语义：流结束 = 停止计费），作废续接凭证、清空待补发音频。
+	 */
+	async function pause(): Promise<void> {
+		if (isStopped()) return;
+		const ws = socket;
+		const live = state === 'open' && ws !== null && ws.readyState === WS_OPEN && streamLive;
+		setState('paused');
+		stopKeepalive();
+		if (live && ws) {
+			try {
+				ws.send(JSON.stringify({ type: 'finalize' }));
+				await new Promise<void>((resolve) => {
+					const t = setTimeout(resolve, finalizeWaitMs);
+					finWaiter = () => {
+						clearTimeout(t);
+						resolve();
+					};
+				});
+			} catch {
+				/* 发不出去：手上那半句交给调用方的 flush */
+			} finally {
+				finWaiter = null;
+			}
+		}
+		if (state !== 'paused') return; // 等的时候被 close() 了
+		gen += 1; // 旧 socket 迟到的消息 / 关闭一律作废
+		socket = null;
+		openedAt = 0;
+		outbox.length = 0;
+		pendingPings.clear();
+		dropResume();
+		lostAt = 0;
+		try {
+			ws?.close(1000);
+		} catch {
+			/* 已经关了 */
+		}
+	}
+
+	function resume(): void {
+		if (state !== 'paused') return;
+		attempts = 0;
+		// 新流的 0 ms = 续上后第一帧在本课的位置（outbox 已空 → posMs）：暂停那段不占时间轴
+		void startOnce().catch(() => {
+			if (isStopped()) return;
+			setState('reconnecting');
+			scheduleReconnect();
+		});
+	}
+
 	const client: AsrClient = {
 		send,
 		onMessage,
 		close,
 		restart,
+		pause,
+		resume,
 		get state() {
 			return state;
 		},

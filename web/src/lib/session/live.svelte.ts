@@ -16,7 +16,7 @@ import { DraftGate } from '../translate/draft-gate';
 import type { LocalMt } from '../translate/local-mt';
 import { createLoopGuard, type LoopGuard } from '../live/loop-guard';
 
-export type LiveStatus = 'starting' | 'listening' | 'silent' | 'reconnecting' | 'ended' | 'error';
+export type LiveStatus = 'starting' | 'listening' | 'silent' | 'reconnecting' | 'paused' | 'ended' | 'error';
 
 /** 与 `demo/player.svelte.ts` 的 `CapRow` 同形（界面换源一行都不用改） */
 export interface CapRow {
@@ -137,6 +137,15 @@ export class LiveSession {
 	}
 	/** 出错 / 提示的中文说明（U6：失败不许静默） */
 	message = $state.raw('');
+	/** 用户点了暂停（界面据此换「继续」按钮；逻辑读 `#paused`） */
+	paused = $state.raw(false);
+	#paused = false;
+	#seqBase = 0;
+	/** 麦克风起来过（开课走完）：没开成的课不能暂停。普通字段 —— 逻辑别读 $state 那份 */
+	#running = false;
+	#lastSeq = 0;
+	/** 正在暂停（收口中）：续上要等它做完，免得新流和旧流的尾巴交错 */
+	#pausing: Promise<void> | null = null;
 
 	#deps: LiveDeps;
 	#asr: AsrClient | null = null;
@@ -244,6 +253,7 @@ export class LiveSession {
 		// 麦已经起来了：playing 由这里置位（不会因为「第一帧还没到」卡在 starting）
 		this.step = '';
 		this.playing = true;
+		this.#running = true;
 		this.#silentFrames = 0;
 		this.#settle();
 	}
@@ -296,11 +306,77 @@ export class LiveSession {
 		if (this.status !== 'error') this.status = 'ended';
 	}
 
+	// ---- 暂停 / 续上（2026-12-11）
+
+	/**
+	 * 暂停整条链路：关麦克风（标签页上的麦克风灯灭）→ 识别流收口并结束（Soniox 按流时长计费，挂着也收钱，
+	 * 所以是真关，见 `AsrClient.pause`）→ 手上没封口的半句强制定稿（和下课同一条 `flush`）→ 照常翻译。
+	 * 帧停了，挂在帧节拍上的东西（autoend、back-ask 的帧计数）自然停。幂等；没开课 / 已下课不做。
+	 */
+	async pause(): Promise<void> {
+		if (this.#ended || this.#paused || !this.#running) return;
+		this.#paused = true;
+		this.paused = true;
+		this.#pausing = this.#runPause();
+		try {
+			await this.#pausing;
+		} finally {
+			this.#pausing = null;
+		}
+	}
+
+	async #runPause(): Promise<void> {
+		try {
+			this.#deps.audio.stop();
+		} catch {
+			/* 麦已经没了 */
+		}
+		this.level = 0;
+		this.#settle();
+		try {
+			await this.#asr?.pause?.();
+		} catch {
+			/* 收口失败：下面的 flush 兜住手上那半句 */
+		}
+		if (this.#ended) return;
+		const before = this.#rev;
+		try {
+			this.#deps.core.flush();
+		} catch (e) {
+			this.#fail('核心没响应，暂停前最后半句可能没存下来', e);
+			return;
+		}
+		await this.#awaitRev(before, 2000);
+		this.#settle();
+	}
+
+	/** 续上：新开识别流 → 重开麦克风（权限已给过，不再弹窗）。时间轴接着暂停前走。打不开麦克风落到 error。 */
+	async resume(): Promise<void> {
+		if (this.#ended || !this.#paused) return;
+		if (this.#pausing) await this.#pausing;
+		if (this.#ended) return;
+		this.#paused = false;
+		this.paused = false;
+		this.#seqBase = this.#lastSeq + 1;
+		this.#asr?.resume?.();
+		this.#silentFrames = 0;
+		this.#settle();
+		try {
+			await this.#deps.audio.start((f) => this.#onFrame(f));
+		} catch (e) {
+			this.#fail('打不开麦克风：请在地址栏允许使用麦克风，并检查系统里的麦克风权限', e);
+			return;
+		}
+		this.#settle();
+	}
+
 	// ---- 帧节拍
 
 	#onFrame(f: AudioFrame): void {
 		this.#asr?.send(f.pcm);
-		this.#deps.core.tick(f.seq);
+		// 麦克风每次 start 帧序号从 0 数；续上后接着暂停前往后数，核心看到的序号单调
+		this.#lastSeq = f.seq + this.#seqBase;
+		this.#deps.core.tick(this.#lastSeq);
 		this.level = this.#deps.audio.level;
 		this.levels = this.#deps.audio.levels ?? null;
 		if (this.level >= LOUD_LEVEL) this.#silentFrames = 0;
@@ -329,6 +405,10 @@ export class LiveSession {
 	/** 由「帧节拍 / 识别消息 / 生命周期」推一次状态；error 与 ended 是终点，不再被覆盖。 */
 	#settle(): void {
 		if (this.status === 'ended' || this.status === 'error') return;
+		if (this.#paused) {
+			this.status = 'paused';
+			return;
+		}
 		const conn = this.#asr?.state;
 		if (conn === 'failed') {
 			this.#fail('实时识别连不上了（自动重连了约 2 分钟都没成功），请检查网络后重新开课');

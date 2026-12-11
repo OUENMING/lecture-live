@@ -614,6 +614,74 @@ export async function run(report = makeReport()) {
 		report.check('persist：close() 后停', client.state === 'closed', client.state);
 	}
 
+	/* ── 14：pause() / resume() —— 暂停 = finalize → 等 <fin> → 1000 结束流、不重连；续上 = 新 key 新流、时间轴接着走（2026-12-11） ── */
+	{
+		const farm = makeSocketFarm();
+		const got = [];
+		const { client, keys } = makeClient(farm, { backoffMs: [5, 5], finalizeWaitMs: 300 });
+		client.onMessage((raw) => got.push(raw));
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true' }));
+		const ms100 = () => new ArrayBuffer(3200); // 100 ms 音频
+		for (let i = 0; i < 20; i++) client.send(ms100()); // 2 s
+		report.check('pause 是个方法', typeof client.pause === 'function');
+		const p = client.pause();
+		report.check('pause 立刻进 paused', client.state === 'paused', client.state);
+		const fin = s0.sent.find((d) => typeof d === 'string' && d.includes('finalize'));
+		report.check('pause 发了 finalize', !!fin, String(fin));
+		// 收口期间的定稿照常交给调用方
+		s0.doMessage(JSON.stringify({ tokens: [{ text: 'tail.', start_ms: 1500, end_ms: 1900, is_final: true }] }));
+		const t0 = Date.now();
+		s0.doMessage(JSON.stringify({ tokens: [{ text: '<fin>', is_final: true }] }));
+		await p;
+		report.check('收到 <fin> 就放行（不等满超时）', Date.now() - t0 < 200, `${Date.now() - t0} ms`);
+		report.check('收口期间的定稿交给了 onMessage', got.some((r) => r.includes('tail.')));
+		report.check('pause 用 1000 结束流（停止计费）', s0.closeCode === 1000, `closeCode=${s0.closeCode}`);
+		client.send(ms100());
+		await sleep(60);
+		report.check('暂停中不重连、不新开连接', farm.created.length === 1 && client.state === 'paused', `${farm.created.length} 条 / ${client.state}`);
+		s0.doMessage(JSON.stringify({ tokens: [{ text: 'late', start_ms: 0, end_ms: 1, is_final: true }] }));
+		report.check('旧流迟到的消息丢掉', !got.some((r) => r.includes('late')));
+
+		client.resume();
+		const s1 = await until(() => farm.created[1], 1000).catch(() => null);
+		report.check('resume 新开一条流（开流地址 + 新 key）', !!s1 && String(s1.url) === WS_URL && s1.protocols[1] === 'tk2', `${keys.join(',')}`);
+		if (s1) {
+			s1.doOpen();
+			await until(() => client.state === 'open', 500);
+			report.check('新流首条是 config', JSON.parse(s1.sent[0]).audio_format === 'pcm_s16le');
+			report.check('暂停期间那帧没补发', s1.sent.filter((d) => d instanceof ArrayBuffer).length === 0);
+			client.send(ms100());
+			s1.doMessage(JSON.stringify({ tokens: [{ text: 'again', start_ms: 0, end_ms: 100, is_final: true }] }));
+			const tok = JSON.parse(got[got.length - 1]).tokens[0];
+			report.check('续上后时间轴接着暂停前（2000 ms 起，暂停那段不占）', tok.start_ms === 2000, JSON.stringify(tok));
+		}
+		client.close();
+		report.check('暂停续上后照常 close', client.state === 'closed');
+	}
+
+	/* ── 14b：没等到 <fin> 也按时放行；重连中暂停 → 不再重连 ── */
+	{
+		const farm = makeSocketFarm();
+		const { client } = makeClient(farm, { backoffMs: [30, 30], finalizeWaitMs: 80 });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true' }));
+		const t0 = Date.now();
+		await client.pause();
+		report.check('没等到 <fin>：约 finalizeWaitMs 后放行', Date.now() - t0 >= 70 && Date.now() - t0 < 400, `${Date.now() - t0} ms`);
+		client.resume();
+		const s1 = await until(() => farm.created[1], 1000);
+		s1.doClose(1006, 'refused'); // 新流没开成 → 进重连
+		await until(() => client.state === 'reconnecting', 500);
+		await client.pause();
+		const n = farm.created.length;
+		await sleep(150);
+		report.check('重连中暂停：不再排重连', farm.created.length === n && client.state === 'paused', `${n}→${farm.created.length} ${client.state}`);
+		client.close();
+	}
+
 	return report.finish();
 }
 

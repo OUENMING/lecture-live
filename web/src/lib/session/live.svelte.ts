@@ -122,6 +122,8 @@ export class LiveSession {
 	step = $state.raw<'core' | 'asr' | 'mic' | ''>('core');
 	/** 麦克风电平 0..1（每帧更新，给界面画电平条 / 静音提示） */
 	level = $state.raw(0);
+	/** 上课页电平条用的分段电平（音源没有就 null，电平条退回只用 level） */
+	levels = $state.raw<readonly number[] | null>(null);
 	/**
 	 * 本机机翻兜底的状态（界面据此出按钮）：'' = 没用到；offer = 云端译失败了、本机语言包还没下，
 	 * 等用户点「用本机机翻」（下载必须由点击触发）；downloading = 点了在下；on = 在用；off = 用不了。
@@ -300,6 +302,7 @@ export class LiveSession {
 		this.#asr?.send(f.pcm);
 		this.#deps.core.tick(f.seq);
 		this.level = this.#deps.audio.level;
+		this.levels = this.#deps.audio.levels ?? null;
 		if (this.level >= LOUD_LEVEL) this.#silentFrames = 0;
 		else this.#silentFrames += 1;
 		this.#settle();

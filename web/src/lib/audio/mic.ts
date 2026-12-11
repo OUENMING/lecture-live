@@ -59,6 +59,24 @@ export function frameLevel(pcm: ArrayBuffer): number {
 	return Math.min(1, Math.sqrt(acc / s.length));
 }
 
+/** 上课页电平条有几根（ui/meter.ts 的 WEIGHT 也是 5 根） */
+export const METER_BARS = 5;
+
+/** s16le 一帧切成 n 段，各段 RMS（0..1）。帧太短时多出来的段给 0。 */
+export function subLevels(pcm: ArrayBuffer, n: number): number[] {
+	const s = new Int16Array(pcm);
+	const out: number[] = [];
+	const seg = s.length / n;
+	for (let k = 0; k < n; k++) {
+		const a = Math.floor(k * seg);
+		const b = Math.floor((k + 1) * seg);
+		let acc = 0;
+		for (let i = a; i < b; i++) acc += (s[i] / 32768) ** 2;
+		out.push(b > a ? Math.min(1, Math.sqrt(acc / (b - a))) : 0);
+	}
+	return out;
+}
+
 interface WorkletMessage {
 	type?: string;
 	data?: ArrayBuffer;
@@ -77,6 +95,7 @@ export function createMicSource(opts: MicOptions = {}): AudioSource {
 		(() => new AudioContext()); /* lint-ignore: 只有浏览器里有 AudioContext */
 
 	let level = 0;
+	let levels: number[] | null = null;
 	let seq = 0;
 	let onFrame: ((f: AudioFrame) => void) | null = null;
 	let ready = false;
@@ -96,6 +115,7 @@ export function createMicSource(opts: MicOptions = {}): AudioSource {
 		if (msg.type !== 'frame' || !msg.data || !ready) return;
 		const pcm = msg.data;
 		level = frameLevel(pcm);
+		levels = subLevels(pcm, METER_BARS);
 		onFrame?.({ pcm, seq: seq++ });
 	}
 
@@ -226,6 +246,7 @@ export function createMicSource(opts: MicOptions = {}): AudioSource {
 		source = null;
 		onFrame = null;
 		level = 0;
+		levels = null;
 		seq = 0;
 		ready = false;
 	}
@@ -235,6 +256,9 @@ export function createMicSource(opts: MicOptions = {}): AudioSource {
 		stop,
 		get level() {
 			return level;
+		},
+		get levels() {
+			return levels;
 		},
 		get stream() {
 			return stream;

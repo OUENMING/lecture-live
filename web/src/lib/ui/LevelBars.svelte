@@ -1,38 +1,40 @@
 <script lang="ts">
 	// 麦克风电平条：只跟真实声音动（DESIGN.md「签名」）。没有麦克风（示例回放）就平躺着，不假装在听。
-	// level 是 lib/audio 的 RMS（0..1，100 ms 一帧），按分贝映射：-54 dB 以下算没声音，-12 dB 顶满。
-	let { level = null }: { level?: number | null } = $props();
+	// 算法在 meter.ts（2026-12-11「A · 中线电平条」）：从中线上下长、每根吃这一帧里不同的 20 ms、
+	// 参考电平跟着这节课的响度走、快升慢落。levels 是 lib/audio 的分段 RMS（100 ms 一帧切 5 段）。
+	// 旧调用只给 level 时，5 根都用它（行为退回整排同步，但映射照新的）。
+	import { createMeter, WEIGHT } from './meter';
 
-	const WEIGHT = [0.55, 0.85, 1, 0.7, 0.45];
-	const v = $derived.by(() => {
-		if (level == null || level <= 0) return 0;
-		const db = 20 * Math.log10(level);
-		return Math.max(0, Math.min(1, (db + 54) / 42));
+	let { level = null, levels = null }: { level?: number | null; levels?: readonly number[] | null } = $props();
+
+	const meter = createMeter();
+	const hs = $derived.by(() => {
+		if (level == null && levels == null) return meter.step(null);
+		return meter.step(levels ?? WEIGHT.map(() => level ?? 0));
 	});
 </script>
 
-<span class="bars" class:off={level == null} aria-hidden="true">
-	{#each WEIGHT as w, i (i)}
-		<!-- 没麦克风：静止的轮廓（像个图标，不跳）；有麦克风：按真实电平 -->
-		<i style:--h={level == null ? w * 0.7 : Math.max(0.28, Math.min(1, v * w * 1.15))}></i>
+<span class="bars" class:off={level == null && levels == null} aria-hidden="true">
+	{#each hs as h, i (i)}
+		<i style:--h={h}></i>
 	{/each}
 </span>
 
 <style>
 	.bars {
 		display: inline-flex;
-		align-items: flex-end;
+		align-items: center;
 		gap: 2px;
-		height: 16px;
+		height: 18px;
 	}
 	i {
 		width: 3px;
 		height: 100%;
-		border-radius: 1px;
+		border-radius: 3px;
 		background: currentColor;
 		transform: scaleY(var(--h));
-		transform-origin: bottom;
-		transition: transform 100ms linear;
+		transform-origin: 50% 50%;
+		transition: transform 160ms ease-out;
 	}
 	.off i {
 		opacity: 0.45;

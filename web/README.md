@@ -23,7 +23,7 @@ npx wrangler dev   # 本地按静态 Worker 跑 build/
 
 | 目录 | 管什么 | 对外接口 |
 |---|---|---|
-| `lib/audio/` | 麦克风、worklet 重采样、电平；设备清单 / 插拔通知，上课中途换设备只换流不重连 | `AudioSource.start(onFrame)`、`level`、可选 `switchDevice(deviceId)` / `onDeviceLost(cb)`；`listMics()`、`onDevicesChanged(cb)` |
+| `lib/audio/` | 麦克风、worklet 重采样、电平；设备清单 / 插拔通知，上课中途换设备只换流不重连 | `AudioSource.start(onFrame)`、`level`、可选 `levels`（一帧切 5 段，给电平条）、可选 `switchDevice(deviceId)` / `onDeviceLost(cb)`；`listMics()`、`onDevicesChanged(cb)` |
 | `lib/live/` | 上课页唯一的真链路装配：先领一把 Soniox key（同时查码/额度、拿 ws_url）→ 麦克风 + Soniox + Pyodide 核心 + 翻译 + IndexedDB 落盘（一句译完才写，下课补写）；术语表进 Soniox context 与翻译 user 段；防睡 / 后台标签页记录（`wake.ts`）；忘关网页的自动下课判据（`autoend.ts`，纯状态机，靠已有的音频帧喂） | `connectLive(course)` → `{ session, store, session_id, end() }`；`holdWakeLock()` → `{ active, release() }`、`watchHidden(cb)`；`createAutoEnd({ now, quietWarnS, hiddenQuietWarnS, noSpeechWarnS, countdownS, quotaWarnS })` → `{ tick({ text, hidden, quotaLeftS }), cancel(), state }` |
 | `lib/asr/` | Soniox 连接、重连、临时 key | `send(pcm)`、`onMessage(raw)`、`state` |
 | `lib/core/` | 实时核心（Pyodide Worker）；Pyodide 本体同源优先（`static/vendor/`，`npm run vendor` 下）、jsDelivr 兜底 | `feed(raw)`、`tick(seq)` → `onView(ViewState)`；装载面 `PYODIDE_VERSION` / `PYODIDE_CDN` / `PYODIDE_VENDOR` / `originBase()` / `importPyodide()` |

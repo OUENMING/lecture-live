@@ -564,7 +564,7 @@
 
 			<div class="bar dock" role="toolbar" aria-label="上课控制">
 				<span class={['meter', { warn: !status.ok }]} title={status.text}>
-					<LevelBars level={phase === 'live' && sess ? sess.level : null} />
+					<LevelBars level={phase === 'live' && sess ? sess.level : null} levels={phase === 'live' && sess ? sess.levels : null} />
 					{#if !status.ok}<span class="status">{status.text}</span>{/if}
 					<span class="clock">{clock}</span>
 					<span class="sr" role="status">{status.text}</span>

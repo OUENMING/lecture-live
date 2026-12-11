@@ -15,6 +15,8 @@ export interface AudioSource {
 	stop(): void;
 	/** 0..1 电平，给「6 秒没声音提示检查麦克风」用（E1） */
 	readonly level: number;
+	/** 这一帧切 5 段的各段电平（0..1），只给上课页电平条用（ui/meter.ts）。可选 —— 磁带源没有。 */
+	readonly levels?: readonly number[] | null;
 	/** 正在采的流（课堂录音克隆它；换麦后会变成新流）。可选 —— 磁带源没有。 */
 	readonly stream?: MediaStream | null;
 	/**

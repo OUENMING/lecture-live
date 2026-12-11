@@ -34,6 +34,7 @@ export class DemoPlayer {
 	#keep: number;
 	/** 只给设计稿对照用（上课页 `?demo=1&lag=900`）：定稿先挂草稿译文当占位（pending），lag 毫秒后才换成定稿译文 —— 照真课的样子 */
 	lag = 0;
+	#pairs: [string, string][] = [];
 	#from: number;
 	#to: number;
 
@@ -98,12 +99,18 @@ export class DemoPlayer {
 	#apply(ev: Ev): void {
 		this.pos = ev[0];
 		if (ev[1] === 'd') this.draftEn = ev[2];
-		else if (ev[1] === 'dz') this.draftZh = ev[2];
+		else if (ev[1] === 'dz') {
+			this.draftZh = ev[2];
+			if (this.draftEn) this.#pairs = [...this.#pairs.slice(-11), [this.draftEn, ev[2]]];
+		}
 		else {
 			const id = this.#next++;
 			const zh = ev[3] ?? '';
-			const lagged = this.lag > 0 && !!this.draftZh;
-			this.rows = [...this.rows.slice(-(this.#keep - 1)), { id, en: ev[2], zh: lagged ? this.draftZh : zh, t: ev[0] - this.#from, ...(lagged ? { pending: true } : {}) }];
+			// 占位用「这一句」的草稿译文：草稿可能已经切到下一句了，按英文开头找回这一句最后那版（真课里占位也是按句存的）
+			const head = (s: string) => s.trim().toLowerCase().slice(0, 12);
+			const ph = this.#pairs.findLast(([en]) => head(en) === head(ev[2]))?.[1] ?? '';
+			const lagged = this.lag > 0 && !!ph;
+			this.rows = [...this.rows.slice(-(this.#keep - 1)), { id, en: ev[2], zh: lagged ? ph : zh, t: ev[0] - this.#from, ...(lagged ? { pending: true } : {}) }];
 			this.draftEn = '';
 			this.draftZh = '';
 			if (lagged)

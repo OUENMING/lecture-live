@@ -43,3 +43,14 @@ export function growRuns(prev: string, text: string): Run[] {
 	if (tail) out.push({ text: tail, kind: 'same' });
 	return out;
 }
+
+/**
+ * 整句几乎换了一遍（没变的字不到一半）：不按词淡入，整句交叉淡变 —— 旧句盖在上面淡出、新句同时淡入。
+ * 按词淡入时变化段从透明起步，一大段一起起步看着就是「先清空、再打出来」（2026-12-11 Owen）。
+ * 典型：定稿译文顶掉草稿译文（首页示例回放里两者字面相似度中位 0.22，七成 < 0.5）。
+ */
+export function isRewrite(prev: string, text: string, runs: Run[]): boolean {
+	if (!prev || !text || text.startsWith(prev)) return false;
+	const same = runs.reduce((n, r) => n + (r.kind === 'same' ? r.text.length : 0), 0);
+	return same < 0.5 * Math.max(prev.length, text.length);
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { growRuns, tokens } from '../../src/lib/ui/grow.ts';
+import { growRuns, tokens, isRewrite } from '../../src/lib/ui/grow.ts';
 
 const show = (prev: string, text: string) => growRuns(prev, text).map((r) => `${r.kind}:${r.text}`);
 
@@ -45,4 +45,12 @@ test('不变量：拼回去逐字等于新串，变化段至多一段', () => {
 		assert.equal(r.map((x) => x.text).join(''), n);
 		assert.ok(r.filter((x) => x.kind === 'changed').length <= 1);
 	}
+});
+
+test('isRewrite：定稿译文整句顶掉草稿译文 → 整句交叉淡变；只改一两个词 / 往后长 → 不算', () => {
+	const r = (a: string, b: string) => isRewrite(a, b, growRuns(a, b));
+	assert.equal(r('那这个答案是不同的', '那么这个答案会有所不同吗？'), true);
+	assert.equal(r('We are running different code', 'Are we running different code'), false);
+	assert.equal(r('我们是否', '我们是否在运行'), false);
+	assert.equal(r('', '新的一句'), false);
 });

@@ -54,10 +54,13 @@
 	// 草稿一空就收 → 整列掉一行、0.3 s 后定稿来了再滑上去，每句一次上下弹（2026-12-11 Owen「太跳跃」）。
 	// 空档里把上一版定住，定稿一到就让位（同一格原地换成定稿行）。
 	const bridgeHold = createDraftHold();
-	/** 最后一版上屏的草稿：定稿行接手时从它长过来（Grow from），只淡变了的词，不整句换 */
+	/** 最新定稿行接手时屏上原来的字（上一句或最后一版草稿）：定稿行从它长过来（Grow from），不整句换 */
 	let handoff = $state.raw({ en: '', zh: '' });
 	let heldEn = $state('');
 	let heldZh = $state('');
+	/** 上一句：草稿先走了、定稿还在路上（见 draft-hold.ts）—— 留在草稿行上面，定稿到了原地换掉 */
+	let orphan = $state.raw<{ en: string; zh: string } | null>(null);
+	let draftSeq = $state(0);
 	let bridgeTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect.pre(() => {
 		const en = liveEn;
@@ -67,7 +70,9 @@
 			const r = bridgeHold.step(e, z, count, performance.now());
 			heldEn = r.en;
 			heldZh = r.zh;
-			if (r.en) handoff = { en: r.en, zh: r.zh };
+			orphan = r.prev;
+			draftSeq = r.seq;
+			handoff = r.handoff;
 			clearTimeout(bridgeTimer);
 			if (r.wake !== null) bridgeTimer = setTimeout(() => run(e, z, count), r.wake - performance.now());
 		};
@@ -75,6 +80,7 @@
 		return () => clearTimeout(bridgeTimer);
 	});
 	const draftEn = $derived(bridge ? heldEn : liveEn);
+	const prevLine = $derived(bridge ? orphan : null);
 	const shownDraftZh = $derived(bridge ? heldZh : draftZh);
 
 	// 读屏只念最新定稿；Tab 只停一句（最新那句），上下方向键在句子之间走，不用按几百次 Tab 才到侧栏
@@ -291,7 +297,7 @@
 					class:mt={row.mt && !!row.zh}
 					class:markable={!!onmark}
 					data-id={row.id}
-					style:--age={Math.min(AGE_MAX, shown.length - 1 - i + (showDraft ? 1 : 0))}
+					style:--age={Math.min(AGE_MAX, shown.length - 1 - i + (showDraft ? 1 : 0) + (prevLine ? 1 : 0))}
 					role={onmark ? 'button' : undefined}
 					tabindex={onmark ? (i === shown.length - 1 ? 0 : -1) : undefined}
 					aria-pressed={onmark ? marked.has(row.id) : undefined}
@@ -301,16 +307,26 @@
 				>
 					<!-- 说话人：主讲不标，别人在这一行最上面那行字的行首挂「说话人 B」（桌面 transcript_view 同口径）；
 					     两行各放一份，只显示看得见的那行里的（双语 / 只英 → 英文行，只中 → 中文行） -->
-					<p class="en" lang="en">{#if row.spk}<span class="spk" lang="zh-CN">说话人 {row.spk}</span>{/if}{#if focus && i === shown.length - 1}<Grow from={handoff.en} text={row.en} />{:else}{row.en}{/if}</p>
+					<p class="en" lang="en">{#if row.spk}<span class="spk" lang="zh-CN">说话人 {row.spk}</span>{/if}{#if focus && i >= shown.length - 2}<Grow from={i === shown.length - 1 ? handoff.en : row.en} text={row.en} />{:else}{row.en}{/if}</p>
 					<!-- 英文顶替中文只给「翻译失败」的句子；还在译的留空行（高度已预留），不闪英文 -->
-					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{#if row.mt && row.zh}<span class="spk mt-tag" title="云端翻译这句没译出来，这是机器翻译，可能不准">机翻</span>{/if}{#if focus && i === shown.length - 1}<Grow from={handoff.zh} text={row.zh || (row.pending ? '' : row.en)} />{:else}{row.zh || (row.pending ? '' : row.en)}{/if}</p>
+					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{#if row.mt && row.zh}<span class="spk mt-tag" title="云端翻译这句没译出来，这是机器翻译，可能不准">机翻</span>{/if}{#if focus && i >= shown.length - 2}<Grow from={i === shown.length - 1 ? handoff.zh : row.zh || (row.pending ? '' : row.en)} text={row.zh || (row.pending ? '' : row.en)} />{:else}{row.zh || (row.pending ? '' : row.en)}{/if}</p>
 				</div>
 			{/each}
-			{#if showDraft}
-				<div class="row draft">
-					<p class="en" lang="en"><Grow text={draftEn} /></p>
-					<p class="zh" lang="zh-CN"><Grow text={shownDraftZh} /></p>
+			{#if prevLine}
+				<!-- 上一句的定稿还在路上：先按「还在定」的样子留在原位，定稿行到了在同一格接手 -->
+				<div class="row pending orphan" style:--age={showDraft ? 1 : 0}>
+					<p class="en" lang="en">{prevLine.en}</p>
+					<p class="zh" lang="zh-CN">{prevLine.zh}</p>
 				</div>
+			{/if}
+			{#if showDraft}
+				<!-- 每来一句定稿，草稿行换一个新的：不然新一句的草稿会从上一句的字「改」过来（旧句的字在草稿行上闪一下，跟刚定稿的那行重复） -->
+				{#key `${latest?.id}:${draftSeq}`}
+					<div class="row draft">
+						<p class="en" lang="en"><Grow text={draftEn} /></p>
+						<p class="zh" lang="zh-CN"><Grow text={shownDraftZh} /></p>
+					</div>
+				{/key}
 			{/if}
 			</div>
 		</div>
@@ -454,6 +470,10 @@
 		/* 没定的字只比定稿暗一点（原来是 --draft-zh 灰、细体，比上一句还暗） */
 		color: color-mix(in oklch, var(--on-glass) 80%, transparent);
 		font-weight: 500;
+	}
+	.focus .row p {
+		/* Grow 整句重写时旧句的定位参照 */
+		position: relative;
 	}
 	/* 定稿行接手（新挂上的最后一行）：从草稿的亮度和字色起步、过渡到定稿，不一下变亮 */
 	@starting-style {

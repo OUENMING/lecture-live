@@ -54,6 +54,8 @@
 	// 草稿一空就收 → 整列掉一行、0.3 s 后定稿来了再滑上去，每句一次上下弹（2026-12-11 Owen「太跳跃」）。
 	// 空档里把上一版定住，定稿一到就让位（同一格原地换成定稿行）。
 	const bridgeHold = createDraftHold();
+	/** 最后一版上屏的草稿：定稿行接手时从它长过来（Grow from），只淡变了的词，不整句换 */
+	let handoff = $state.raw({ en: '', zh: '' });
 	let heldEn = $state('');
 	let heldZh = $state('');
 	let bridgeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -65,6 +67,7 @@
 			const r = bridgeHold.step(e, z, count, performance.now());
 			heldEn = r.en;
 			heldZh = r.zh;
+			if (r.en) handoff = { en: r.en, zh: r.zh };
 			clearTimeout(bridgeTimer);
 			if (r.wake !== null) bridgeTimer = setTimeout(() => run(e, z, count), r.wake - performance.now());
 		};
@@ -124,26 +127,22 @@
 		if (following) limit = WINDOW;
 		following = false;
 	}
-	let heldId = $state<number | null>(null);
-	let heldSeen = -1;
+	// 「还在挡」同步算出来（2026-12-11）：原来在 $effect 里置位，比 DOM 更新晚一步 —— 新定稿行先按
+	// 「下一句草稿在」排一帧（--age=1，0.7），再亮回 1，最新一句定稿那一下一暗一亮。现在只有「到点放行」走计时器。
+	let releasedId = $state<number | null>(null);
+	let holdSeen = -1;
 	let holdTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
 		const l = rows.at(-1);
-		if (!l?.pending) {
-			heldId = null;
-			return;
-		}
-		if (l.id === heldSeen) return;
-		heldSeen = l.id;
-		heldId = l.id;
+		if (!l?.pending || l.id === holdSeen) return;
+		holdSeen = l.id;
 		clearTimeout(holdTimer);
-		holdTimer = setTimeout(() => {
-			if (heldId === l.id) heldId = null;
-		}, HOLD_MS);
+		holdTimer = setTimeout(() => (releasedId = l.id), HOLD_MS);
 	});
-	const holding = $derived(heldId !== null && latest?.id === heldId && !!latest?.pending);
+	const holding = $derived(!!latest?.pending && latest.id !== releasedId);
 	/** 草稿行在不在：没英文（只剩上一句的中文）/ 上一句还没译完 → 不占行，最新那句贴底 */
-	const showDraft = $derived(!!draftEn && !holding);
+	// 焦点模式不挡：焦点本来就在正在说的那句，挡了它会「正说着的那行先没了、上一句译完再冒出来」（12-11 逐帧看到）
+	const showDraft = $derived(!!draftEn && (focus || !holding));
 
 	/** 跳到某一句（侧栏里点标记 / 时间轴用） */
 	export async function jumpTo(id: number) {
@@ -178,46 +177,57 @@
 		return (vp?.ownerDocument?.defaultView ?? window) as Window & typeof globalThis;
 	}
 
-	// 兜底：每次字幕变了都在 DOM 更新后贴底一次，不靠 ResizeObserver 有没有派发（小窗 / 后台都成立）
+	let anchor: HTMLElement | null = null;
+	let anchorDist = 0;
+	let mounted = false;
+	const dist = (el: HTMLElement) => track.offsetHeight - el.offsetTop;
+	function pickAnchor() {
+		const rowsEls = track.querySelectorAll<HTMLElement>('.row[data-id]');
+		anchor = rowsEls[rowsEls.length - 1] ?? null;
+		anchorDist = anchor ? dist(anchor) : 0;
+	}
+	/**
+	 * 量锚、贴底、FLIP。两处调：DOM 一更新就同步调一次（下面的 $effect，和这一帧的绘制同拍），
+	 * ResizeObserver 再兜字号 / 窗口变了这类不经过字幕数据的变化。量过一次锚就归位，第二次调 d = 0、什么都不做。
+	 * 原来只靠 ResizeObserver（2026-12-11 逐帧量）：草稿行一收一加同一帧、列高不变时它根本不派发，整列硬跳 100+ px。
+	 */
+	function reflow() {
+		if (!mounted) return;
+		if (!following) {
+			pickAnchor();
+			return;
+		}
+		const win = winOf();
+		const d = anchor && anchor.isConnected ? dist(anchor) - anchorDist : 0;
+		vp.scrollTop = vp.scrollHeight;
+		pickAnchor();
+		if (!d || win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+		// 还在滑的话，从此刻的位置接着滑，不会顿一下
+		const now = new win.DOMMatrixReadOnly(win.getComputedStyle(track).transform).m42;
+		track.style.transition = 'none';
+		track.style.transform = `translate3d(0, ${now + d}px, 0)`;
+		void track.offsetHeight;
+		track.style.transition = `transform ${DUR}ms var(--ease)`;
+		track.style.transform = 'translate3d(0, 0, 0)';
+	}
+
+	// 每次字幕变了都在 DOM 更新后同步走一遍（也是贴底兜底：小窗 / 后台 ResizeObserver 不派发时照样成立）
 	$effect(() => {
-		void rows.length;
+		void shown;
 		void rows.at(-1)?.zh;
 		void draftEn;
-		void draftZh;
-		if (following && vp) vp.scrollTop = vp.scrollHeight;
+		void shownDraftZh;
+		void showDraft;
+		if (vp) reflow();
 	});
 
 	onMount(() => {
 		const win = winOf();
-		const reduce = win.matchMedia('(prefers-reduced-motion: reduce)').matches;
-		let anchor: HTMLElement | null = null;
-		let anchorDist = 0;
-		const dist = (el: HTMLElement) => track.offsetHeight - el.offsetTop;
-		const pickAnchor = () => {
-			const rowsEls = track.querySelectorAll<HTMLElement>('.row[data-id]');
-			anchor = rowsEls[rowsEls.length - 1] ?? null;
-			anchorDist = anchor ? dist(anchor) : 0;
-		};
+		mounted = true;
 		pickAnchor();
 		vp.scrollTop = vp.scrollHeight;
 
-		const ro = new win.ResizeObserver(() => {
-			if (!following) {
-				pickAnchor();
-				return;
-			}
-			const d = anchor && anchor.isConnected ? dist(anchor) - anchorDist : 0;
-			vp.scrollTop = vp.scrollHeight;
-			pickAnchor();
-			if (!d || reduce) return;
-			// 还在滑的话，从此刻的位置接着滑，不会顿一下
-			const now = new win.DOMMatrixReadOnly(win.getComputedStyle(track).transform).m42;
-			track.style.transition = 'none';
-			track.style.transform = `translate3d(0, ${now + d}px, 0)`;
-			void track.offsetHeight;
-			track.style.transition = `transform ${DUR}ms var(--ease)`;
-			track.style.transform = 'translate3d(0, 0, 0)';
-		});
+		const ro = new win.ResizeObserver(() => reflow());
 		ro.observe(track);
 		return () => {
 			ro.disconnect();
@@ -291,9 +301,9 @@
 				>
 					<!-- 说话人：主讲不标，别人在这一行最上面那行字的行首挂「说话人 B」（桌面 transcript_view 同口径）；
 					     两行各放一份，只显示看得见的那行里的（双语 / 只英 → 英文行，只中 → 中文行） -->
-					<p class="en" lang="en">{#if row.spk}<span class="spk" lang="zh-CN">说话人 {row.spk}</span>{/if}{#if focus && i === shown.length - 1}<Grow quiet text={row.en} />{:else}{row.en}{/if}</p>
+					<p class="en" lang="en">{#if row.spk}<span class="spk" lang="zh-CN">说话人 {row.spk}</span>{/if}{#if focus && i === shown.length - 1}<Grow from={handoff.en} text={row.en} />{:else}{row.en}{/if}</p>
 					<!-- 英文顶替中文只给「翻译失败」的句子；还在译的留空行（高度已预留），不闪英文 -->
-					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{#if row.mt && row.zh}<span class="spk mt-tag" title="云端翻译这句没译出来，这是机器翻译，可能不准">机翻</span>{/if}{#if focus && i === shown.length - 1}<Grow quiet text={row.zh || (row.pending ? '' : row.en)} />{:else}{row.zh || (row.pending ? '' : row.en)}{/if}</p>
+					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{#if row.mt && row.zh}<span class="spk mt-tag" title="云端翻译这句没译出来，这是机器翻译，可能不准">机翻</span>{/if}{#if focus && i === shown.length - 1}<Grow from={handoff.zh} text={row.zh || (row.pending ? '' : row.en)} />{:else}{row.zh || (row.pending ? '' : row.en)}{/if}</p>
 				</div>
 			{/each}
 			{#if showDraft}
@@ -444,6 +454,16 @@
 		/* 没定的字只比定稿暗一点（原来是 --draft-zh 灰、细体，比上一句还暗） */
 		color: color-mix(in oklch, var(--on-glass) 80%, transparent);
 		font-weight: 500;
+	}
+	/* 定稿行接手（新挂上的最后一行）：从草稿的亮度和字色起步、过渡到定稿，不一下变亮 */
+	@starting-style {
+		/* 新一句的草稿行：边随整列上滑边淡入，不是一下冒出来 */
+		.focus .row.draft {
+			opacity: 0;
+		}
+		.focus .row:last-child .zh {
+			color: color-mix(in oklch, var(--on-glass) 80%, transparent);
+		}
 	}
 	.focus.reviewing .row {
 		opacity: 0.86;

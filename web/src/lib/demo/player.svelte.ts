@@ -32,6 +32,8 @@ export class DemoPlayer {
 	#t0 = 0;
 	#next = 1;
 	#keep: number;
+	/** 只给设计稿对照用（上课页 `?demo=1&lag=900`）：定稿先挂草稿译文当占位（pending），lag 毫秒后才换成定稿译文 —— 照真课的样子 */
+	lag = 0;
 	#from: number;
 	#to: number;
 
@@ -98,9 +100,16 @@ export class DemoPlayer {
 		if (ev[1] === 'd') this.draftEn = ev[2];
 		else if (ev[1] === 'dz') this.draftZh = ev[2];
 		else {
-			this.rows = [...this.rows.slice(-(this.#keep - 1)), { id: this.#next++, en: ev[2], zh: ev[3] ?? '', t: ev[0] - this.#from }];
+			const id = this.#next++;
+			const zh = ev[3] ?? '';
+			const lagged = this.lag > 0 && !!this.draftZh;
+			this.rows = [...this.rows.slice(-(this.#keep - 1)), { id, en: ev[2], zh: lagged ? this.draftZh : zh, t: ev[0] - this.#from, ...(lagged ? { pending: true } : {}) }];
 			this.draftEn = '';
 			this.draftZh = '';
+			if (lagged)
+				setTimeout(() => {
+					this.rows = this.rows.map((r) => (r.id === id ? { ...r, zh, pending: false } : r));
+				}, this.lag);
 		}
 	}
 }

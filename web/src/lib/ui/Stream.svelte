@@ -22,6 +22,7 @@
 		onmark,
 		reviewable = false,
 		announce = false,
+		focus = false,
 		following = $bindable(true)
 	}: {
 		rows: CapRow[];
@@ -33,6 +34,12 @@
 		reviewable?: boolean;
 		/** 读屏：把最新一句定稿念出来（上课页开，门面 / 小窗不开） */
 		announce?: boolean;
+		/**
+		 * 焦点跟着正在说的那句（2026-12-11 试验，上课页 `?cap=focus`）：草稿 / 还在译的那句不再是灰的，
+		 * 只比定稿暗一点点；它一出现，上一句立刻退一档。最新一句原地换字（草稿 → 定稿只淡变了的词），不整句重排。
+		 * 原来的问题：最亮的是刚定稿的上一句，眼睛被它吸住，新的一句定稿往上一推焦点就跳（Owen 12-11）。
+		 */
+		focus?: boolean;
 		following?: boolean;
 	} = $props();
 
@@ -221,7 +228,7 @@
 	}
 </script>
 
-<div class="wrap" data-mode={mode} class:reviewing={!following}>
+<div class="wrap" data-mode={mode} class:reviewing={!following} class:focus>
 	<div
 		class="viewport"
 		role="log"
@@ -258,9 +265,9 @@
 				>
 					<!-- 说话人：主讲不标，别人在这一行最上面那行字的行首挂「说话人 B」（桌面 transcript_view 同口径）；
 					     两行各放一份，只显示看得见的那行里的（双语 / 只英 → 英文行，只中 → 中文行） -->
-					<p class="en" lang="en">{#if row.spk}<span class="spk" lang="zh-CN">说话人 {row.spk}</span>{/if}{row.en}</p>
+					<p class="en" lang="en">{#if row.spk}<span class="spk" lang="zh-CN">说话人 {row.spk}</span>{/if}{#if focus && i === shown.length - 1}<Grow quiet text={row.en} />{:else}{row.en}{/if}</p>
 					<!-- 英文顶替中文只给「翻译失败」的句子；还在译的留空行（高度已预留），不闪英文 -->
-					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{#if row.mt && row.zh}<span class="spk mt-tag" title="云端翻译这句没译出来，这是机器翻译，可能不准">机翻</span>{/if}{row.zh || (row.pending ? '' : row.en)}</p>
+					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{#if row.mt && row.zh}<span class="spk mt-tag" title="云端翻译这句没译出来，这是机器翻译，可能不准">机翻</span>{/if}{#if focus && i === shown.length - 1}<Grow quiet text={row.zh || (row.pending ? '' : row.en)} />{:else}{row.zh || (row.pending ? '' : row.en)}{/if}</p>
 				</div>
 			{/each}
 			{#if showDraft}
@@ -398,6 +405,23 @@
 		font-weight: 400;
 	}
 	/* 占位只换颜色、不换字重：字重一变宽度就变，换行跟着变，行高又跳 */
+	/* ── 焦点跟着正在说的那句（focus）── */
+	.focus .row {
+		/* 上一句退得更快：草稿 / 还在译的那句一出现，上一句就从 1 → 0.7（原来 0.78），往上照旧到底 */
+		opacity: max(var(--age-floor, 0.5), calc(1 - var(--age) * 0.3));
+	}
+	.focus .draft {
+		opacity: 1;
+	}
+	.focus .draft .zh,
+	.focus .pending .zh {
+		/* 没定的字只比定稿暗一点（原来是 --draft-zh 灰、细体，比上一句还暗） */
+		color: color-mix(in oklch, var(--on-glass) 80%, transparent);
+		font-weight: 500;
+	}
+	.focus.reviewing .row {
+		opacity: 0.86;
+	}
 	.pending .zh {
 		color: var(--draft-zh);
 	}

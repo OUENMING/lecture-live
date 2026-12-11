@@ -41,6 +41,8 @@
 	import { TimedNote } from '#lib/class/timed-note.svelte.ts';
 
 	// 课名可以不填（Owen 2026-11-19）：空串照样开课，界面上显示「未命名的课」，下课在课后页起名
+	// 字幕焦点试验（12-11）：`?cap=focus` 打开，`?demo=1&lag=900` 让示例回放照真课那样定稿译文晚到
+	const capFocus = $derived(page.url.searchParams.get('cap') === 'focus');
 	const courseRaw = $derived((page.url.searchParams.get('course') ?? '').trim());
 	const course = $derived(courseRaw || '未命名的课');
 	const phase = $derived<Phase>(
@@ -399,8 +401,10 @@
 
 	onMount(() => {
 		prefs.load(innerWidth);
-		if (phase === 'demo') startDemo(9);
-		else demo.pause();
+		if (phase === 'demo') {
+			demo.lag = Number(page.url.searchParams.get('lag')) || 0;
+			startDemo(9);
+		} else demo.pause();
 		let gone = false;
 		let unFrame = () => {};
 		// 上课期间别让屏幕睡（桌面版 power.py 的网页对应物；挡不住合盖）
@@ -724,6 +728,7 @@
 				onmark={toggleMark}
 				reviewable
 				announce={phase === 'live'}
+				focus={capFocus}
 			/>
 		{:else}
 			<div class="empty">

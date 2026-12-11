@@ -4,9 +4,11 @@
 	// （分段规则见 lib/ui/grow.ts；2026-12-09 照桌面 text_diff 改，原来是从改动处往后整段重新模糊）。
 	import { growRuns } from './grow.ts';
 
-	let { text }: { text: string } = $props();
+	// quiet：挂上那一刻已经显示的字不再浮出（草稿行原地变成定稿行时，字是从上一个元素接过来的，不该再闪一遍）
+	let { text, quiet = false }: { text: string; quiet?: boolean } = $props();
 
-	let prev = '';
+	// svelte-ignore state_referenced_locally -- 只取挂上时的初值
+	let prev = quiet ? text : '';
 	const runs = $derived.by(() => {
 		const r = growRuns(prev, text);
 		prev = text;

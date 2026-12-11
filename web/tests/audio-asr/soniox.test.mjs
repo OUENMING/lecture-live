@@ -682,6 +682,29 @@ export async function run(report = makeReport()) {
 		client.close();
 	}
 
+	/* ── 14c（OCR 12-11）：收口等 <fin> 时旧连接报错 → 不翻回重连；收口中点继续 → 等旧流关了再开新流，且不补发暂停前的音频 ── */
+	{
+		const farm = makeSocketFarm();
+		const { client } = makeClient(farm, { backoffMs: [30, 30], finalizeWaitMs: 120 });
+		const s0 = await until(() => farm.created[0], 500);
+		s0.doOpen();
+		s0.doMessage(JSON.stringify({ type: 'reconnect', reconnect_token: 'tok1', reconnect_url: 'wss://example.test/rt?reconnect=true' }));
+		client.send(new ArrayBuffer(3200)); // 暂停前没确认的音频
+		const p = client.pause();
+		s0.onerror?.({ type: 'error' }); // 浏览器先 error 再 close
+		s0.doClose(1006, 'boom');
+		client.resume(); // 收口还没完就点继续
+		await sleep(20);
+		report.check('收口中报错：仍是 paused、没开新流', client.state === 'paused' && farm.created.length === 1, `${client.state} n=${farm.created.length}`);
+		await p;
+		const s1 = await until(() => farm.created[1], 1000);
+		s1.doOpen();
+		await sleep(30);
+		const bins = (s1.sent ?? []).filter((x) => typeof x !== 'string').length;
+		report.check('收口完才开新流，且不补发暂停前的音频', !!s1 && bins === 0 && farm.created.length === 2, `bins=${bins} n=${farm.created.length}`);
+		client.close();
+	}
+
 	return report.finish();
 }
 

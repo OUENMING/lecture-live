@@ -167,6 +167,10 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	let openedAt = 0;
 	let lastSendAt = Date.now();
 	let reconnecting = false;
+	/** 每暂停一次 +1：暂停前起的重连循环看到它变了就退出 */
+	let pauseEpoch = 0;
+	/** 正在收口（等 <fin> / 关流）：resume 排在它后面 */
+	let pausing: Promise<void> | null = null;
 	let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
 	let cb: ((raw: string) => void) | null = null;
 
@@ -338,7 +342,8 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	 *  `my`/`ws` 是调用时看到的连接；它们若已不是当前连接就什么都不做（不误杀新连接）。 */
 	function dropConnection(my: number, ws: SocketLike): void {
 		if (my !== gen) return;
-		if (state === 'closed' || state === 'failed') return;
+		// 暂停着（含收口等 <fin> 那 1.5 s）也不排重连：不然暂停被翻回 reconnecting，流接着开、接着计费
+		if (isStopped()) return;
 		gen += 1; // 旧 socket 迟到的 message / close / error 全失效（不会再排一次重连）
 		socket = null;
 		openedAt = 0;
@@ -667,16 +672,19 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	function scheduleReconnect(): void {
 		if (reconnecting || isStopped()) return;
 		reconnecting = true;
+		const epoch = pauseEpoch;
+		/** 暂停过（哪怕已经续上）：这个循环作废，续上那边自己开流 */
+		const stale = () => isStopped() || epoch !== pauseEpoch;
 		void (async () => {
 			try {
 				let resumeTries = 0;
-				while (!isOpen() && !isStopped()) {
+				while (!isOpen() && !stale()) {
 					// 1) 续接阶段
 					if (resumeStillWorth()) {
 						const d = RESUME_RETRY_MS[Math.min(resumeTries, RESUME_RETRY_MS.length - 1)];
 						resumeTries += 1;
 						if (d > 0) await sleep(d);
-						if (isStopped()) return;
+						if (stale()) return;
 						if (!resumeStillWorth()) {
 							// 超窗：凭证作废，落到新开流
 							dropResume();
@@ -702,7 +710,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 					const delay = backoff[attempts];
 					attempts += 1;
 					await sleep(delay);
-					if (isStopped()) return;
+					if (stale()) return;
 					try {
 						await startOnce();
 					} catch {
@@ -710,7 +718,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 					}
 				}
 			} finally {
-				reconnecting = false;
+				if (epoch === pauseEpoch) reconnecting = false;
 			}
 		})();
 	}
@@ -783,7 +791,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 		setState(prev === 'open' ? 'reconnecting' : 'connecting');
 		openedAt = 0;
 		void startOnce().catch(() => {
-			if (state === 'closed') return;
+			if (isStopped()) return;
 			setState('reconnecting');
 			scheduleReconnect();
 		});
@@ -794,9 +802,18 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	 * 流还开着就发 `{"type":"finalize"}`、等 `<fin>`（最多 `finalizeWaitMs`），这段时间的识别消息照常交给 core；
 	 * 然后用 1000 结束这条流（Soniox 语义：流结束 = 停止计费），作废续接凭证、清空待补发音频。
 	 */
-	async function pause(): Promise<void> {
-		if (isStopped()) return;
+	function pause(): Promise<void> {
+		if (isStopped()) return pausing ?? Promise.resolve();
+		pausing = runPause().finally(() => {
+			pausing = null;
+		});
+		return pausing;
+	}
+
+	async function runPause(): Promise<void> {
 		const ws = socket;
+		pauseEpoch += 1;
+		reconnecting = false; // 旧循环看到纪元变了会自己退出；这里放开，续上后要重连能再排
 		const live = state === 'open' && ws !== null && ws.readyState === WS_OPEN && streamLive;
 		setState('paused');
 		stopKeepalive();
@@ -816,7 +833,15 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 				finWaiter = null;
 			}
 		}
-		if (state !== 'paused') return; // 等的时候被 close() 了
+		if (state !== 'paused') {
+			// 等的时候被 close() 了：close 自己会关当前 socket；这条是暂停前捕获的，保险再关一次
+			try {
+				ws?.close(1000);
+			} catch {
+				/* 已经关了 */
+			}
+			return;
+		}
 		gen += 1; // 旧 socket 迟到的消息 / 关闭一律作废
 		socket = null;
 		openedAt = 0;
@@ -832,6 +857,11 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 	}
 
 	function resume(): void {
+		// 收口还没做完：排在它后面（不然新流开起来、旧流没关，暂停前没确认的音频还会被新流补发）
+		if (pausing) {
+			void pausing.then(resume);
+			return;
+		}
 		if (state !== 'paused') return;
 		attempts = 0;
 		// 新流的 0 ms = 续上后第一帧在本课的位置（outbox 已空 → posMs）：暂停那段不占时间轴
@@ -856,7 +886,7 @@ export function createSonioxClient(opts: SonioxOptions): AsrClient {
 
 	// 构造即连；首次失败也算一次退避（与 S2 的 `connect(false)` 不同：S2 由页面按钮触发重连）
 	void startOnce().catch(() => {
-		if (state === 'closed') return;
+		if (isStopped()) return;
 		setState('reconnecting');
 		scheduleReconnect();
 	});

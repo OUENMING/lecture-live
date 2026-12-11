@@ -140,6 +140,7 @@ export class LiveSession {
 	/** 用户点了暂停（界面据此换「继续」按钮；逻辑读 `#paused`） */
 	paused = $state.raw(false);
 	#paused = false;
+	#resuming = false;
 	#seqBase = 0;
 	/** 麦克风起来过（开课走完）：没开成的课不能暂停。普通字段 —— 逻辑别读 $state 那份 */
 	#running = false;
@@ -270,6 +271,8 @@ export class LiveSession {
 	}
 
 	async #runEnd(): Promise<void> {
+		this.#paused = false;
+		this.paused = false;
 		if (this.#ended) return;
 		this.#ended = true;
 		this.playing = false;
@@ -350,24 +353,35 @@ export class LiveSession {
 		this.#settle();
 	}
 
-	/** 续上：新开识别流 → 重开麦克风（权限已给过，不再弹窗）。时间轴接着暂停前走。打不开麦克风落到 error。 */
+	/**
+	 * 续上：先重开麦克风（最容易失败的一步放前面），起来了再新开识别流。时间轴接着暂停前走。
+	 * 麦克风打不开：留在暂停态 + 中文提示，识别流没动 —— 用户允许麦克风后再点「继续」就行，不用重开课。
+	 */
 	async resume(): Promise<void> {
-		if (this.#ended || !this.#paused) return;
+		if (this.#ended || !this.#paused || this.#resuming) return;
 		if (this.#pausing) await this.#pausing;
-		if (this.#ended) return;
-		this.#paused = false;
-		this.paused = false;
-		this.#seqBase = this.#lastSeq + 1;
-		this.#asr?.resume?.();
-		this.#silentFrames = 0;
-		this.#settle();
+		if (this.#ended || this.status === 'error') return;
+		this.#resuming = true;
 		try {
-			await this.#deps.audio.start((f) => this.#onFrame(f));
-		} catch (e) {
-			this.#fail('打不开麦克风：请在地址栏允许使用麦克风，并检查系统里的麦克风权限', e);
-			return;
+			this.#seqBase = this.#lastSeq + 1;
+			try {
+				// 识别流还是 paused：这几十毫秒的帧 send 会丢掉（不补发），换来失败时什么都不用回滚
+				await this.#deps.audio.start((f) => this.#onFrame(f));
+			} catch (e) {
+				const detail = e instanceof Error ? e.message : String(e);
+				this.message = `打不开麦克风：请在地址栏允许使用麦克风，再点「继续」（${detail.slice(0, 200)}）`;
+				return;
+			}
+			if (this.#ended) return;
+			this.message = '';
+			this.#paused = false;
+			this.paused = false;
+			this.#asr?.resume?.();
+			this.#silentFrames = 0;
+			this.#settle();
+		} finally {
+			this.#resuming = false;
 		}
-		this.#settle();
 	}
 
 	// ---- 帧节拍
@@ -742,6 +756,9 @@ export class LiveSession {
 
 	/** 一处收尾：状态、提示、资源都收干净（失败也要把麦关掉，不然权限灯一直亮）。 */
 	#fail(text: string, e?: unknown): void {
+		// 出错是终点：界面别再按「已暂停」画（按钮、电平条都看 paused）
+		this.#paused = false;
+		this.paused = false;
 		const detail = e instanceof Error ? e.message : e === undefined ? '' : String(e);
 		this.message = detail ? `${text}（${detail.slice(0, 200)}）` : text;
 		// ⭐ 2026-11-26：错误态先关 ASR。不关的话连接挂着，唯一保活是 setInterval 驱动的

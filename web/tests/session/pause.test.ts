@@ -80,7 +80,7 @@ function setup() {
 		for (let i = 0; i < n; i++) cb?.({ seq: from + i, pcm: new ArrayBuffer(3200) } as AudioFrame);
 	};
 	const s = new LiveSession({ audio, core, asr, getKey: async () => 'k' });
-	return { s, log, ticks, frames, sent: () => sent, mic: () => micOn, failMic: () => (micFail = true) };
+	return { s, log, ticks, frames, sent: () => sent, mic: () => micOn, failMic: (v = true) => (micFail = v) };
 }
 
 test('暂停：关麦 → 识别收口 → flush 手上半句 → status=paused；暂停中不发音频', async () => {
@@ -104,7 +104,7 @@ test('续上：asr.resume → 重开麦克风 → 帧序号接着往后数 → �
 	t.frames(4); // seq 0..3
 	await t.s.pause();
 	await t.s.resume();
-	assert.deepEqual(t.log.slice(-2), ['asr.resume', 'mic.start']);
+	assert.deepEqual(t.log.slice(-2), ['mic.start', 'asr.resume'], '先起麦，再开流');
 	assert.equal(t.s.paused, false);
 	t.frames(2); // 麦克风重开后又从 0 数
 	assert.deepEqual(t.ticks.slice(-2), [4, 5], '核心看到的序号单调，不倒回 0');
@@ -117,6 +117,7 @@ test('暂停中下课：照常收尾（关识别、状态 ended），不再 flus
 	await t.s.pause();
 	await t.s.end();
 	assert.equal(t.s.status, 'ended');
+	assert.equal(t.s.paused, false, '下课后界面不再按暂停画');
 	assert.ok(t.log.includes('asr.close'));
 	await t.s.resume();
 	assert.equal(t.s.status, 'ended', '下课后点继续不复活');
@@ -141,12 +142,19 @@ test('没开课就点暂停：什么都不做', async () => {
 	assert.notEqual(t.s.status, 'paused');
 });
 
-test('续上时麦克风打不开：落到 error + 中文提示，不抛', async () => {
+test('续上时麦克风打不开：留在暂停态 + 中文提示，识别流不动；允许后再点继续就能续上', async () => {
 	const t = setup();
 	await t.s.start();
 	await t.s.pause();
-	t.failMic();
+	t.failMic(true);
 	await t.s.resume();
-	assert.equal(t.s.status, 'error');
+	assert.equal(t.s.status, 'paused');
+	assert.equal(t.s.paused, true);
 	assert.match(t.s.message, /麦克风/);
+	assert.ok(!t.log.includes('asr.resume'), '麦没起来就不开新流（不领 key、不计费）');
+	t.failMic(false);
+	await t.s.resume();
+	assert.equal(t.s.status, 'listening');
+	assert.equal(t.s.message, '');
+	assert.deepEqual(t.log.slice(-2), ['mic.start', 'asr.resume'], '先起麦，再开流');
 });

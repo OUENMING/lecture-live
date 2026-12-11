@@ -10,6 +10,7 @@
 	import { onMount, tick } from 'svelte';
 	import type { CapRow } from '#lib/demo/player.svelte.ts';
 	import Grow from './Grow.svelte';
+	import { createDraftHold } from './draft-hold.ts';
 	import { isBackchannel, isBackchannelDraft } from '#lib/translate/filler.ts';
 
 	type Mode = 'both' | 'zh' | 'en';
@@ -23,6 +24,7 @@
 		reviewable = false,
 		announce = false,
 		focus = false,
+		bridge = true,
 		following = $bindable(true)
 	}: {
 		rows: CapRow[];
@@ -40,13 +42,37 @@
 		 * 原来的问题：最亮的是刚定稿的上一句，眼睛被它吸住，新的一句定稿往上一推焦点就跳（Owen 12-11）。
 		 */
 		focus?: boolean;
+		/** 草稿清空到定稿到之间的空档不收草稿行（见 draft-hold.ts）；只给对照页关（`?bridge=0`） */
+		bridge?: boolean;
 		following?: boolean;
 	} = $props();
 
 	// 整句只是附和词（"Mm-hm." / "Yeah." / "Okay?"）不上屏：Soniox 会在句间停顿里自己补，老师没说
 	// （2026-12-02，见 lib/translate/filler.ts `isBackchannel`）。只管显示，记录 / 下载 / 笔记照留。
 	const rows = $derived(allRows.filter((r) => !isBackchannel(r.en)));
-	const draftEn = $derived(isBackchannelDraft(rawDraftEn) ? '' : rawDraftEn);
+	const liveEn = $derived(isBackchannelDraft(rawDraftEn) ? '' : rawDraftEn);
+	// 草稿一空就收 → 整列掉一行、0.3 s 后定稿来了再滑上去，每句一次上下弹（2026-12-11 Owen「太跳跃」）。
+	// 空档里把上一版定住，定稿一到就让位（同一格原地换成定稿行）。
+	const bridgeHold = createDraftHold();
+	let heldEn = $state('');
+	let heldZh = $state('');
+	let bridgeTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect.pre(() => {
+		const en = liveEn;
+		const zh = draftZh;
+		const n = rows.at(-1)?.id;
+		const run = (e: string, z: string, count: number | undefined) => {
+			const r = bridgeHold.step(e, z, count, performance.now());
+			heldEn = r.en;
+			heldZh = r.zh;
+			clearTimeout(bridgeTimer);
+			if (r.wake !== null) bridgeTimer = setTimeout(() => run(e, z, count), r.wake - performance.now());
+		};
+		run(en, zh, n);
+		return () => clearTimeout(bridgeTimer);
+	});
+	const draftEn = $derived(bridge ? heldEn : liveEn);
+	const shownDraftZh = $derived(bridge ? heldZh : draftZh);
 
 	// 读屏只念最新定稿；Tab 只停一句（最新那句），上下方向键在句子之间走，不用按几百次 Tab 才到侧栏
 	const latest = $derived(rows.at(-1));
@@ -273,7 +299,7 @@
 			{#if showDraft}
 				<div class="row draft">
 					<p class="en" lang="en"><Grow text={draftEn} /></p>
-					<p class="zh" lang="zh-CN"><Grow text={draftZh} /></p>
+					<p class="zh" lang="zh-CN"><Grow text={shownDraftZh} /></p>
 				</div>
 			{/if}
 			</div>

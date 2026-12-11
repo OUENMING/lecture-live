@@ -729,6 +729,7 @@
 				reviewable
 				announce={phase === 'live'}
 				focus={capFocus}
+				bridge={page.url.searchParams.get('bridge') !== '0'}
 			/>
 		{:else}
 			<div class="empty">

@@ -11,8 +11,10 @@
 	// svelte-ignore state_referenced_locally -- 只取挂上时的初值
 	let prev = from;
 	const view = $derived.by(() => {
-		// 只差首尾空白（草稿 " Why is it hard?" → 定稿 "Why is it hard?"）= 没变
-		const old = prev.trim() === text.trim() ? text : prev;
+		// 前导空白跟新句对齐（草稿 " Why is it hard" → 定稿 "Why is it hard?"：只多了个问号，不是整句变）。
+		// 两边前导相同（流式追加）时 old 就是 prev 原样，不动 —— 连尾巴空白也别碰，碰了逐帧量出过整列错位一行
+		const lead = (s: string) => s.length - s.trimStart().length;
+		const old = lead(prev) === lead(text) ? prev : text.slice(0, lead(text)) + prev.trimStart();
 		const runs = growRuns(old, text);
 		prev = text;
 		return { runs, old, rewrite: isRewrite(old, text, runs) };

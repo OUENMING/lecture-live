@@ -41,8 +41,10 @@
 	import { TimedNote } from '#lib/class/timed-note.svelte.ts';
 
 	// 课名可以不填（Owen 2026-11-19）：空串照样开课，界面上显示「未命名的课」，下课在课后页起名
-	// 字幕焦点试验（12-11）：`?cap=focus` 打开，`?demo=1&lag=900` 让示例回放照真课那样定稿译文晚到
+	// 字幕焦点试验（12-11）：`?cap=focus` 打开；`?bridge=0` 关掉草稿空档桥接（对照用）；
+	// `?demo=1&lag=900` 让示例回放照真课那样定稿译文晚到（0–5000 ms）
 	const capFocus = $derived(page.url.searchParams.get('cap') === 'focus');
+	const capBridge = $derived(page.url.searchParams.get('bridge') !== '0');
 	const courseRaw = $derived((page.url.searchParams.get('course') ?? '').trim());
 	const course = $derived(courseRaw || '未命名的课');
 	const phase = $derived<Phase>(
@@ -402,9 +404,13 @@
 	onMount(() => {
 		prefs.load(innerWidth);
 		if (phase === 'demo') {
-			demo.lag = Number(page.url.searchParams.get('lag')) || 0;
+			// 只给示例回放（设计稿对照）用：夹在 0–5 s，免得调试参数把行永久挂成 pending
+			demo.lag = Math.min(5000, Math.max(0, Number(page.url.searchParams.get('lag')) || 0));
 			startDemo(9);
-		} else demo.pause();
+		} else {
+			demo.lag = 0;
+			demo.pause();
+		}
 		let gone = false;
 		let unFrame = () => {};
 		// 上课期间别让屏幕睡（桌面版 power.py 的网页对应物；挡不住合盖）
@@ -729,7 +735,7 @@
 				reviewable
 				announce={phase === 'live'}
 				focus={capFocus}
-				bridge={page.url.searchParams.get('bridge') !== '0'}
+				bridge={capBridge}
 			/>
 		{:else}
 			<div class="empty">

@@ -50,7 +50,8 @@ export function growRuns(prev: string, text: string): Run[] {
  * 典型：定稿译文顶掉草稿译文（首页示例回放里两者字面相似度中位 0.22，七成 < 0.5）。
  */
 export function isRewrite(prev: string, text: string, runs: Run[]): boolean {
-	if (!prev || !text || text.startsWith(prev)) return false;
+	// 追加 / 纯删减（识别把句尾删掉一段）都不是重写：直接换，和 growRuns 的口径一致
+	if (!prev || !text || text.startsWith(prev) || prev.startsWith(text)) return false;
 	const same = runs.reduce((n, r) => n + (r.kind === 'same' ? r.text.length : 0), 0);
 	return same < 0.5 * Math.max(prev.length, text.length);
 }

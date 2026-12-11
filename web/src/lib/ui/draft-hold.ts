@@ -28,7 +28,7 @@ export interface DraftView extends DraftShown {
 	handoff: DraftShown;
 	/** 到点要再喂一次的时刻（null = 不用） */
 	wake: number | null;
-	/** 每挪出一次「上一句」+1：草稿行按它换新的，新一句不从上一句的字「改」过来 */
+	/** 新一句开始就 +1（挪出上一句 / 草稿从空到有 / 定稿同拍切到新句）：草稿行按它换新的，同一句内不变 */
 	seq: number;
 }
 
@@ -36,8 +36,9 @@ export interface DraftHold {
 	/**
 	 * 喂当前的草稿与最新定稿行的 id，返回该显示什么。
 	 * 用 id 不用行数：示例回放只留最近 80 行，满了以后行数不再涨。
+	 * `lastEn` = 最新定稿行的英文：定稿到了时用它认是「上一句」的还是正在显示这版的。
 	 */
-	step(draftEn: string, draftZh: string, lastId: number | undefined, now: number): DraftView;
+	step(draftEn: string, draftZh: string, lastId: number | undefined, now: number, lastEn?: string): DraftView;
 }
 
 const EMPTY: DraftShown = { en: '', zh: '' };
@@ -57,11 +58,24 @@ export function splitHead(held: string, next: string): string | null {
 	const h = held.trim();
 	const n = norm(next);
 	if (!n || n.startsWith(norm(h))) return null;
-	const m = /^(.*[.?!。？！])\s*(.*)$/s.exec(h);
+	// 句末标点后面得是空白或结尾：小数点（$3.50）、e.g.x 这类不算
+	const m = /^(.*[.?!。？！](?=\s|$))\s*(.*)$/s.exec(h);
 	if (!m) return null;
 	const tail = m[2].toLowerCase();
 	if (tail && !n.startsWith(tail) && !tail.startsWith(n)) return null;
 	return m[1];
+}
+
+/** 两句开头是不是同一句：定稿和草稿常有个别词不同（"Mars" → "Marr's"），所以只要求字母数字的公共前缀 ≥ 6 个（短句看全长） */
+function startsAlike(a: string, b: string): boolean {
+	const k = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+	const x = k(a);
+	const y = k(b);
+	const need = Math.min(6, x.length, y.length);
+	if (need === 0) return false;
+	let i = 0;
+	while (i < need && x[i] === y[i]) i++;
+	return i >= need;
 }
 
 export function createDraftHold(grace = GRACE_MS, orphanMs = ORPHAN_MS): DraftHold {
@@ -75,24 +89,34 @@ export function createDraftHold(grace = GRACE_MS, orphanMs = ORPHAN_MS): DraftHo
 	let seq = 0;
 
 	return {
-		step(draftEn, draftZh, lastId, now) {
+		step(draftEn, draftZh, lastId, now, lastEn = '') {
 			const grew = started && lastId !== last;
 			last = lastId;
 			started = true;
 
+			/** 这一拍到的定稿就是正在显示的这版（shown 已被消费，不能再拿它切出「上一句」） */
+			let consumed = false;
 			if (grew) {
-				// 到的这行定稿是谁的：有「上一句」就是它，否则是定住的那版草稿
-				handoff = prev ?? shown;
-				if (prev) prev = null;
-				else if (!draftEn) shown = EMPTY;
+				// 到的这行定稿是谁的：有「上一句」且新行英文开头对得上（没给英文就默认对得上）→ 上一句；
+				// 否则是正在显示的这版（上一句的定稿可能被当附和词滤掉了，留给超时收）
+				if (prev && (!lastEn || startsAlike(lastEn, prev.en))) {
+					handoff = prev;
+					prev = null;
+				} else {
+					handoff = shown;
+					consumed = true;
+				}
 				emptySince = null;
 			}
 			if (prev && now - prevSince >= orphanMs) prev = null;
 
 			if (draftEn) {
-				// 定住的上一版还在、新一句草稿先来了 → 上一版挪成「上一句」
-				// （新草稿是从上一版接着说的 = 同一句重来，不算；回放里 35 次全是新一句，这条是保险）
-				if (emptySince !== null && shown.en && !sameStart(draftEn, shown.en)) {
+				if (consumed) {
+					// 定稿和下一句草稿同一拍到：草稿是新一句就换草稿行，不切「上一句」（那句刚定稿上屏）
+					if (!sameStart(draftEn, shown.en)) seq++;
+				} else if (emptySince !== null && shown.en && !sameStart(draftEn, shown.en)) {
+					// 定住的上一版还在、新一句草稿先来了 → 上一版挪成「上一句」
+					// （新草稿是从上一版接着说的 = 同一句重来，不算；回放里 35 次全是新一句，这条是保险）
 					prev = shown;
 					prevSince = now;
 					seq++;
@@ -105,10 +129,14 @@ export function createDraftHold(grace = GRACE_MS, orphanMs = ORPHAN_MS): DraftHo
 						prevSince = now;
 						seq++;
 					}
+				} else if (!shown.en) {
+					seq++; // 草稿行从空到有：新一句
 				}
 				shown = { en: draftEn, zh: draftZh };
 				emptySince = null;
-			} else if (shown.en && !grew) {
+			} else if (consumed) {
+				shown = EMPTY;
+			} else if (shown.en) {
 				emptySince ??= now;
 				if (now - emptySince >= grace) {
 					shown = EMPTY;

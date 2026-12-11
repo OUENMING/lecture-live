@@ -107,3 +107,49 @@ test('splitHead：只认「句末标点 + 尾巴接得上」', () => {
 	assert.equal(splitHead('Is it? Yes', 'Is it? Yes we'), null, '接着往后说');
 	assert.equal(splitHead('Done. Wh', 'Because'), null, '尾巴对不上');
 });
+
+test('定稿和下一句草稿同一拍到：不把刚定稿的那句再切成「上一句」，草稿行换新（seq+1）', () => {
+	const h = createDraftHold();
+	const a = h.step(' We want to know how it works in humans? Wh', '我们想知道', 5, 0);
+	const r = h.step(' What comp', '什么', 6, 200, 'We want to know how it works in humans?');
+	assert.equal(r.prev, null, '那句已经定稿上屏，不能再出幽灵行');
+	assert.equal(r.handoff.en, ' We want to know how it works in humans? Wh');
+	assert.equal(r.seq, a.seq + 1);
+});
+
+test('上一句的定稿被滤掉、正在说的这句的定稿先到：handoff 取正在显示的这版，上一句留给超时', () => {
+	const h = createDraftHold();
+	h.step('Yeah.', '是的', 1, 0);
+	h.step('', '', 1, 50);
+	h.step('So the brain', '所以大脑', 1, 200); // prev = "Yeah."
+	const r = h.step('', '', 2, 900, 'So the brain does this.');
+	assert.equal(r.handoff.en, 'So the brain', '新行是「So the brain…」的定稿，不是 Yeah.');
+	assert.equal(r.prev?.en, 'Yeah.', '上一句没被这行顶掉，留给超时收');
+	assert.equal(r.en, '', '正在显示的这版被定稿消费了，草稿行收起');
+});
+
+test('seq：同一句里草稿变长 / 定稿到了而草稿还是它的延续都不变；新一句才 +1', () => {
+	const h = createDraftHold();
+	const a = h.step('Hello', '你好', 1, 0);
+	const b = h.step('Hello there', '你好啊', 1, 100);
+	assert.equal(b.seq, a.seq);
+	const c = h.step('', '', 2, 300, 'Hello there.');
+	const d = h.step('Next one', '下一个', 2, 500);
+	assert.equal(c.seq, b.seq);
+	assert.equal(d.seq, c.seq + 1, '草稿行从空到有 = 新一句');
+});
+
+test('splitHead：小数点不是句末', () => {
+	assert.equal(splitHead('I paid $3.50', '50 cents more'), null);
+	assert.equal(splitHead('Version 2.0 is', 'is out'), null);
+});
+
+test('定稿改了个词（Mars → Marr\'s）仍认作上一句的定稿', () => {
+	const h = createDraftHold();
+	h.step(" That's Mars computational theory level.", '这是', 1, 0);
+	h.step('', '', 1, 50);
+	h.step(' We want to know', '我们想', 1, 300); // prev = That's Mars…
+	const r = h.step(' We want to know how', '我们想知道', 2, 700, "That's Marr's computational theory level.");
+	assert.equal(r.handoff.en, " That's Mars computational theory level.");
+	assert.equal(r.prev, null);
+});

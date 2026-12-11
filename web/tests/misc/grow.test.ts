@@ -54,3 +54,9 @@ test('isRewrite：定稿译文整句顶掉草稿译文 → 整句交叉淡变；
 	assert.equal(r('我们是否', '我们是否在运行'), false);
 	assert.equal(r('', '新的一句'), false);
 });
+
+test('isRewrite：纯删减（识别把句尾删掉）不算重写', () => {
+	const prev = 'So the brain does this every single time we look at it';
+	const text = 'So the brain does';
+	assert.equal(isRewrite(prev, text, growRuns(prev, text)), false);
+});

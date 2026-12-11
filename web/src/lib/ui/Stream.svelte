@@ -63,11 +63,18 @@
 	let draftSeq = $state(0);
 	let bridgeTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect.pre(() => {
+		// 对照页 ?bridge=0：状态机不跑，草稿行不按 seq 重挂 —— 回到旧行为
+		if (!bridge) {
+			heldEn = heldZh = '';
+			orphan = null;
+			return;
+		}
 		const en = liveEn;
 		const zh = draftZh;
 		const n = rows.at(-1)?.id;
+		const lastEn = rows.at(-1)?.en ?? '';
 		const run = (e: string, z: string, count: number | undefined) => {
-			const r = bridgeHold.step(e, z, count, performance.now());
+			const r = bridgeHold.step(e, z, count, performance.now(), lastEn);
 			heldEn = r.en;
 			heldZh = r.zh;
 			orphan = r.prev;
@@ -224,6 +231,8 @@
 		void draftEn;
 		void shownDraftZh;
 		void showDraft;
+		// 上一句到点被收掉时别的依赖都不变：不跟它，收行那一下整列会硬跳
+		void prevLine;
 		if (vp) reflow();
 	});
 
@@ -321,7 +330,7 @@
 			{/if}
 			{#if showDraft}
 				<!-- 每来一句定稿，草稿行换一个新的：不然新一句的草稿会从上一句的字「改」过来（旧句的字在草稿行上闪一下，跟刚定稿的那行重复） -->
-				{#key `${latest?.id}:${draftSeq}`}
+				{#key draftSeq}
 					<div class="row draft">
 						<p class="en" lang="en"><Grow text={draftEn} /></p>
 						<p class="zh" lang="zh-CN"><Grow text={shownDraftZh} /></p>
@@ -471,7 +480,7 @@
 		color: color-mix(in oklch, var(--on-glass) 80%, transparent);
 		font-weight: 500;
 	}
-	.focus .row p {
+	.row p {
 		/* Grow 整句重写时旧句的定位参照 */
 		position: relative;
 	}

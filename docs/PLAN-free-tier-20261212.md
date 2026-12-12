@@ -15,17 +15,19 @@
 `wrangler r2 bucket lifecycle list` 两个桶（`classlive-web`、`classlive-ingest`）都只有 R2 默认的「7 天清未完成分片」，
 **没有任何过期删除规则**，与 Owen 12-09「测试期结束前全留着」一致。两个 `wrangler.toml` 里写着 30 天 / 180 天的旧注释已改成现状。
 
-## 3. 交接里要动手、且我认为值得做的（按顺序）
+## 3. 进度（Owen 12-12 勾了 CI、Worker 本地测试、日志量核对；分支 `infra-ci-20261212`，未推）
 
-1. **CI**（GitHub Actions，Linux）：跑 `web` 的 `npm test` + `svelte-check` + build、桌面 `scripts/check.py` 能在 Linux 跑的部分、gitleaks。现在零 CI。
-   ⚠️ 仓库是公开的，Actions 分钟不限；但 workflow 文件**推上去才生效** → 推之前问 Owen。
-2. **Worker 本地测试**（`@cloudflare/vitest-plugin`）：DO（额度 / 通行码 / RunnerHub）逻辑在本地 workerd 里测，不碰生产单实例。纯本地，不花钱。
-3. **日志采样**：三个 Worker 的 `head_sampling_rate = 1`。Cloudflare 2026-12-01 起免费档按 GB 计，**到当天上限就停止摄入**
-   （developers.cloudflare.com/observability/pricing「On Free, Cloudflare stops ingesting new data when you reach the daily limit」；
-   0.5 GB/天这个数只有第三方 signalcost.com 写，官方页未核到具体数字）。先在 Dashboard 看现在每天多少 GB，再定要不要降采样。
-4. **Worker Previews**：重构分支部署到隔离的 preview，不打生产 Quota / Passes / RunnerHub。要部署 → 先问 Owen。
-5. **Spend 告警**：Dashboard 里开 80% / 100% 邮件告警（只告警，不阻断）。Owen 自己点。
-
+1. **CI 已写好**（`.github/workflows/ci.yml`）：网页（npm test / svelte-check / build）、两个 Worker（含下面的 workerd 冒烟）、ruff、gitleaks。
+   历史上 gitleaks 的 11 条命中逐条看过，全是测试假值 / sha256 / 公开令牌 / 误报，收进 `.gitleaksignore`。
+   **推荐方案：用 GitHub 自带的 Linux 机器，不接 InstaBox runner。** 理由：仓库公开 → GitHub 托管机器分钟不限、免费；
+   公开仓库接自建 runner 有风险（别人的 PR 能在那台机器上跑代码，GitHub 官方文档明说不建议），InstaBox 省不了钱也省不了时间。
+   生效方式：把这个分支推上去即可，GitHub 那边不用点任何设置。以后要「CI 不绿不许合并」再开分支保护（另问）。
+2. **Worker 本地真运行时测试已接上**（`server/asr-worker/test-workerd/`，`npm run test:workerd`，4 条）。
+3. **日志量（12-12 核）**：GraphQL（只读）拿到近 7 天请求数，峰值 12-08：asr 20,480 次 + 子请求 36,248 + upload 3,579。
+   官方：免费档 0.5 GB/天（developers.cloudflare.com/observability/pricing，12-12 抓），到线当天停收、00:00 UTC 恢复。
+   每条事件多大量不到（Dashboard 的 Billable Usage 要登录，wrangler 的 token 没有 observability 权限，查询接口回 403），
+   按每次请求日志 + 追踪约 5–10 KB 估：峰值约 0.1–0.25 GB/天，**在线内，但离上限只差 2–5 倍**，用户再多就会在高峰日下午停收日志。
+   建议：追踪（traces）采样 1 → 0.1、日志保持 1（排查用户问题靠它）。要改 wrangler.toml 并部署 → 待 Owen。
 ## 4. 不在这一阶段做
 
 交接 §2 的大部分（Queues / Workflows 替 RunnerHub、R2 预签名直传、Turnstile、Tunnel + Access、Sentry、Langfuse、各家 ASR 免费额度、Workers AI …）
@@ -34,4 +36,6 @@
 
 ## 5. 待 Owen 拍板
 
-- 第 3 节 1–5 要不要做、做到哪步（1、4 涉及推送 / 部署，5 是你本人在 Dashboard 点）。
+- 推 `infra-ci-20261212`（CI 生效）。
+- 追踪采样降到 0.1 并部署 asr-worker。
+- 想看精确日志量：在浏览器登录 Cloudflare 后台，我去 Billable Usage 读。

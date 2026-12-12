@@ -48,6 +48,11 @@ jobs:
         working-directory: server/upload-worker
       - run: npm test
         working-directory: server/asr-worker
+      # 真运行时冒烟（workerd，经 @cloudflare/vitest-plugin）：wrangler.toml 绑定 + DO 真存储往返
+      - run: npm ci --legacy-peer-deps
+        working-directory: server/asr-worker
+      - run: npm run test:workerd
+        working-directory: server/asr-worker
 
   python-lint:
     runs-on: ubuntu-latest

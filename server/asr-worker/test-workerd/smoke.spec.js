@@ -1,0 +1,55 @@
+// 真运行时冒烟：Worker 按 wrangler.toml 起得来；发码（Passes DO）→ 网页开课（WebSessions DO，
+// 顺带 RunnerHub 通知）→ 列表读回来，全程走真 DO 存储。网络上游（Soniox / DeepSeek）一个都不碰。
+import { exports } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+
+const BASE = "https://asr.example";
+const ORIGIN = "https://class.bldcam.page"; // = wrangler.toml [vars] WEB_ORIGIN
+const INSTALL = "0123456789abcdef0123456789abcdef";
+
+const call = (path, init = {}) => exports.default.fetch(`${BASE}${path}`, init);
+const admin = (path, body) =>
+  call(path, { method: "POST", headers: { authorization: "Bearer test-admin-token", "content-type": "application/json" }, body: JSON.stringify(body) });
+const web = (code, path, init = {}) =>
+  call(path, {
+    ...init,
+    headers: { authorization: `Bearer ${code}`, "x-classlive-client": "web", origin: ORIGIN, "x-classlive-install": INSTALL, "content-type": "application/json", ...init.headers },
+  });
+
+describe("asr-worker 在 workerd 里", () => {
+  it("管理接口没令牌 → 401", async () => {
+    const r = await call("/v1/admin/list", { method: "POST", body: "{}" });
+    expect(r.status).toBe(401);
+  });
+
+  it("发码 → 列表里有（Passes DO 真存储往返）", async () => {
+    const add = await admin("/v1/admin/add", { name: "zztest", days: 1 });
+    expect(add.status).toBe(200);
+    const { code } = await add.json();
+    expect(code).toMatch(/^cl-zztest-[0-9a-f]{16}$/);
+    const list = await (await admin("/v1/admin/list", {})).json();
+    expect(JSON.stringify(list)).toContain(code);
+  });
+
+  it("网页开课：新建 201、同一幂等键重放 200 同一节、列表读得回来", async () => {
+    const { code } = await (await admin("/v1/admin/add", { name: "zztest", days: 1 })).json();
+    const open = (idem) =>
+      web(code, "/v1/web/session", { method: "POST", headers: { "idempotency-key": idem }, body: JSON.stringify({ course: "ZZTEST101", started_at: new Date().toISOString() }) });
+    const a = await open("idem-1");
+    expect(a.status).toBe(201);
+    const { session_id } = await a.json();
+    expect(session_id).toMatch(/^s_[0-9a-f]{12}$/);
+    const b = await open("idem-1");
+    expect(b.status).toBe(200);
+    expect((await b.json()).session_id).toBe(session_id);
+    const list = await web(code, "/v1/web/sessions", { method: "GET" });
+    expect(list.status).toBe(200);
+    expect(JSON.stringify(await list.json())).toContain(session_id);
+  });
+
+  it("网页接口：来源不对 → 403，没码 → 401", async () => {
+    const { code } = await (await admin("/v1/admin/add", { name: "zztest", days: 1 })).json();
+    expect((await web(code, "/v1/web/sessions", { method: "GET", headers: { origin: "https://evil.example" } })).status).toBe(403);
+    expect((await call("/v1/web/sessions")).status).toBe(401);
+  });
+});

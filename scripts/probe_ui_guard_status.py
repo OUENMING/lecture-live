@@ -13,7 +13,7 @@
    的 ⑲d 用假窗口钉住每一拍该做什么；**真窗口 + 真 run loop** 只在这里量。
 2. **状态行**（`entry_panel.set_status`）：它的第二参数是 `alpha`，而调用点从
    2026-09-29 起按「显示秒数 / 0 = 不自动消失」传 —— 三处 `, 0)` 把那句话设成
-   **全透明**（用户看不见「正在验证…」和课表推测的理由）。这里直接读控件的
+   **全透明**（用户看不见「正在验证…」和预选理由）。这里直接读控件的
    `textColor().alphaComponent()`：旧实现 0.00，现在 1.00。
 
 两者都用隔离的 `state_root`（写端不碰真 `~/.classlive/`），跑完自动关窗口。
@@ -90,7 +90,7 @@ def probe_status_line() -> int:
         h.close()
         return 1
     print(f"初始： {str(lb.stringValue())[:18]!r}  alpha={lb.textColor().alphaComponent():.2f}")
-    E._status("课表推测：ECON10740 —— 课表里刚上过、课件也在")
+    E._status("上次上的是这门：ECON10740")
     a1 = lb.textColor().alphaComponent()
     E._status("正在验证…")
     a2 = lb.textColor().alphaComponent()

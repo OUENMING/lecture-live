@@ -327,17 +327,6 @@ def upload_ledger(*, root=None) -> pathlib.Path:
     return _root(root) / "upload-ledger.json"
 
 
-def timetable(*, root=None) -> pathlib.Path:
-    """导入过的那份课表（`{课号: [时段…]}`）—— **解析结果，不是原始 `.ics`**。
-
-    ⚠️ 为什么放这儿而不是 `<sessions>/`：它**不是课堂记录**，是用户倒进来的一份配置
-       （删掉只是回到「不预选」，一个字都不会丢）。同 `vault` 那一族。
-    ⚠️ 为什么必须存：`.ics` 原本解析完就扔了 → **预选没有数据源**。
-       原始文件可能上兆，而这里只要 `(周几, 时分, 时长, 间隔, 锚点, 停课日)`。
-    """
-    return _root(root) / "timetable.json"
-
-
 def update_check(*, root=None) -> pathlib.Path:
     """开课前那次**更新检查**的结论 —— `~/.classlive/update-check.json`。
 

@@ -29,9 +29,6 @@
     PROBE_UPDATE=available|unfinished|blocked  就绪那一格接上「更新」（标题行胶囊 / 胶囊菜单里）+「有新版本」卡（offer/apply 是桩，不联网）
     PROBE_UPDATED=<版本> 假装上次看过这一版 →「已更新到 X」卡（`.update-seen` 指进隔离根）
     PROBE_DRAFT=1       假装流式草稿模型没装 →「还没装」卡（下载是桩）
-    PROBE_ICSDRAG=1     验 `.ics` 在**悬停判据**上的真值（`acceptable` / `drop_split`）
-                        ⚠️ **它验不了"高亮画上去了没有"** —— 那一步靠
-                        `tests/test_panel.py` 第 ⑨ 组（真 `_enter`）+ 你手拖一次
 
 ## ⚠️ 隔离在哪（三条都是「上一版跑器踩过」的教训）
 
@@ -241,22 +238,6 @@ def main() -> int:
                                   for i in range(4))
             _p.write_text(f"# {_stem.split('_', 2)[-1]} · stub\n\n{_body}", encoding="utf-8")
 
-    # `PROBE_TIMETABLE=1` —— **预选**那条路：造一份「时段就是现在」的课表塞进隔离根，
-    #    好让面板把某张卡排到第一、并在按钮上说清为什么。
-    #    ⚠️ 时段是**按当前时刻算的**（不是写死的）—— 写死的话这个跑器只在某个小时有效。
-    #    ⚠️⚠️ **必须在 `open_panel` 之前写** —— 面板是在 build 那一刻就算好 `S["likely"]` 的。
-    if os.environ.get("PROBE_TIMETABLE"):
-        import datetime as _dt
-        import json as _json
-        _now = _dt.datetime.now()
-        _slot = {"d": _now.weekday(), "h": _now.hour, "m": 0, "min": 60,
-                 "iv": 1, "a": _now.date().isoformat(), "skip": []}
-        (ISO / "timetable.json").write_text(
-            _json.dumps({"_v": 1, "ECON10740": [_slot]}, ensure_ascii=False),
-            encoding="utf-8")
-        print(f"\nPROBE_TIMETABLE —— 造了「周{_now.weekday() + 1} {_now.hour}:00」的课表"
-              f"（ECON10740），面板应把它排第一")
-
     # `PROBE_UPDATE=available|unfinished|blocked` —— 看就绪那一格接上「更新」
     #    （2026-10-16 起：只有它一件事时写在**标题行胶囊**上，两项以上时在**胶囊菜单**里；见 `PLAN-396` §1）。
     #    `offer` / `apply` / `defer_to_exit` 全换成桩：**不联网、不 pull、不写 ~/.classlive**。
@@ -342,41 +323,6 @@ def main() -> int:
     # `PROBE_BATCH=1` —— 一上来就把批量那条链路整个跑一遍（映射卡直接上屏），
     # 不用手拖。⚠️ 走的是 `Handles.start_batch` 那个**程序化入口**，因为
     # 真拖拽进不了验收跑器（`test_panel.py` 第 ⑨ 组有同样的说明）。
-    # `PROBE_ICSDRAG=1` —— **拖 `.ics` 时的高亮**（2026-09-29 修的那个缺口）。
-    #    ⚠️⚠️ **这个跑器验不了"屏上亮了没有"** —— 说清楚它到底能验什么：
-    #      · ✅ 它能验**纯函数真值**（`acceptable()` / `drop_split()`），那正是
-    #        那个缺口的**根**（悬停判的和松手做的不是一件事）。
-    #      · ❌ 它**验不了"高亮真的画上去了"**。第一版这里调的是
-    #        `h.window.contentView().draggingEntered_` —— 而 contentView 是**窗口
-    #        根视图、不是落点**，于是调到的是 **NSView 的默认实现**（恒返回
-    #        `NSOperationNone`）。那是一次**假验证**（2026-09-29 全量 OCR 抓到）。
-    #        ⚠️ 真落点是卡片 / 落点条那些 `panel.make_drop_target(...)` 造的
-    #        **Python 子类**，而 `Handles` 不暴露它们。
-    #      · ✅ **「高亮画上去了没有」由 `tests/test_panel.py` 第 ⑨ 组真钉**
-    #        （它拿 `_make_card(...)._on_enter(_PB(...))` 调**真回调**，
-    #        样本里就带 `.ics` / `.ical`）。
-    #      · ✅ **肉眼那一步请手拖一次**：起这个跑器，从 Finder 拖一个 `.ics`
-    #        到卡片或底部落点条上 —— 该**亮**；再拖一个 `.txt` —— 该**不亮**。
-    if os.environ.get("PROBE_ICSDRAG"):
-        _ics = "/tmp/cl_test.ics"
-        if not os.path.exists(_ics):
-            pathlib.Path(_ics).write_text(
-                "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:cl-probe\n"
-                "SUMMARY:ZZTEST999: Fake Course (Lecture)\n"
-                "DTSTART;TZID=Europe/Dublin:20260908T150000\nDURATION:PT50M\n"
-                "RRULE:FREQ=WEEKLY;BYDAY=TU\nEND:VEVENT\nEND:VCALENDAR\n",
-                encoding="utf-8")
-        print("\nPROBE_ICSDRAG —— 只验**纯函数真值**（高亮的观感请手拖一次，见注释）")
-        for label, ps in ((".ics（该收）", [_ics]),
-                          (".ical（该收）", ["/tmp/x.ical"]),
-                          (".txt（该拒）", ["/tmp/x.txt"]),
-                          ("空（该拒）", [])):
-            _ic, _rest = entry_panel.drop_split(ps)
-            print(f"  acceptable({label}) → {entry_panel.acceptable(ps)}"
-                  f" · drop_split 课表={len(_ic)} 其余={len(_rest)}")
-        print("  ⚠️ 「屏上亮没亮」不在这里 —— 见 tests/test_panel.py 第 ⑨ 组"
-              "（真 `_enter`）与手拖一次。")
-
     if os.environ.get("PROBE_BATCH"):
         print("\nPROBE_BATCH=1 —— 直接跑批量：13 份假课件（5 份有归属 / 7 份未分类）")
         AppHelper.callAfter(h.start_batch, [f"/tmp/假课件/样本{i}.pdf" for i in range(13)])
@@ -393,24 +339,6 @@ def main() -> int:
         q = os.environ["PROBE_SEARCH"]
         print(f"\nPROBE_SEARCH={q!r} —— 直接搜（只读）")
         AppHelper.callAfter(h.search, q)
-
-    # `PROBE_ICS=1` —— 造一份假课表走导入那条路（**只到确认卡，不落盘**）。
-    if os.environ.get("PROBE_ICS"):
-        _p = ISO / "probe-timetable.ics"
-        _p.write_bytes(
-            b"BEGIN:VCALENDAR\r\n"
-            b"BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:ECON10740: Exploring Economics (Lecture)\r\n"
-            b"DTSTART;TZID=Europe/Dublin:20260908T150000\r\n"
-            b"DTEND;TZID=Europe/Dublin:20260908T160000\r\n"
-            b"RRULE:FREQ=WEEKLY;BYDAY=TU\r\nEND:VEVENT\r\n"
-            b"BEGIN:VEVENT\r\nUID:b\r\nSUMMARY:ECS 170 001 Introduction to AI (Lecture)\r\n"
-            b"DTSTART:20260914T141000Z\r\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE\r\n"
-            b"END:VEVENT\r\n"
-            b"BEGIN:VEVENT\r\nUID:c\r\nSUMMARY:ECON10770: Introduction to Economics (Tutorial)\r\n"
-            b"DTSTART:20260908T120000\r\nEND:VEVENT\r\n"
-            b"END:VCALENDAR\r\n")
-        print(f"\nPROBE_ICS —— 导入 {_p.name}（只解析，不落盘）")
-        AppHelper.callAfter(h.import_timetable, [str(_p)])
 
     # `PROBE_ZERO=1` —— 零课程那一档。造几个假课件直接走批量那条路；
     #   再加 `PROBE_ZERO_ADD=<课号>` 就在 3 秒后建这门课 ——

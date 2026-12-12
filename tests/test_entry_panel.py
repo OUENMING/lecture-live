@@ -121,16 +121,13 @@ def main() -> int:
     print("\n--- ①a 首页格子稿：第三行只说一件事 / 高度与排版同一组常数（2026-11-18）---")
     import home_model as _HM
     _T = lambda **k: _HM.Tile(**{**dict(code="AA10010", title="x", key=1, meta=None,  # noqa: E731
-                                        next_slot=None, last_text=None, mark=None), **k})
-    check("⭐ 有课表 -> 下次课", E.tile_sub(_T(next_slot="周四 10:00", last_text="昨天"),
-                                     selected=False, picked=False, can_start=True)
-          == ("周四 10:00", False))
-    check("⭐ 没课表 -> 上次上过", E.tile_sub(_T(last_text="6 天前"), selected=False,
+                                        last_text=None, mark=None), **k})
+    check("⭐ 没选中 -> 上次上过", E.tile_sub(_T(last_text="6 天前"), selected=False,
                                        picked=False, can_start=True)[0] == "6 天前上过")
     check("什么都没有 -> 空（不编一句话出来）",
           E.tile_sub(_T(), selected=False, picked=False, can_start=True) == ("", False))
     check("⭐⭐ 用户点选的那格 -> 告诉他「再点一下」",
-          E.tile_sub(_T(next_slot="今天 14:00"), selected=True, picked=True, can_start=True)
+          E.tile_sub(_T(last_text="昨天"), selected=True, picked=True, can_start=True)
           == ("再点一下开始上课", True))
     check("⭐ 上次那门（弱证据预选）-> 回车继续",
           E.tile_sub(_T(mark="last"), selected=True, picked=False, can_start=True)[0]
@@ -141,13 +138,13 @@ def main() -> int:
     check("正在自动更新 -> 选中格说更新那句",
           E.tile_sub(_T(), selected=True, picked=True, can_start=True,
                      start_note="正在更新到 9.9…")[0] == "正在更新到 9.9…")
-    check("⭐ 高度：5 门课 = 3 行格子", E.home_body_height(5, feat=False, guide=False)
+    check("⭐ 高度：5 门课 = 3 行格子", E.home_body_height(5, guide=False)
           == 3 * E.CELL_H)
-    check("⭐ 高度：偶数门课 -> 多一行放「＋ 新增课程」", E.home_body_height(4, feat=False, guide=False)
+    check("⭐ 高度：偶数门课 -> 多一行放「＋ 新增课程」", E.home_body_height(4, guide=False)
           == 3 * E.CELL_H)
-    check("⭐ 高度：顶部块 + 间距另算", E.home_body_height(5, feat=True, guide=False)
-          == 3 * E.CELL_H + E.FEAT_H + E.HOME_GAP)
-    check("0 门也至少一行（不塌成 0 高）", E.home_body_height(0, feat=False, guide=False)
+    check("⭐ 高度：引导块 + 间距另算", E.home_body_height(5, guide=True)
+          == 3 * E.CELL_H + E.GUIDE_H + E.HOME_GAP)
+    check("0 门也至少一行（不塌成 0 高）", E.home_body_height(0, guide=False)
           == E.CELL_H)
 
     print("\n--- ①b 后台任务行（3.11 F）---")
@@ -375,64 +372,6 @@ def main() -> int:
     check("⭐ 上次那门 = 最近一次真上过课的那门",
           E.last_course_of(_rows) == "B", str(E.last_course_of(_rows)))
     check("一门都没上过 -> None", E.last_course_of([R(course="A", last=None)]) is None)
-
-    print("\n--- ⑧c 「最可能那门」的排法（纯函数；now / 课表 / 上次那门全注入）---")
-    # 2026-10-18 是周日；造一个**周二 10:35** 的时刻。
-    import datetime as _dt
-    import timetable as _T
-    _now = _dt.datetime(2026, 10, 20, 10, 35)
-
-    def _slot(hh, mm, *, minutes=60, weekday=1, iv=1, anchor=None, skip=()):
-        return _T.Slot(weekday, hh, mm, minutes, interval=iv,
-                       anchor=anchor or _dt.date(2026, 10, 13), skip=tuple(skip))
-
-    def _lc(entries, when, **kw):
-        got = E.likely_course(entries, when, **kw)
-        return (got.course, got.why) if got else None
-
-    def _lc_course(entries, when, **kw):
-        """只要课号（None 安全 —— 判据**不许因为被测函数返回 None 而崩**）。"""
-        got = E.likely_course(entries, when, **kw)
-        return got.course if got else None
-
-    check("① 正开着的课（10:00 开始、60 分钟）-> 就是它",
-          _lc([("AA10010", [_slot(10, 0)])], _now) == ("AA10010", "课表上 10:00 是这门"),
-          str(_lc([("AA10010", [_slot(10, 0)])], _now)))
-    check("① 跨过整点的长课也算正开着（9:30 开始、120 分钟）",
-          _lc_course([("AA10010", [_slot(9, 30, minutes=120)])], _now) == "AA10010")
-    check("① 时长没写（0）-> 退回「同一小时」老口径（10:05 算开着）",
-          _lc_course([("AA10010", [_slot(10, 5, minutes=0)])], _now) == "AA10010")
-    check("② 20 分钟内要开（10:50）-> 也算它",
-          _lc_course([("AA10010", [_slot(10, 50)])], _now) == "AA10010")
-    check("② 21 分钟后（10:56）-> 不算「马上要上」",
-          _lc([("AA10010", [_slot(10, 56)])], _now) is None)
-    check("① 正开着 > ② 20 分钟内要开（现在这节赢，不是下一节）",
-          _lc_course([("AA10010", [_slot(9, 0, minutes=120)]),
-                      ("BB20020", [_slot(10, 50)])], _now) == "AA10010")
-    check("③ 课表全不命中 -> 上次那门",
-          _lc([("AA10010", [_slot(14, 0)])], _now,
-              last_used="CC30030") == ("CC30030", "上次上的是这门"))
-    check("③ 没有课表、只有历史 -> 上次那门",
-          _lc_course([], _now, last_used="CC30030") == "CC30030")
-    check("④ 课表/历史都没有 -> None（没证据就不猜）",
-          _lc([], _now) is None)
-    check("⚠️ 双周课这周不上（iv=2、锚点落在另一周）-> 不算",
-          _lc([("AA10010", [_slot(10, 0, iv=2, anchor=_dt.date(2026, 10, 13))])],
-              _now) is None)
-    check("⚠️ 对照：双周课的「该上那周」-> 照样命中",
-          _lc_course([("AA10010", [_slot(10, 0, iv=2, anchor=_dt.date(2026, 10, 6))])],
-                     _now) == "AA10010")
-    check("⚠️ 停课日（EXDATE）-> 不算",
-          _lc([("AA10010", [_slot(10, 0, skip=[_dt.date(2026, 10, 20)])])],
-              _now) is None)
-    check("⚠️ 别的周几的同一时间 -> 不算（只认今天）",
-          _lc([("AA10010", [_slot(10, 0, weekday=3)])], _now) is None)
-    check("并列时取**更晚开始**的（同时段两门 → 刚开的那节）",
-          _lc_course([("AA10010", [_slot(9, 40, minutes=120)]),
-                      ("BB20020", [_slot(10, 20, minutes=120)])], _now) == "BB20020")
-    check("⚠️ 先列谁不影响结果（同一份输入 -> 同一个答案）",
-          _lc_course([("BB20020", [_slot(10, 20, minutes=120)]),
-                      ("AA10010", [_slot(9, 40, minutes=120)])], _now) == "BB20020")
 
     print("\n--- ⑦b 结果区：导出清单 + 已在表里/你删过可展开 ---")
     _e = {"added": ["a"], "removed": set(), "not_added": ["x", "y"],
@@ -840,110 +779,26 @@ def main() -> int:
     check("Handles 的字段名与顺序（改构造方式后仍要一致）",
           E.Handles._fields == ("window", "close", "refresh", "set_status",
                                 "start_batch", "search", "add_course",
-                                "import_timetable",
                                 "delete_course", "start_classify",
                                 "focus_fields", "open_settings"),
           f"实际 {E.Handles._fields}")
 
-    print("\n--- ⑰ 导入课表（拖 `.ics` 进来）---")
-    check("挑课表：只认 .ics / .ical，且大小写不敏感",
-          E.timetable_files(["/a/b.pdf", "/a/x.ICS", "/c/y.ics", "/d/z.txt"])
-          == ["/a/x.ICS", "/c/y.ics"])
-    check("挑课表：空 / None 不炸", E.timetable_files([]) == []
-          and E.timetable_files(None) == [])
-
+    print("\n--- ⑰ 拖进来收不收（`acceptable`）---")
     # ⭐⭐ `acceptable()` —— 「面板收不收」的唯一定义点（悬停高亮 + 松手分流共用）。
-    #    2026-09-29 加的：之前悬停只问 `extract.expand()`（能不能被**抽取**），
-    #    而 `.ics` 不在支持集里 → 拖课表时**不高亮（说收不了）**，可一松手
-    #    `run_prep` 真的把它导入了。判据钉的是**并集**这个形状。
+    #    2026-12-12 课表导入删掉之后，它只剩「摊平后有能抽的课件」这一条。
     check("⭐ acceptable：课件收（走 extract 那条）",
           E.acceptable(["/x/讲义.pdf"]) is True)
-    check("⭐⭐ acceptable：`.ics` 也收（走 timetable_files 那条 —— 这是那个缺口）",
-          E.acceptable(["/x/timetable.ics"]) is True)
-    check("⭐ acceptable：两条都落空 -> 拒（`.txt` 不是万能通行证的漏网）",
+    check("⭐ acceptable：`.ics` 不收（课表导入 2026-12-12 已删 —— 高亮不许说能收）",
+          E.acceptable(["/x/timetable.ics"]) is False)
+    check("⭐ acceptable：不是课件 -> 拒（`.txt` 不是万能通行证的漏网）",
           E.acceptable(["/x/notes.txt"]) is False)
     check("⭐ acceptable：混拖 -> 收（HIG 子集语义）",
-          E.acceptable(["/x/a.pdf", "/x/t.ics"]) is True
+          E.acceptable(["/x/a.pdf", "/x/t.txt"]) is True
           and E.acceptable(["/x/a.pdf", "/x/Downloads"]) is True)
     check("⚠️ acceptable：空 / None -> 拒（不许把「什么都没有」当能收）",
           E.acceptable([]) is False and E.acceptable(None) is False)
 
-    # ⭐⭐ 导入确认卡：**最后一行不许与底部按钮叠住**（2026-09-29 修）。
-    #    `_make_import_card` 把按钮画在 `y = CARD_PAD`，而行循环推导出的**最后
-    #    一行 y 也正好是 `CARD_PAD`** —— 高度少留了 `CARD_GAP_V + BTN_H`。
-    #    ⚠️⚠️ **现有的「没有子视图掉出卡片底部」判据抓不到它**：那只查 `y >= 0`，
-    #       而**叠住的两样东西都在 0 以上**。所以要查的是**重叠**，不是越界。
-    #       这正是本仓库「判据要指向那个位置」那条 —— 换个症状就要换条判据。
-    from AppKit import NSButton as _NSB
-    from AppKit import NSIntersectsRect as _hits
-    for _n in (1, 2, 5):
-        _rows = [{"name": f"ECON1074{i}", "want": f"ECON1074{i}",
-                  "state": "new", "when": "周二 15:00", "events": 1}
-                 for i in range(_n)]
-        _card, _tg = E._make_import_card(
-            _rows, width=600.0, warn=[], on_confirm=lambda: None,
-            on_cancel=lambda: None, targets=[])
-        _btns = [v for v in _card.subviews() if isinstance(v, _NSB)]
-        _lbls = [v for v in _card.subviews() if not isinstance(v, _NSB)]
-        _bad = [(b.frame(), l.frame()) for b in _btns for l in _lbls
-                if _hits(b.frame(), l.frame())]
-        check(f"⭐ 导入卡（{_n} 门）最后一行不与按钮叠住"
-              f"（高度要留 `CARD_GAP_V + BTN_H`）", not _bad,
-              f"叠了 {len(_bad)} 处：{_bad[:1]}")
-        check(f"⭐ 导入卡（{_n} 门）也没有子视图掉出底部",
-              min(float(v.frame().origin.y) for v in _card.subviews()) >= -0.01)
-
-    # ⭐ `drop_split()` —— 「哪些算课表、剩下哪些」的唯一定义点（2026-09-29 抽的）。
-    #    抽它是因为那个分流原来是 `run_prep` 里内联的一行，而 `run_prep` 要起整个
-    #    面板才跑得动 → 那一行**从来没有判据**。混拖会**丢掉课件那半边**，
-    #    本轮只做到「说出来」（状态行提示再拖一次），这一条钉的就是那个分流。
-    _i, _r = E.drop_split(["/a/x.ics", "/a/m.pdf", "/b/n.docx", "/c/y.ICAL"])
-    check("⭐ drop_split：课表归课表、其余归其余（大小写都认）",
-          _i == ["/a/x.ics", "/c/y.ICAL"] and _r == ["/a/m.pdf", "/b/n.docx"],
-          f"ics={_i} rest={_r}")
-    check("⭐ drop_split：没有课表时 ics 空、其余原样（顺序不许乱）",
-          E.drop_split(["/a/1.pdf", "/a/2.pdf"]) == ([], ["/a/1.pdf", "/a/2.pdf"]))
-    check("⚠️ drop_split：全是课表 -> 其余为空（那一档不该多说一句）",
-          E.drop_split(["/a/x.ics"])[1] == [])
-    check("⚠️ drop_split：空 / None 不炸",
-          E.drop_split([]) == ([], []) and E.drop_split(None) == ([], []))
-
-    # ⭐⭐ `plan_add` 的四个动作是 `bad` / **`exists`** / `pick` / `create`。
-    #    第一版只把 `create` 当新建、其余全当「课号形状不对」→ **现成的课被标成
-    #    "形状不对，跳过"**，而它一个字都没说错。变异验证（实跑过）：把
-    #    `action in ("exists", "pick")` 改回 `action == "pick"` → 第 1、2 条立刻红。
-    import timetable as _TT
-    _ICS = (b"BEGIN:VCALENDAR\r\n"
-            b"BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:ECON10740: Exploring Economics (Lecture)\r\n"
-            b"DTSTART;TZID=Europe/Dublin:20260908T150000\r\n"
-            b"RRULE:FREQ=WEEKLY;BYDAY=TU\r\nEND:VEVENT\r\n"
-            b"BEGIN:VEVENT\r\nUID:b\r\nSUMMARY:ECON10770: Introduction to Economics (Tutorial)\r\n"
-            b"DTSTART:20260908T120000\r\nEND:VEVENT\r\n"
-            b"BEGIN:VEVENT\r\nUID:c\r\nSUMMARY:!!!\r\nDTSTART:20260908T090000\r\nEND:VEVENT\r\n"
-            b"END:VCALENDAR\r\n")
-    _cs, _ = _TT.parse(_ICS)
-    _rows = {c.name.split(":")[0]: E.ics_course_row(c, known=["ECON10770"])
-             for c in _cs}
-    check("⭐ 已有这门课 → `exists`（**不是**「形状不对」）",
-          _rows["ECON10770"]["state"] == "exists", _rows["ECON10770"])
-    check("不在清单里 → `new`（会新建）",
-          _rows["ECON10740"]["state"] == "new", _rows["ECON10740"])
-    check("课号猜得出（UCD 五位）", _rows["ECON10740"]["want"] == "ECON10740")
-    check("时段渲染成人话（周几 + 时间）", "周二" in _rows["ECON10740"]["when"],
-          _rows["ECON10740"]["when"])
-    check("猜不出课号时退回课名（不硬猜）", _rows["!!!"]["want"] == "!!!", _rows["!!!"])
-
-    # ⭐ 高度与排版同源（同 search/sessions 卡那条纪律）。
-    #    ⚠️ 基线是**一行**不是零行 —— 空表也留一行（给「这份课表里没认出任何课程」那句），
-    #       第一版拿空表当基线，于是期望写成 4×ROW 而实际是 3×ROW。**代码对、判据错。**
-    check("导入卡高度：从 1 行到 k 行，每行正好 IMPORT_ROW",
-          abs((E.import_card_height([{}] * 4) - E.import_card_height([{}]))
-              - 3 * E.IMPORT_ROW) < 0.01,
-          f"{E.import_card_height([{}] * 4)} vs {E.import_card_height([{}])}")
-    check("导入卡高度：空表仍然留一行（那句话要有地方放）",
-          abs(E.import_card_height([]) - E.import_card_height([{}])) < 0.01)
-
-    print("\n--- ⑱ 课表预选 + 纠错入口 ---")
+    print("\n--- ⑱ 预选 + 纠错入口 ---")
     # ⭐⭐ **不变量：`on_start is None` 时「预选」一个像素都不许加。**
     #     按钮行的高度（`card_height` 的 `CARD_GAP_V + BTN_H`）**只在 `on_start is not None`
     #     时才留**，所以那一档下卡片矮一截、就绪行本来就贴到 `y=CARD_PAD` ——
@@ -963,7 +818,7 @@ def main() -> int:
                        round(float(v.frame().origin.y), 1)) for v in c.subviews())
 
     check("⭐ on_start=None 时，「选中」一个按钮都不许加（否则叠在就绪行上）",
-          _sig(_mk(hinted=True, why="课表上 15:00 是这门")) == _sig(_mk()),
+          _sig(_mk(hinted=True, why="上次上的是这门")) == _sig(_mk()),
           f"选中版 {len(_mk(hinted=True).subviews())} 个子视图，普通版 {len(_mk().subviews())} 个")
 
     # 反方向：**有按钮行时**，选中那张有且只有一颗「开始上课」
@@ -991,7 +846,7 @@ def main() -> int:
     _mk_act(hinted=True, on_select=_got2.append)   # 选中那张不挂点击（它有按钮）
     check("选中那张不挂「点卡选中」", getattr(_mk_act(hinted=True, on_select=_got2.append),
                                        "_on_click", None) is None)
-    _w = "课表上 15:00 是这门"
+    _w = "上次上的是这门"
     _sub = [v.stringValue() for v in _mk_act(hinted=True, why=_w).subviews()
             if hasattr(v, "stringValue") and not isinstance(v, _NSBtn)]
     check("⭐ 理由画在**选中那张卡**的第二行（原来在底栏，离卡太远）",
@@ -1035,7 +890,7 @@ def main() -> int:
     #    （`alpha=0` = 全透明），TypeError 抓不到「语义被传错」这一类 —— 那正是本轮的缺陷。
     #    历史：第二参数是 `alpha`，而调用点从 2026-09-29（`610dddf`）起按「显示秒数 / 0 = 不自动
     #    消失」传（`2.0` / `3.0` / `0`），函数里却从来没有计时器 → 三处 `, 0)` 把「正在验证…」
-    #    和课表推测的理由设成**全透明**（探针实测 `alpha=0.00`）。
+    #    和预选理由设成**全透明**（探针实测 `alpha=0.00`）。
     #    ⚠️ `_status` 还会被**当值**传出去（`AppHelper.callAfter(_status, 文案, 2.0)`）——
     #       按 `_status(` 找的话一处都扫不到，本轮就是这么漏过去的。两条都钉。
     import ast as _ast
@@ -1195,7 +1050,7 @@ def _chip_helpers():
         got = [v for v in walk(h.window.contentView(), [])
                if isinstance(v, NSButton) and not isinstance(v, NSSearchField)
                and float(v.frame().origin.y) > top - 80.0
-               and (v.title() or "") not in ("", "关闭", "导入课件 / 课表…", "再看一遍圣诞动画", "设置")
+               and (v.title() or "") not in ("", "关闭", "导入课件…", "再看一遍圣诞动画", "设置")
                and not v.isHidden()]
         if len(got) == 1:
             return got[0]
@@ -2965,7 +2820,7 @@ def _enter_section() -> None:
             (root / "glossary" / f"{c}.txt").write_text(f"# {c}\n", encoding="utf-8")
         ses = root / "sessions"
         ses.mkdir()
-        # 「上次那门」= 最近一次真上过课的 —— 没有课表时预选就回落到它
+        # 「上次那门」= 最近一次真上过课的 —— 预选就是它
         (ses / "2026-10-01_090000_BB20020.md").write_text("# 一节课\n", encoding="utf-8")
         NSApplication.sharedApplication().setActivationPolicy_(
             NSApplicationActivationPolicyAccessory)
@@ -2982,8 +2837,8 @@ def _enter_section() -> None:
             check("⚠️ 前置：拿到真的 `_on_key`（拿不到下面全是空转）",
                   callable(handler), str(handler)[:70])
             _lk = E.S.get("likely")
-            check("⭐ 预选 = 上次那门（没有课表，回落到 last_used）",
-                  bool(_lk) and _lk.course == "BB20020", str(_lk))
+            check("⭐ 预选 = 上次那门（`last_course_of`）",
+                  _lk == "BB20020", str(_lk))
             if not callable(handler):
                 return
             handler(_Ev("\r"))
@@ -3034,7 +2889,7 @@ def _enter_section() -> None:
             started.clear()
             _kept = E.S.pop("likely", None)
             handler(_Ev("\r"))
-            check("⭐ 课表/历史都没有 -> 回车什么都不做",
+            check("⭐ 没有上过课的历史 -> 回车什么都不做",
                   started == [], str(started))
             if _kept is not None:
                 E.S["likely"] = _kept

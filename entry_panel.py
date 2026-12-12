@@ -45,7 +45,6 @@ import objc_own
 import panel
 import paths
 import ready
-import timetable as T
 import uitokens
 
 #: 本地草稿识别开关文件（`cl` 读它；与 `entry_launch.DRAFT_CFG` 同一个）。模块级 = 测试能换成临时路径。
@@ -201,8 +200,6 @@ SEARCH_LIMIT = 80      # 一次最多显示多少条（`find` 会报 `truncated`
 READ_BEFORE = 2        # 点开一条命中时，往前给几句
 READ_AFTER = 6         # 往后给几句 —— 一屏读得下，且够看出上下文
 READ_LINE_H = 15.0     # 展开块每行的高度（与 `search_card_height` 成对）
-IMPORT_ROW = 22.0      # 导入确认卡一行一门课
-IMPORT_HEAD = 20.0     # 导入确认卡的标题行
 
 # ── 新增课程（2026-09-28）────────────────────────────────────────────
 # ⭐ 形状是 **inline row**：点「＋」让**底部那条自己**换成输入行，不是弹 sheet、
@@ -581,9 +578,6 @@ class Handles(typing.NamedTuple):
     # 同理：新增课程也走不到（没有真键盘）—— 「敲入 X 然后回车」的程序化版本。
     # ⚠️ 它**与手输同一条路**（`submit_add`），判断仍在 `courses.plan_add`。
     add_course: typing.Callable[[str], None]
-    # 同理：导入课表那条路也走不到跑器里（要真拖一个 `.ics`）。
-    # ⚠️ 它**只解析、不落盘** —— 建课要人点「新建这些课」。
-    import_timetable: typing.Callable[[list], None]
     # 删课那条路**也**走不到跑器里：右键菜单点不了，而确认框是模态的（会把跑器卡住）。
     # → 这个入口跳过确认框（`ask=False`），**其余全同**（`courses.delete` + `delete_msg`）。
     # ⚠️ 生产路径永远 ask=True。
@@ -723,6 +717,7 @@ def readiness_line(r: courses.Readiness) -> str:
 def last_course_of(rows) -> str | None:
     """「上次那门」= **最近一次真上过课**的那门（`last_session` 是 ISO 日期，可直接比）。
 
+    ⭐ 也是「最可能那门」（预选 / 回车）的**唯一口径**（2026-12-12 课表导入删掉之后）。
     没有历史 → `None`（回车什么都不做，不猜）。
     """
     best = None
@@ -737,71 +732,6 @@ def last_course_of(rows) -> str | None:
 #: 而 `charactersIgnoringModifiers` 在 Shift 下仍给 `1`，所以用字符本身判断就够）。
 _KEY_MODS = (1 << 20) | (1 << 18) | (1 << 19)
 
-# ── 「最可能那门」：预选与回车共用的唯一口径（2026-10-18）──────────────
-#: 课表里「马上要开」的窗口（分钟）。现在没在上的课，`SOON_MIN` 分钟内要开的也算
-#: 「就是它」—— 学生走进教室落座那几分钟里按回车，命中的正是下一节。
-SOON_MIN = 20.0
-
-
-class Likely(typing.NamedTuple):
-    """「最可能那门」+ 为什么。`why` 画在**选中那张卡**的第二行（`_make_card` 的 `why`）。
-
-    `tier` 是**证据强度**，不是排序（2026-11-18 首页改版加的，给 `home_model` 用）：
-      · `"now"`  —— 课表上**正开着**（强证据，可以出顶部条并给「开始」按钮）；
-      · `"soon"` —— 课表上 `SOON_MIN` 分钟内要开（强证据，同上）；
-      · `"last"` —— 只是**上次上过**那门（弱证据：只在那格标「上次」，**不许**重排、
-                   **不许**出顶部条 —— 顶部条要「现在就该上」才成立）。
-    `start` 是①②档那节的**开始时刻**（`Suggest` 的钟点来源）；③档 `None`。
-    ⚠️ 两个字段都是**纯加字段**，`why` 文案与取值口径一字未动 —— 现有调用方不受影响。
-    """
-    course: str
-    why: str
-    tier: str = ""
-    start: datetime.datetime | None = None
-
-
-def likely_course(entries, when, *, last_used=None, soon_min=SOON_MIN) -> Likely | None:
-    """`when` 这一刻最可能该上的那门。**纯函数**（课表 / 时刻 / 上次那门全从入参来）。
-
-    排序（作者 2026-10-18 定的口径 —— 取代原来「课表 now + 历史同周同点」那两条信号）：
-      ① 课表里**正开着**的时段：`Slot.minutes` 写了时长就按真实覆盖算
-         （含跨过整点的长课）；没写（0）就退回「同一小时」那条老口径；
-      ② 课表里 **`soon_min` 分钟内**要开的时段（取最近的那个）；
-      ③ 都没有 → `last_used`（最近一次真上过课的那门）；
-      ④ `last_used` 也没有 → `None`（**没有证据就不猜**：回车什么都不做，不挑第一张卡）。
-    ⚠️ 每一档同时报到 `Likely.tier`（`now` / `soon` / `last`）与 `Likely.start` ——
-       首页要区分**强证据**（①②，可以出顶部条）与**弱证据**（③，只标「上次」）。
-       那两档的判据本身没变，只是**多报了一个字段**。
-    ⚠️ 双周课 / 停课日走 `Slot.on_week()` —— 那条规则的唯一定义点在 `timetable.Slot`。
-    ⚠️ 并列时取**更晚开始**的那个（同时段两门时，"刚开的那节"更可能是现在这节），
-       再并列按课号排 —— 同一个输入永远给同一个答案。
-    """
-    covering, soon = [], []
-    for code, slots in entries or ():
-        code = str(code)
-        for s in slots or ():
-            if s.weekday != when.weekday() or not s.on_week(when.date()):
-                continue
-            start = when.replace(hour=s.hh, minute=s.mm, second=0, microsecond=0)
-            if start > when:
-                if (start - when).total_seconds() <= soon_min * 60.0:
-                    soon.append((start, code, s))
-                continue
-            if (when - start).total_seconds() < (s.minutes or 60) * 60.0:
-                covering.append((start, code, s))
-    if covering:
-        _start, _code, _s = max(covering, key=lambda x: (x[0], x[1]))
-        return Likely(_code, f"课表上 {_s.hh:02d}:{_s.mm:02d} 是这门",
-                      "now", _start)
-    if soon:
-        _start, _code, _s = min(soon, key=lambda x: (x[0], x[1]))
-        return Likely(_code, f"课表上 {_s.hh:02d}:{_s.mm:02d} 就要上这门",
-                      "soon", _start)
-    if last_used:
-        return Likely(str(last_used), "上次上的是这门", "last")
-    return None
-
-
 def key_intent(char, order, chosen=None, *, editing=False, modifiers=0) -> tuple[str, str] | None:
     """一个**按键** -> 该做什么：`("select", 课号)` / `("start", 课号)`；`None` = 不处理。
 
@@ -811,7 +741,7 @@ def key_intent(char, order, chosen=None, *, editing=False, modifiers=0) -> tuple
     ⚠️ 带 ⌘ / ⌃ / ⌥ 的也不处理：那是系统快捷键，不是选课。
     ⚠️ 数字只认 `1`–`5`（`DIGIT_SLOTS`）—— 面板上看得见的提示也只画五张。
     ⭐ **回车 = 开始上课**（2026-10-18 作者口径）：用的是 `chosen` —— 点过的那张 /
-       预选的「最可能那门」（`likely_course`）。没有它 → `None`，事件照常往下走
+       预选的「最可能那门」（`last_course_of`）。没有它 → `None`，事件照常往下走
        （**不猜第一张卡**）。
     """
     if editing or not char or (int(modifiers) & _KEY_MODS):
@@ -1303,143 +1233,14 @@ def _make_search_card(hits, *, width, open_idx=None, open_text=None,
                     alpha=0.70, truncate=True))
     return view, (targets or [])
 
-def timetable_files(files) -> list:
-    """从拖进来的一堆文件里挑出**课表**。**纯函数** —— 判据指得到它。
-
-    ⚠️ 只按扩展名挑，**不按内容** —— 拖错一个 `.ics` 进去最坏是"认不出课"，
-       而按内容猜（比如试着解析每个文件）会让一次误拖变成一次静默的解析尝试。
-    """
-    return [p for p in (files or [])
-            if str(p).lower().endswith((".ics", ".ical"))]
-
-
-def drop_split(paths) -> tuple[list, list]:
-    """拖进来的一串 → `(课表, 其余)`。**纯函数。**
-
-    ⚠️ 抽出来是因为「**哪些算课表、剩下哪些**」是本文件里唯一处分流判断，
-       而它原来是内联在 `run_prep` 里的一行 —— `run_prep` 要起整个面板才能跑，
-       于是那一行**没有任何判据**（本文件一直被这种事咬）。
-
-    ⚠️ **`其余` 不是「能归档的」** —— 它是「不是课表的那部分」，里面可能有
-       `.txt` / 文件夹这种**两条下游都不收**的东西。谁用它谁自己再过一遍
-       `extract.is_supported`（`run_prep` 走的就是那条）。
-    """
-    ics = timetable_files(paths)
-    return ics, [p for p in (paths or []) if p not in ics]
-
-
 def acceptable(paths) -> bool:
     """这一串拖进来的，**面板收不收** —— 悬停高亮与松手分流**共用这一条**。纯函数。
 
     ⚠️ 存在的理由同 `extract.is_supported`：两个入口（底部落点条 / 课程卡片）各写一份
        判据，用户就会看到「高亮说能收、松手说不要」。
-    ⚠️ 它是**并集**，因为下游有**两条**：
-       · 课件 → `run_prep`（判据是 `extract.is_supported`，走 `expand` 摊平）
-       · `.ics` → `run_import`（判据是 `timetable_files`，**只看扩展名**）
-       少了任何一条都会出错，而且方向相反：
-       · 只判课件 → 拖 `.ics` **不高亮**（说"收不了"），松手**却真导入了**（2026-09-29 实测）；
-       · 只判课表 → 拖 pdf 不高亮，松手却归档了。
-       ⚠️ 这正是 `REVIEW §9.2 #5` 那条的镜像 —— 那次是"高亮着却收不了"，
-          这次是"不高亮却收下了"。两种都源自「悬停判的和松手做的是两件事」。
     """
     from extract import expand as _expand
-    return bool(_expand(paths)[0]) or bool(timetable_files(paths))
-
-
-def ics_course_row(c, *, known=None) -> dict:
-    """`timetable.Course` → 导入确认卡的一行。**纯函数。**
-
-    `state`：`new`（会新建）· `exists`（这门课已经有了）· `bad`（课号形状不对）。
-    ⚠️ 判据是 `courses.plan_add` —— **别在这里再写一份**（它才是「能不能建」的
-       唯一定义点，`cl course` 与新增课程那条路共用它）。
-    """
-    import courses as C
-    want = T.suggest_code(c.name) or c.name
-    plan = C.plan_add(want, list(known or ()))
-    action = plan.get("action")
-    # ⚠️ `plan_add` 的四个动作是 `bad` / **`exists`** / `pick` / `create` ——
-    #    **`exists` 是「已经有这门课了」，`pick` 是「多命中、要你挑」**，两个都要算「已有」。
-    #    第一版只判了 `pick` → 现成的课全被标成「课号形状不对，跳过」，而它一个字都没说错。
-    state = "new" if action == "create" else (
-        "exists" if action in ("exists", "pick") else "bad")
-    whens = []
-    for s in sorted(c.slots, key=lambda x: (x.weekday, x.hh, x.mm)):
-        d = "一二三四五六日"[s.weekday]
-        extra = f" 每{s.interval}周" if s.interval > 1 else ""
-        whens.append(f"周{d} {s.hh:02d}:{s.mm:02d}{extra}")
-    return {"name": c.name, "want": want, "state": state,
-            "when": " · ".join(sorted(set(whens))) or "（没说时间）",
-            "events": c.events}
-
-
-def import_card_height(rows) -> float:
-    """导入确认卡的高度 —— **与 `_make_import_card` 的排版循环逐项对应**。
-
-    ⚠️⚠️ **必须留出底部按钮行**（2026-09-29 修的）：`_make_import_card` 在行循环
-       结束后把「新建这些课」/「取消」画在 `y = CARD_PAD`，而循环推导出的**最后
-       一行 y 也正好是 `CARD_PAD`** → 最后一门课那行**与按钮叠在一起**。
-       对照 `card_height`：有按钮时它额外加了 `CARD_GAP_V + BTN_H`。
-    """
-    return (CARD_PAD + IMPORT_HEAD + max(len(rows or []), 1) * IMPORT_ROW
-            + CARD_GAP_V + BTN_H + CARD_PAD)
-
-
-def _make_import_card(rows, *, width, warn, on_confirm, on_cancel, targets=None):
-    """导入确认卡。返回 `(视图, targets)`。**确认之前一个字节都不落盘。**
-
-    ⚠️ 回来的 target 必须由调用方持有（`setTarget_` 是**弱引用**）。
-    """
-    from AppKit import NSColor, NSFont, NSView, NSMakeRect
-
-    h = import_card_height(rows)
-    inner_w = width - 2 * CARD_PAD
-    view = NSView.alloc().initWithFrame_(NSMakeRect(0.0, 0.0, width, h))
-    view.setWantsLayer_(True)
-    view.layer().setCornerRadius_(CARD_RADIUS)
-    view.layer().setBorderWidth_(HAIRLINE)
-    white = NSColor.whiteColor()
-    view.layer().setBorderColor_(white.colorWithAlphaComponent_(CARD_LINE_A).CGColor())
-    view.layer().setBackgroundColor_(white.colorWithAlphaComponent_(CARD_FILL_A).CGColor())
-    targets = targets if targets is not None else []
-
-    def _btn(text, x, y, w, action, primary=False):
-        b = panel.make_button(NSMakeRect(x, y, w, BTN_H))
-        (panel.style_primary if primary else panel.style_secondary)(b, text, size=12.0)
-        t = _target(action)
-        b.setTarget_(t)                                  # ⚠️ 弱引用 —— 靠 targets 留
-        b.setAction_("act:")
-        targets.append(t)
-        view.addSubview_(b)
-
-    y = h - CARD_PAD
-    y -= IMPORT_HEAD
-    n_new = sum(1 for r in rows or [] if r["state"] == "new")
-    view.addSubview_(panel.make_label(
-        f"认出了 {len(rows or [])} 门课 —— 新建其中 {n_new} 门？",
-        NSMakeRect(CARD_PAD, y, inner_w, IMPORT_HEAD - 4.0), 12.0, truncate=True))
-    for r in rows or [None]:
-        y -= IMPORT_ROW
-        if r is None:
-            view.addSubview_(panel.make_label(
-                "这份课表里没认出任何课程", NSMakeRect(CARD_PAD, y + 4.0, inner_w, 16.0),
-                11.0, alpha=DIM))
-            continue
-        tag = {"new": "", "exists": "（已有）", "bad": "⚠️ 课号形状不对，跳过"}[r["state"]]
-        view.addSubview_(panel.make_label(
-            f"{r['want']}{tag}", NSMakeRect(CARD_PAD, y + 4.0, 200.0, 16.0), 11.0,
-            alpha=(1.0 if r["state"] == "new" else DIM), truncate=True))
-        view.addSubview_(panel.make_label(
-            r["when"], NSMakeRect(CARD_PAD + 208.0, y + 4.0, inner_w - 208.0, 16.0),
-            11.0, alpha=DIM, truncate=True))
-    y = CARD_PAD
-    # 主按钮在最右（macOS 惯例；2026-10-13 与收尾卡、课程卡统一）
-    _btn("取消", width - CARD_PAD - 200.0, y, 92.0, on_cancel)
-    _btn("新建这些课", width - CARD_PAD - 100.0, y, 100.0, on_confirm, primary=True)
-    if warn:
-        view.addSubview_(panel.make_label(
-            "；".join(warn)[:120], NSMakeRect(CARD_PAD, y + 4.0, inner_w - 216.0, 16.0),
-            10.0, alpha=DIM, truncate=True))
-    return view, targets
+    return bool(_expand(paths)[0])
 
 
 def batch_card_height(verdicts) -> float:
@@ -1679,8 +1480,8 @@ def _make_card(r: courses.Readiness, *, on_start, on_drop_files, width,
                start_note=""):
     """一张卡 = 一个落点 + 两行内容（+ 跑过之后的结果列表）。
 
-    `hinted` = **选中的那张**（课表猜的，或用户点过的）：只有它画「开始上课」。
-    `why` = 课表为什么猜它 —— 画在**这张卡**的第二行（原来在底栏，离卡太远，2026-10-14）。
+    `hinted` = **选中的那张**（预选的上次那门，或用户点过的）：只有它画「开始上课」。
+    `why` = 为什么选它 —— 画在**这张卡**的第二行（原来在底栏，离卡太远，2026-10-14）。
     `on_select(course)` = 点没选中的卡 → 选中它（整张卡就是点击目标，卡上不再各挂一颗按钮）。
     `index` = 卡号（1 起）。**只在前 5 张画**，它是数字键选课的可见提示（小号、低对比）。
     `on_export()` = 「导出清单」按钮的动作（`not_added` 非空时才出现）。
@@ -1715,8 +1516,6 @@ def _make_card(r: courses.Readiness, *, on_start, on_drop_files, width,
     #    永久高亮的卡（见 `panel.make_drop_target` 的说明）。
     def _enter(pb):
         # ⚠️ 判据是 `acceptable()` —— 「面板收不收」的**唯一定义点**（与落点条共用）。
-        #    它比"摊平后有能抽的"宽：下游有**两条**（课件走 `prep`、`.ics` 走
-        #    `run_import`），少了 `.ics` 那条就会「不高亮却收下了」（2026-09-29 实测）。
         #    更早的错法（原来只看 `bool(panel.file_paths(pb))` → 文件夹、`.txt`
         #    全高亮说"能收"）见 `REVIEW §9.2 #5`。
         #    ⚠️ 拒的时候**也要不高亮**：HIG 逐字要求"收不了时给显式反馈（`circle.slash`）、
@@ -1966,33 +1765,28 @@ def _make_card(r: courses.Readiness, *, on_start, on_drop_files, width,
 # ── 首页「格子」稿（2026-11-18 Owen 定「1 · 格子」；原型 `classlive-web-spike` `/home4`）──────
 # ⭐ 三条从原型带过来的规矩：
 #    ① **格子顺序永不因为猜测而变**（数字键 = 位置；NN/g 空间记忆：建议另放一处，原位照旧）；
-#    ② 顶部那块「现在该上」**只在强证据**（课表 now / soon）时出现；弱证据（上次那门）只在原格亮一档；
-#    ③ 一屏只有**一块实心白**：顶部块里的「开始上课」。其余全靠白的不同透明度分层。
+#    ② 预选（上次那门）只在原格亮一档，不另起一块；
+#    ③ 白的不同透明度分层，不堆实心块。
 CELL_H = 84.0          # 一格：课号 / 课名 / 一条事实，三行（原型 84px）
 CELL_PX, CELL_PY = 16.0, 12.0
 SHEET_RADIUS = 12.0
 SHEET_FILL_A = 0.035   # 整张表一块底，格与格之间只有发丝线 —— 不是 N 张一模一样的圆角卡
 SHEET_LINE_A = 0.07
-CELL_HOT_A = 0.06      # 选中 / 课表那门 / 上次那门
+CELL_HOT_A = 0.06      # 选中 / 上次那门
 CELL_DROP_A = 0.10     # 拖拽悬停
-FEAT_H = 76.0
-FEAT_FILL_A = 0.07
-FEAT_BTN_W, FEAT_BTN_H = 96.0, 32.0
 HOME_GAP = 12.0
 GUIDE_H = 64.0
 KEY_A = 0.22           # 数字键提示：在，但不抢
 CELL_DROP_TEXT = "松手，加到这门课"
 
 
-def home_body_height(n: int, *, feat: bool, guide: bool) -> float:
-    """首页卡片区的**自然**高度（不含课后结果卡）：顶部块 + 引导块 + ⌈n/2⌉ 行格子。
+def home_body_height(n: int, *, guide: bool) -> float:
+    """首页卡片区的**自然**高度（不含课后结果卡）：引导块 + ⌈n/2⌉ 行格子。
 
     ⚠️ 与 `refresh()` 里的排版**同一组常数**（`card_height` 那条纪律）。
     """
     rows = max(0, int(n)) // 2 + 1          # 末尾永远有一格「＋ 新增课程」
     h = rows * CELL_H
-    if feat:
-        h += FEAT_H + HOME_GAP
     if guide:
         h += GUIDE_H + HOME_GAP
     return h
@@ -2002,8 +1796,7 @@ def tile_sub(tile, *, selected: bool, picked: bool, can_start: bool,
              start_note: str = "") -> tuple[str, bool]:
     """格子第三行：`(文字, 是否提亮)`。**一格只说一件事。**
 
-    选中且能开课 → 说下一步怎么做（再点一下 / 回车）；否则给一条事实：
-    下次课（有课表）→ 上次上过（没课表）→ 空。
+    选中且能开课 → 说下一步怎么做（再点一下 / 回车）；否则给一条事实：上次上过 → 空。
     """
     if selected and can_start:
         if start_note:
@@ -2012,7 +1805,7 @@ def tile_sub(tile, *, selected: bool, picked: bool, can_start: bool,
             return "再点一下开始上课", True
         if tile.mark == "last":
             return "上次上的这门，回车继续", True
-    fact = tile.next_slot or (f"{tile.last_text}上过" if tile.last_text else "")
+    fact = f"{tile.last_text}上过" if tile.last_text else ""
     return fact, bool(selected or tile.mark)
 
 
@@ -2147,72 +1940,8 @@ def _make_sheet(cells, *, width):
     return sheet
 
 
-def _make_feat(sug, title, *, width, on_start, start_note, on_drop_files):
-    """顶部「现在该上」那块：课号 + 课名 | 相对时间 + 唯一一颗实心白「开始上课」。整块也是落点。"""
-    from AppKit import NSMakeRect
-    holder: dict = {}
-
-    def _enter(pb):
-        ok = acceptable(panel.file_paths(pb) or [])
-        _layer_fill(holder["view"], CELL_DROP_A + 0.04 if ok else FEAT_FILL_A, animate=True)
-        if ok:
-            holder["rel"].setStringValue_(CELL_DROP_TEXT)
-        return ok
-
-    def _exit():
-        _layer_fill(holder["view"], FEAT_FILL_A, animate=True)
-        holder["rel"].setStringValue_(sug.rel)
-
-    def _drop(paths):
-        _exit()
-        return on_drop_files(sug.code, paths)
-
-    view = panel.make_drop_target(_enter, _drop, _exit)
-    holder["view"] = view
-    view.setFrame_(NSMakeRect(0.0, 0.0, width, FEAT_H))
-    view._course = sug.code
-    view._tag = "feat"
-    view._targets = []
-    _layer_fill(view, FEAT_FILL_A, radius=SHEET_RADIUS)
-    pad = 16.0
-    btn_w = (150.0 if start_note else FEAT_BTN_W) if on_start is not None else 0.0
-    rel_w = 120.0
-    text_w = width - 2 * pad - btn_w - rel_w - 24.0
-    view.addSubview_(panel.make_label(sug.code, NSMakeRect(pad, FEAT_H - pad - 24.0, text_w, 24.0),
-                                      20.0, bold=True, truncate=True))
-    t = _CJK_PARENS.sub(lambda m: f"（{m[1].strip()}）", title or "")
-    if t.startswith(sug.code):
-        t = t[len(sug.code):].strip()
-    view.addSubview_(panel.make_label(t, NSMakeRect(pad, pad - 1.0, text_w, L1_H), 13.0,
-                                      alpha=uitokens.TEXT_2, truncate=True))
-    x_btn = width - pad - btn_w
-    rel = panel.make_label(sug.rel, NSMakeRect(x_btn - 12.0 - rel_w, (FEAT_H - L2_H) / 2.0 - 1.0,
-                                               rel_w, L2_H), 12.0, alpha=uitokens.TEXT_2,
-                           truncate=True)
-    try:
-        rel.setAlignment_(2)                           # 右对齐，贴着按钮
-    except Exception:                                  # noqa: BLE001
-        pass
-    holder["rel"] = rel
-    view.addSubview_(rel)
-    if on_start is not None:
-        b = panel.make_button(NSMakeRect(x_btn, (FEAT_H - FEAT_BTN_H) / 2.0, btn_w, FEAT_BTN_H))
-        if start_note:
-            panel.style_secondary(b, start_note, size=12.0)
-            b.setEnabled_(False)
-            b.setToolTip_("更新装完面板会自己重开")
-        else:
-            panel.style_primary(b, "开始上课", size=13.0)
-            t_ = _target(lambda: on_start(sug.code))
-            b.setTarget_(t_)
-            b.setAction_("act:")
-            view._targets.append(t_)
-        view.addSubview_(b)
-    return view
-
-
 def _make_guide(*, width):
-    """全新用户（一门课什么都没有）那块引导：一句做什么 + 一句淡的「再拖课表会怎样」。"""
+    """全新用户（一门课什么都没有）那块引导：一句做什么 + 一句淡的「之后会怎样」。"""
     from AppKit import NSMakeRect, NSView
     v = NSView.alloc().initWithFrame_(NSMakeRect(0.0, 0.0, width, GUIDE_H))
     _layer_fill(v, CELL_HOT_A, radius=SHEET_RADIUS)
@@ -2220,7 +1949,7 @@ def _make_guide(*, width):
     v.addSubview_(panel.make_label("先把这学期的课件拖进来，会自动分到各门课。",
                                    NSMakeRect(pad, GUIDE_H / 2.0 + 1.0, width - 2 * pad, L1_H),
                                    13.0, truncate=True))
-    v.addSubview_(panel.make_label("再拖一份课表 .ics，到点就会把要上的那门放在最上面。",
+    v.addSubview_(panel.make_label("上过一节之后，下次打开会先选中上次那门。",
                                    NSMakeRect(pad, GUIDE_H / 2.0 - L2_H - 3.0, width - 2 * pad, L2_H), 12.0,
                                    alpha=uitokens.TEXT_3, truncate=True))
     return v
@@ -2673,38 +2402,14 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
             _start_now(course)
 
     rs = load()
-    # ⭐⭐ **预选「最可能那门」**（plan §5.4.4）。口径**只有一条**，在 `likely_course`：
-    #    课表里正开着 / `SOON_MIN` 分钟内要开 → 否则最近一次真上过课的那门。
-    #    ⚠️ **只改顺序、只改选中态**，**一个状态都不写**（`courses.set_attribution`
-    #       那种都不碰）—— 认错课的代价是"那门课每一句翻译都在用错词"（§2.4 B 已定）。
-    def _likely():
-        """此刻「最可能那门」—— build 时算一次、导入课表时重算一次，不开计时器。
-
-        ⚠️ 任何读失败 = **不猜**（2026-10-01 审查 #24）：预选是锦上添花的功能，
-           而这里的读路径按 store 的口径**会抛**（`timetable.json` 坏 / 版本不认识）
-           —— 原来裸奔时一个坏文件能让**整个开课面板起不来**（只剩一条 traceback）。
-           ⚠️ 修法是接住**并出声**，不是把坏文件当空（后者会让下次写入覆盖真内容）。
-        """
-        import store
-        _at = datetime.datetime.now()
-        # ⭐ 首页（`home_model.build`）要用**同一份**课表和**同一个时刻** —— 存下来，
-        #    否则顶部块（home_model 算）和回车开的那门（这里算）可能跨过一个边界而分叉。
-        S["tt"] = ([], _at)
-        try:
-            ent = T.load(store.load_json(paths.timetable(root=state_root), {}))
-        except (store.StoreError, OSError) as e:
-            print(f"⚠ 课表读不出来（{type(e).__name__}: {str(e)[:70]}）"
-                  f"—— 这次不做课表预选", flush=True)
-            return None
-        S["tt"] = (ent, _at)
-        return likely_course(ent, _at, last_used=last_course_of(rs))
-
-    S["likely"] = _likely()
+    # ⭐⭐ **预选「最可能那门」** = 最近一次真上过课的那门（`last_course_of`）。
+    #    ⚠️ **只改选中态**，**一个状态都不写** —— 认错课的代价是"那门课每一句翻译都在用错词"。
+    S["likely"] = last_course_of(rs)
 
     def pick(course):
         """点一张没选中的卡 → 选中它（2026-10-14 取代「不是这门？」：纠错 = 直接点对的那张）。
 
-        ⚠️ 不写任何持久状态 —— 下一次开面板重新按课表/历史算，这是**每节课**的事。
+        ⚠️ 不写任何持久状态 —— 下一次开面板重新按历史算，这是**每节课**的事。
         ⚠️⚠️ **必须 `_later`**：这是卡片 `mouseDown_` 里调的，同步 `refresh()` 会把正在
            处理事件的那张卡整块拆掉（同「不是这门？」2026-09-29 那次，机制见 `_later`）。
         """
@@ -2717,8 +2422,7 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         ⚠️ 与 `refresh()` 里算卡片选中态的那个式子（`_sel`）**同源** ——
            两处各写一份的话，回车的课和按钮的课会不是同一门（而那种错不出声）。
         """
-        lk = S.get("likely")
-        return S.get("picked") or (lk.course if lk else None)
+        return S.get("picked") or S.get("likely")
 
     def _on_key(event):
         """数字键 `1`–`5` → 选中那门；**回车 → 用选中的那门直接开始上课**。
@@ -2777,13 +2481,10 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
     _vis = NSScreen.mainScreen().visibleFrame()
     _card_h = CELL_H if rs else empty_card_height()
     if rs:
-        # ⭐ 首页格子稿：⌈n/2⌉ 行格子 + 顶部块（强证据才有）+ 引导块（全新用户）。
+        # ⭐ 首页格子稿：⌈n/2⌉ 行格子 + 引导块（全新用户）。
         #    超过屏幕 60% 才滚 —— 同 `body_height` 的封顶。
         import home_model as _hm
-        _lk0 = S.get("likely")
-        _nat = home_body_height(
-            len(rs), feat=bool(_lk0 and getattr(_lk0, "tier", "") in ("now", "soon")),
-            guide=_hm._first_run(rs))
+        _nat = home_body_height(len(rs), guide=_hm._first_run(rs))
         body_h = min(_nat, max(_card_h, _vis.size.height * BODY_SCREEN_FRACTION))
     else:
         body_h = body_height(len(rs), _vis.size.height, card_h=_card_h)
@@ -3046,12 +2747,12 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
            —— 作者 2026-09-28 的口径，也是 `doctor`/`update` 那条「大模型要不要下
            是用户的决定」。这里与 `update.run_step("models")` 用同一套口径。
         ⚠️ **不占 `S["busy"]`** —— 那是 prep 的串行器。占着它，用户在这十几分钟里
-           就没法拖课件配课表了，而 HIG 那条恰恰说「别让大下载挡住 onboarding」。
+           就没法拖课件了，而 HIG 那条恰恰说「别让大下载挡住 onboarding」。
         """
         if S.get("downloading"):
             return
         S["downloading"] = True
-        _status("正在下语音模型 —— 你可以同时配课表 / 拖课件")
+        _status("正在下语音模型 —— 你可以同时拖课件")
 
         def work() -> None:
             try:
@@ -4014,7 +3715,6 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
 
     def _drop_enter(pb):
         # ⚠️ 判据是 `acceptable()` —— 与卡片那条**共用同一个定义点**
-        #    （`extract.is_supported` 只管"能不能被抽取"，而下游还有 `.ics`→`run_import`）。
         #    原来只看 `bool(file_paths(pb))` → 文件夹、`.txt` 全高亮说"能收"，
         #    松手才在 prep 里判 unsupported（`REVIEW §9.2 #5`）。
         ok = acceptable(panel.file_paths(pb) or [])
@@ -4257,10 +3957,10 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         if p.runModal() == 1:                             # NSModalResponseOK
             run_batch([str(u.path()) for u in p.URLs()])
 
-    # ⭐ 导入（选一堆课件 / 课表 → 批量归档）：标题行，搜索框右边、关闭左边。
+    # ⭐ 导入（选一堆课件 → 批量归档）：标题行，搜索框右边、关闭左边。
     _pick_btn = _icon_button(
         NSMakeRect(WIDTH - PAD - 2 * HEAD_BTN - 4.0, h - PAD - TITLE_H + 4.0, HEAD_BTN, HEAD_BTN),
-        "doc.badge.plus", "导入课件 / 课表…")
+        "doc.badge.plus", "导入课件…")
     _pick_t = _target(_pick_batch_files)
     _pick_btn.setTarget_(_pick_t)                         # ⚠️ 弱引用 —— 靠这里留
     _pick_btn.setAction_("act:")
@@ -4336,7 +4036,7 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         ⚠️⚠️ **这里刻意只有一个参数。** 原来有个 `alpha=1.0`，而调用点从 2026-09-29
            （`610dddf`）起一直按「显示秒数 / `0` = 不自动消失」的语义往那儿传
            —— 本函数**从来没有过计时逻辑**，于是那三处 `, 0)` 把文字设成了**全透明**：
-           状态行一片空白（「正在验证…」和课表推测的理由用户根本看不见）。
+           状态行一片空白（「正在验证…」那类提示用户根本看不见）。
            2026-10-12 全仓审查核实、逐点改掉。
            → **语义只留一种：状态文字一律可见。** 真要做「几秒后消失」，
              得先把那个计时器写出来，别再用一个不肯定的位置参数去暗示它。
@@ -4381,14 +4081,6 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         # ⚠️ 捕获**这一代**的对象（2026-10-01 质量审查：四处代际守卫收敛成 `_stale`）
         gen = S["search"] = {"q": q, "hits": [], "total": 0, "truncated": False,
                              "busy": True, "err": "", "open": None, "open_text": None}
-        # ⚠️⚠️ **两个模式必须真互斥**（2026-09-29 修）。它们各从自己的入口进、
-        #    不共用一个状态位，而 `refresh` 里是按 `ics → 搜索` 的顺序挨个 `return` 的
-        #    —— 所以只设 `S["search"]` 是**不够**的：在导入卡上敲回车，`refresh` 会先撞上
-        #    前面那支并 `return`，状态行报「命中 N 处」而屏上**毫无变化**。
-        #    ⚠️ 选「进来就清掉另一个」而不是「把搜索那支提到最前」：后者要搬代码块，
-        #       而且会让屏上优先级与实际入口脱节。
-        #    （原来还有第三个「课次」模式，2026-10-13 随功能一起删了。）
-        S["ics"] = None
         set_status(f"搜「{q}」…")
         _later(refresh)
 
@@ -4436,96 +4128,6 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         s["open"] = i
         _later(refresh)
 
-    # ── 课表导入（把 `.ics` 拖进来）──────────────────────────────────
-    def run_import(files: list):
-        """⭐ **先解析给你看清楚，确认了才建课** —— 这一步一个字节都不落盘。
-
-        ⚠️ **批量必确认**：业界对批量动作的通行做法，而且 Google / Apple 的日历
-           导入**都没有撤销功能**（调研核过）→ 猜错了只能自己收拾。
-        ⚠️ 解析在工作线程里（读文件 + 可能上兆的字节）。
-        """
-        # ⭐ 代际守卫（2026-10-01 审查 #13，同 `run_search` 那条）：把**这一代**的
-        #    状态对象抓在手里 —— 取消/重拖会把它整个换掉，旧线程回来时**认对象**，
-        #    不许 `S.get("ics")` 抓到新一代再覆盖（那会用旧批结果盖新批，
-        #    确认后可能建错课）。
-        gen = S["ics"] = {"rows": [], "warn": [], "slots": {}, "busy": True, "err": ""}
-        _later(refresh)
-
-        def work():
-            keep: dict = {}
-            try:
-                known = courses.list_courses(glossary, state_root=state_root)
-                rows, warn = [], []
-                for f in files:
-                    data = pathlib.Path(str(f)).read_bytes()
-                    got, w = T.parse(data)
-                    warn.extend(w)
-                    for c in got:
-                        r = ics_course_row(c, known=known)
-                        rows.append(r)
-                        # ⭐ 把**时段**留下来 —— 导入完 `.ics` 就扔的话，
-                        #    §5.4.4 那个预选**没有数据源**（作者 2026-09-29 发现的缺口）。
-                        if r["state"] != "bad":
-                            keep.setdefault(r["want"], []).extend(c.slots)
-                res = {"rows": rows, "warn": warn, "slots": T.dump(sorted(keep.items()))}
-            except Exception as e:                            # noqa: BLE001
-                res = {"rows": [], "warn": [],
-                       "err": f"{type(e).__name__}: {e}"}
-            if _stale(gen, "ics"):                            # 这一代已被取消/重拖顶掉
-                return
-            gen.update(res)
-            gen["busy"] = False
-            from PyObjCTools import AppHelper
-            AppHelper.callAfter(refresh)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def confirm_import():
-        """确认 → 真的建课。**只建 `state == "new"` 那些**（已有的跳过、坏的跳过）。"""
-        s = S.get("ics")
-        if not s or s.get("busy"):
-            return
-        made, failed = [], []
-        for r in s.get("rows") or []:
-            if r["state"] != "new":
-                continue
-            try:
-                if courses.create(courses.glossary_file(glossary, r["want"]), r["want"]):
-                    made.append(r["want"])
-                else:
-                    failed.append(r["want"])      # `"x"` 模式撞上已存在 → 没建成
-            except Exception as e:                            # noqa: BLE001
-                # ⚠️ 一门坏不影响其余，但**必须计数**（2026-10-01 审查 #14）：
-                #    原来 `pass` 掉，状态行的「新建 N 门 + 跳过 M 门」对不上总数，
-                #    用户看不出有一门消失了 —— 与下面那句注释自己的承诺相矛盾。
-                failed.append(r["want"])
-                print(f"⚠ 建课失败 {r['want']}：{type(e).__name__}: {str(e)[:60]}")
-        S["ics"] = None
-        # ⭐ **把时段存下来** —— 这是预选（§5.4.4）唯一的数据源。
-        #    ⚠️ 只在用户**点了确认**之后写（前面一直没落盘）。
-        if s.get("slots"):
-            try:
-                import store
-                store.save_json(paths.timetable(root=state_root), s["slots"])
-                S["likely"] = _likely()             # 立刻生效，不用重开面板
-            except Exception as _e:                            # noqa: BLE001
-                print(f"⚠ 课表存不下来（预选会没有数据源）：{_e}")
-        # ⚠️ 有几个没建成也要说 —— 别让"新建了 3 门"读起来像"4 门都成了"
-        _skip = len([r for r in (s.get("rows") or []) if r["state"] != "new"])
-        set_status(f"新建了 {len(made)} 门课" +
-                   (f"，跳过 {_skip} 门" if _skip else "") +
-                   (f"，⚠ {len(failed)} 门没建成" if failed else ""))
-        # ⚠️⚠️ **必须 `_later`**（2026-09-29 修）—— 这是导入确认卡上「新建这些课」
-        #    那个 `NSButton` 的 action，同步 `refresh()` 会把 sender 所在的导入卡
-        #    （连同 sender 自己）在 `NSCell` 的跟踪循环**还在栈上**时拆掉。
-        #    症状见 `_later` 的说明：**主线程被占住 → 之后所有按钮都点不动**。
-        _later(refresh)
-
-    def cancel_import():
-        S["ics"] = None
-        _later(refresh)
-
-
     def _search_ready():
         s = S.get("search")
         if s is None:
@@ -4555,27 +4157,13 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         「**is disabled if DEVONthink is not sure enough**」、我们自己的
         `classify.py` 早就写着「宁可答空，不要硬凑」。
         """
-        # ⭐ **落点条与卡片走同一条分流**（2026-09-29 补的这一半）。
-        #    原来这里只 `_expand`，而 `.ics` 不在课件支持集里 → 拖课表到**底部落点条**
-        #    时 `acceptable()`（高亮）说"收"、这里却回"这些都不收" ——
-        #    **悬停判的和松手做的是两件事**，正是 `acceptable()` 的 docstring 里
-        #    想消灭的那个形状。⚠️ 与 `run_prep` 同形，两处不许再分叉。
-        #    ⚠️ 放在批量忙检查**之前**：导入有自己独立的忙状态，"另一批在核对"
-        #       跟"能不能导入课表"是两件事（同 `run_prep` 的理由）。
-        _ics, _rest = drop_split(paths)
-        if _ics:
-            run_import(_ics)
-            if _rest:
-                set_status(f"课表先导入了 —— 剩下这 {len(_rest)} 份课件请再拖一次")
-            return True
         if S.get("batch") is not None:
             set_status("已经在核对这一批了 —— 先确认或取消")
             return False
         from extract import expand as _expand
-        files, dropped = _expand(_rest)
+        files, dropped = _expand(paths)
         if not files:
-            set_status("这些都不收（只认课件 PDF / PPTX / DOCX、课表 .ics；"
-                       "文件夹取里面一层）")
+            set_status("这些都不收（只认课件 PDF / PPTX / DOCX；文件夹取里面一层）")
             return False
         names = courses.list_courses(glossary, state_root=state_root)
         S["batch"] = {"verdicts": [], "busy": True, "total": len(files),
@@ -5011,14 +4599,12 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         s = S.get("search")
         a = S.get("add")
         # ⭐ 动作条只在模式里出现，出现时占卡片区底部（窗口高度不变，见 `bg_y` 那段）。
-        _mode = (b is not None or s is not None or a is not None
-                 or S.get("ics") is not None)
+        _mode = b is not None or s is not None or a is not None
         strip.setHidden_(not _mode)
         S["mode"] = _mode
         _layout()
         for _v in strip_holder["hint"]:
-            _v.setHidden_(b is not None or s is not None or a is not None
-                          or S.get("ics") is not None)
+            _v.setHidden_(_mode)
         _need = bool(b is not None and b.get("need_course"))
         for _btn, _t in strip_holder["actions"]:
             # ⚠️ 零课程那一档**不显示**取消/确认 —— 那一行被输入行占了，
@@ -5041,26 +4627,6 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
                 win.makeFirstResponder_(add_field)
             except Exception:                                 # noqa: BLE001
                 pass
-
-        _i = S.get("ics")
-        if _i is not None:
-            # ── 导入确认模式：**确认之前一个字节都不落盘** ──────────────
-            title_lbl.setStringValue_("导入课表")
-            if _i.get("busy"):
-                doc.setFrameSize_((_cw(), max(_bh(), 120.0)))
-                return
-            if _i.get("err"):
-                set_status(f"读课表失败：{_i['err']}")
-            card, _imp_t = _make_import_card(
-                _i.get("rows") or [], width=_cw(),
-                warn=_i.get("warn") or [], on_confirm=confirm_import,
-                on_cancel=cancel_import, targets=[])
-            strip_holder["import_rows"] = _imp_t
-            card.setFrameOrigin_((0.0, 0.0))
-            doc.addSubview_(card)
-            doc.setFrameSize_((_cw(),
-                               max(_bh(), card.frame().size.height)))
-            return
 
         if s is not None:
             # ── 搜索模式：卡片列表换成命中列表 ────────────────────────
@@ -5126,13 +4692,12 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         title_lbl.setStringValue_(PANEL_TITLE)
         y = 0.0
         rows = load()
-        # ⭐ 预选「最可能那门」：把它**排到第一**、并在卡上标出选中
-        #    （描边亮一档 + 那颗唯一的「开始上课」）。口径只有一条 —— `likely_course`。
+        # ⭐ 预选「最可能那门」（上次那门）：在卡上标出选中
+        #    （描边亮一档 + 那颗唯一的「开始上课」）。口径只有一条 —— `last_course_of`。
         #    ⚠️ **只改顺序** —— 不自动应用（`[一手]` Apple HIG 是「把最可能的放第一」，
         #       但它那句「select the first option by default」在这里被否掉了：
         #       认错课 = 整节课术语表全错，而作者拍的是「预选 + 显式纠错入口」）。
-        _lk = S.get("likely")
-        _hint = _lk.course if _lk else None
+        _hint = S.get("likely")
         # ⚠️⚠️ **不再把预选那门排到第一**（2026-11-18 首页格子稿）：格子位置 = 数字键，
         #    猜测一变位置就跳 —— NN/g 空间记忆那条。预选改由顶部块（强证据）/ 原格亮一档（弱证据）表达。
         # 数字键的顺序**与屏幕上显示的顺序同源**（就是这一份 rows）。
@@ -5169,17 +4734,11 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
             doc.setFrameSize_((_cw(), max(_bh(), _eh)))
             return
         import home_model
-        _tt, _at = S.get("tt") or ([], datetime.datetime.now())
-        hm = home_model.build(rows, _tt, _at, last_used=last_course_of(rows))
-        by_code = {r.course: r for r in rows}
+        hm = home_model.build(rows, datetime.date.today(), last_used=last_course_of(rows))
         _W = _cw()
         _note = (f"正在更新到 {S['update_target']}…" if S.get("update_target") else "")
         _picked = S.get("picked")
         _views: list = []
-        if hm.suggest is not None and hm.suggest.code in by_code:
-            _views.append(_make_feat(
-                hm.suggest, getattr(by_code[hm.suggest.code], "title", "") or "",
-                width=_W, on_start=on_start, start_note=_note, on_drop_files=run_prep))
         if hm.first_run:
             _views.append(_make_guide(width=_W))
         _cells: list = []
@@ -5249,27 +4808,6 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         if not files:
             set_status("没读到文件路径 —— 看日志")
             return False
-        # ⭐ **拖进来的是课表（`.ics`）→ 走去导入那条路**，不当课件处理。
-        #    ⚠️ 放在 `S["busy"]` 检查**之前**：导入自己也有一条独立的忙状态，
-        #       而"另一门课在跑"跟"能不能导入课表"是两件事。
-        #    ⚠️ `.ics` 拖到**哪张卡上**都走同一条路 —— 导入本来就要你确认，
-        #       卡片上那个课号在这条路上没有意义。
-        _ics, _rest = drop_split(files)
-        if _ics:
-            run_import(_ics)
-            # ⚠️⚠️ **混拖时课件那半边会掉**（2026-09-29）：`.ics` 先摘走就 `return`，
-            #     剩下的 pdf/docx 从来没人处理。**本轮不修**（记为下一件，见
-            #     `docs/PLAN-entry-panel.md §8.1` 的 `MIX` 那行），
-            #     但**必须说出来** —— 原来是不说话地丢掉，用户看到"拖了 4 个文件、
-            #     只有一个有反应"却不知道为什么。
-            #     为什么不当场两条都跑：`run_import` 是**异步**的（起线程解析后就返回），
-            #     紧接 `run_prep` 会让"确认卡还没点、课件已经在归档"两件事同时压在屏上，
-            #     而且随后那张批量映射卡会把确认卡挤掉。串行要碰确认卡的生命周期 ——
-            #     那是刚做完、还没被实机用过的东西，不值得为这个罕见场景动它。
-            #     ⚠️ 真实使用里两者**时间上不重合**：课表开学导入一次，课件每周拖。
-            if _rest:
-                set_status(f"课表先导入了 —— 剩下这 {len(_rest)} 份课件请再拖一次")
-            return True
         if S.get("busy"):
             set_status("另一门课还在跑 —— 等它完")
             return False
@@ -5474,7 +5012,6 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
             #     **随轮数增长**）。⚠️ 这几张卡是裸 `NSView`，`_sever` 对它们只会
             #    `AttributeError` 后跳过 —— 所以只能靠这里断。
             strip_holder["search_rows"] = []
-            strip_holder["import_rows"] = []
             # ⚠️ 新增模式是**模块级**的，跨面板存活 —— 不清的话，关掉面板再打开
             #    会直接落进「输入行开着」的状态（同 `S["batch"]`/`S["search"]` 那条）。
             S["add"] = None
@@ -5488,11 +5025,6 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
             S.pop("expanded", None)
             # ⚠️ 「装完自动开始上课」只属于**这一个**面板：关了再开不许冒出一次没人点的开课。
             S.pop("start_after_update", None)
-            # ⚠️ 导入那条也是**模块级**的，同上面三条 —— 2026-09-29 补。
-            #    原来漏了它：`.ics` 拖进来、看到确认卡之后**直接关面板** →
-            #    `S["ics"]` 残留 → 下次开面板 `refresh` 里 `_i = S.get("ics")` 非空
-            #    → **又弹出一张陈旧的导入确认卡**（行数据还是上一轮的）。
-            S["ics"] = None
             # ⚠️ 面板里那几个**弱引用 target 的锚点**（就绪胶囊 / 搜索框）也要断 ——
             #    它们不是状态，是"别让 target 被 GC 掉"的容器。留着就等于每次
             #    开关面板多留两个对象（与上面那几条同一条纪律）。
@@ -5864,7 +5396,6 @@ def _build(*, on_start, glossary, sessions_dir, state_root, on_close,
         start_batch=run_batch,
         search=run_search,
         add_course=add_course,
-        import_timetable=run_import,
         delete_course=lambda c, keep=False: delete_course(c, keep, ask=False),
         start_classify=_start_classify,
         focus_fields=(search_field, add_field),

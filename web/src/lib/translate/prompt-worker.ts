@@ -4,7 +4,7 @@
 // 于是这里按 `manifest.json` 再 stage 一遍同一批 .py（同源已缓存，增量成本主要是内存）。
 // 为什么不在这里拼字符串：逐字相同靠 prompt_core 自己，任何一条提示词改字都会让服务端白名单拒收。
 
-import { CORE_PY_ROOT, importPyodide } from '../core/pyodide-runtime';
+import { browserCoreDeps, stageCorePy } from '../core/pyodide-runtime';
 import { pyPromptFromPyodide, type PromptBuilder } from './prompt';
 
 export interface PromptCall {
@@ -27,21 +27,8 @@ let prompt: PromptBuilder | null = null;
 let chain: Promise<void> = Promise.resolve();
 
 async function boot(): Promise<PromptBuilder> {
-	const { mod, indexURL } = await importPyodide();
-	const res = await fetch(`${CORE_PY_ROOT}/manifest.json`);
-	if (!res.ok) throw new Error(`core-py/manifest.json: HTTP ${res.status}`);
-	const { files } = (await res.json()) as { files: string[] };
-	const py = await mod.loadPyodide({ indexURL, stdout: () => {} });
-	for (const rel of files) {
-		const r = await fetch(`${CORE_PY_ROOT}/${rel}`);
-		if (!r.ok) throw new Error(`core-py/${rel}: HTTP ${r.status}`);
-		const dst = `${CORE_PY_ROOT}/${rel}`;
-		py.FS.mkdirTree(dst.slice(0, dst.lastIndexOf('/')));
-		py.FS.writeFile(dst, new Uint8Array(await r.arrayBuffer()));
-	}
-	py.runPython(
-		`import sys\nif ${JSON.stringify(CORE_PY_ROOT)} not in sys.path: sys.path.insert(0, ${JSON.stringify(CORE_PY_ROOT)})\nimport rt\nfrom rt import *`
-	);
+	const { py } = await stageCorePy(await browserCoreDeps());
+	py.runPython('import rt\nfrom rt import *');
 	// ⚠️ 只 `import rt` 的话 globals 里只有模块 rt，pyPromptFromPyodide 按名字取 build_request 会全失败
 	// （2026-11-18 浏览器实测：「core-py 没导出 build_request」→ 一句都没送翻）。
 	return pyPromptFromPyodide(py);

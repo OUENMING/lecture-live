@@ -2,9 +2,9 @@
 //
 // 装载面全部注入：**浏览器用 CDN + fetch，Node 测试用 node_modules + fs**，核心代码与 Python 源
 // 两边完全一样（S1 的穿刺就是靠「一份 Python 两处跑」验的；这里把那条判据变成常驻测试
-// `tests/core/tape.test.ts`）。所以本文件里没有 fetch、没有 DOM、没有 Worker。
-// 唯一的例外是 `importPyodide()`：浏览器里 pyodide.mjs 只能靠动态 import 拿，而「同源优先、jsDelivr
-// 兜底」这个决定只该有一处，所以它连同 `originBase()` 一起放这儿，core / prompt / prep 三处共用。
+// `tests/core/tape.test.ts`）。所以核心装载（`stageCorePy` / `loadCore`）里没有 fetch、没有 DOM、没有 Worker。
+// 例外是浏览器装载面 `importPyodide()` / `browserCoreDeps()`：「同源优先、jsDelivr 兜底」与「从哪儿拉 core-py」
+// 这两个决定只该有一处，所以连同 `originBase()` 放这儿，core / prompt / prep 三处共用。
 import type { Snapshot } from './project';
 
 /**
@@ -109,12 +109,10 @@ export interface CoreDeps {
 }
 
 /**
- * 装载：把 Python 源原样写进 Pyodide 虚拟文件系统 → 加 sys.path → import `rt`。
- *
- * 不打包、不编译、不改一个字节 —— 文件树就是 `static/core-py/` 的文件树。
+ * 三处 Python 入口（实时核心 `rt` / 翻译提示词 / 课件 `prep_rt`）共用的一步：boot Pyodide →
+ * 把 core-py 文件原样写进虚拟文件系统 → `CORE_PY_ROOT` 进 sys.path。之后 import 哪个模块由调用方定。
  */
-export async function loadCore(deps: CoreDeps): Promise<CoreLoad> {
-	const t0 = Date.now();
+export async function stageCorePy(deps: CoreDeps): Promise<{ py: PyodideLike; stagedBytes: number }> {
 	const py = await deps.load();
 	const staged = await Promise.all(deps.manifest.map((rel) => deps.read(rel)));
 	let stagedBytes = 0;
@@ -127,6 +125,36 @@ export async function loadCore(deps: CoreDeps): Promise<CoreLoad> {
 	py.runPython(
 		`import sys\nif ${JSON.stringify(CORE_PY_ROOT)} not in sys.path: sys.path.insert(0, ${JSON.stringify(CORE_PY_ROOT)})`
 	);
+	return { py, stagedBytes };
+}
+
+/**
+ * 浏览器里的装载面：Pyodide 同源优先（`importPyodide`）+ fetch `static/core-py/manifest.json` 与它列的文件。
+ * 与 `importPyodide` 同理放这儿：Worker 两处与主线程课件那处都用它，不各抄一份。
+ */
+export async function browserCoreDeps(): Promise<CoreDeps> {
+	const { mod, indexURL } = await importPyodide();
+	const get = async (rel: string) => {
+		const r = await fetch(`${CORE_PY_ROOT}/${rel}`);
+		if (!r.ok) throw new Error(`core-py/${rel}: HTTP ${r.status}`);
+		return r;
+	};
+	const { files } = (await (await get('manifest.json')).json()) as { files: string[] };
+	return {
+		load: () => mod.loadPyodide({ indexURL, stdout: () => {} }),
+		read: async (rel) => new Uint8Array(await (await get(rel)).arrayBuffer()),
+		manifest: files
+	};
+}
+
+/**
+ * 装载实时核心：`stageCorePy` → import `rt`。
+ *
+ * 不打包、不编译、不改一个字节 —— 文件树就是 `static/core-py/` 的文件树。
+ */
+export async function loadCore(deps: CoreDeps): Promise<CoreLoad> {
+	const t0 = Date.now();
+	const { py, stagedBytes } = await stageCorePy(deps);
 	py.runPython('import rt as _rt\n_rt_feed = _rt.feed\n_rt_tick = _rt.tick\n_rt_flush = _rt.flush\n_rt_reset = _rt.reset');
 	const feed = py.globals.get('_rt_feed') as (raw: string) => string;
 	const tick = py.globals.get('_rt_tick') as (seq: number) => string;

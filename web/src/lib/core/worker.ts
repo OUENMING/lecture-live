@@ -4,7 +4,7 @@
 // 所以消息的先后就是处理的先后（不用 id 对齐）；boot 期间到的消息排在 init 后面。
 // 这里只做搬运：投影在 `project.ts`，装载面在 `pyodide-runtime.ts`。
 import type { WorkerIn, WorkerOut } from './protocol';
-import { CORE_PY_ROOT, loadCore, importPyodide, type CoreLoad } from './pyodide-runtime';
+import { browserCoreDeps, loadCore, type CoreLoad } from './pyodide-runtime';
 
 interface WorkerScope {
 	postMessage(msg: WorkerOut): void;
@@ -13,30 +13,13 @@ interface WorkerScope {
 
 const scope = globalThis as unknown as WorkerScope;
 
-/** 拉 manifest 里列的文件，原样写进虚拟文件系统。Pyodide 本体同源优先（`importPyodide`）。 */
-async function boot(): Promise<CoreLoad> {
-	const { mod, indexURL } = await importPyodide();
-	const res = await fetch(`${CORE_PY_ROOT}/manifest.json`);
-	if (!res.ok) throw new Error(`core-py/manifest.json: HTTP ${res.status}`);
-	const { files } = (await res.json()) as { files: string[] };
-	return loadCore({
-		load: () => mod.loadPyodide({ indexURL, stdout: () => {} }),
-		read: async (rel) => {
-			const r = await fetch(`${CORE_PY_ROOT}/${rel}`);
-			if (!r.ok) throw new Error(`core-py/${rel}: HTTP ${r.status}`);
-			return new Uint8Array(await r.arrayBuffer());
-		},
-		manifest: files
-	});
-}
-
 let core: CoreLoad | null = null;
 /** 串成一条链：init 一定最先，feed / tick 严格排队。 */
 let chain: Promise<void> = Promise.resolve();
 
 async function handle(msg: WorkerIn): Promise<void> {
 	if (msg.type === 'init') {
-		const c = await boot();
+		const c = await loadCore(await browserCoreDeps());
 		core = c;
 		scope.postMessage({
 			type: 'ready',

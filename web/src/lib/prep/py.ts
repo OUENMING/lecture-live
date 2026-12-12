@@ -5,8 +5,7 @@
 // 为什么单独一层：捆块、拼 user 段、复核与排序都是桌面的**同一份** `extract.py` / `prep.py`
 // （`web/scripts/sync-core.py` 按名字切出来，`--check` 钉着），TS 这边只过数据、不重写判据。
 // 为什么文件要落虚拟 FS：抽块函数吃路径（桌面就这么调的），改签名就等于切片不再是桌面那份。
-import type { PyodideLike } from '../core/pyodide-runtime';
-import { CORE_PY_ROOT } from '../core/pyodide-runtime';
+import { stageCorePy, type CoreDeps, type PyodideLike } from '../core/pyodide-runtime';
 
 /** 一个块：与 `extract.Block`（NamedTuple）同形。`kind` 的取值见 `extract.BLOCK_KINDS`。 */
 export type PrepBlock = [text: string, kind: string, page: number];
@@ -116,30 +115,12 @@ export function pyPrep(py: PyodideLike): PrepPython {
 	};
 }
 
-/** `stagePrep` 要什么：与 `core.loadCore` 同一套注入（浏览器 CDN + fetch，Node 测试 fs）。 */
-export interface StageDeps {
-	load(): Promise<PyodideLike>;
-	read(rel: string): Promise<Uint8Array>;
-	manifest: string[];
-}
-
 /**
- * 把 `manifest.json` 列的 .py 写进虚拟 FS → 加 sys.path → `import prep_rt` → 取那六个函数。
- *
- * 装载面与 `core.loadCore` 同一套注入（`load` / `read` / `manifest`）：浏览器给 CDN + fetch，
- * Node 测试给 `node_modules` + `fs`。要不要另开一份 Pyodide 由调用方定（这套不再 boot 第二个）。
+ * 把 core-py 写进虚拟 FS（`stageCorePy`，与实时核心同一套注入：浏览器 `browserCoreDeps`，Node 测试 fs）
+ * → `import prep_rt` → 取那六个函数。要不要另开一份 Pyodide 由调用方定（这套不再 boot 第二个）。
  */
-export async function stagePrep(deps: StageDeps): Promise<PrepPython> {
-	const py = await deps.load();
-	const staged = await Promise.all(deps.manifest.map((rel) => deps.read(rel)));
-	for (let i = 0; i < deps.manifest.length; i++) {
-		const dst = `${CORE_PY_ROOT}/${deps.manifest[i]}`;
-		py.FS.mkdirTree(dst.slice(0, dst.lastIndexOf('/')));
-		py.FS.writeFile(dst, staged[i]);
-	}
-	py.runPython(
-		`import sys\nif ${JSON.stringify(CORE_PY_ROOT)} not in sys.path: sys.path.insert(0, ${JSON.stringify(CORE_PY_ROOT)})`
-	);
+export async function stagePrep(deps: CoreDeps): Promise<PrepPython> {
+	const { py } = await stageCorePy(deps);
 	py.runPython('from prep_rt import pptx, docx, prompt, chunks, user, score');
 	return pyPrep(py);
 }

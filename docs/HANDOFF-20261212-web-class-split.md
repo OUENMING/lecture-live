@@ -21,5 +21,5 @@
 ## 已知的
 - 三个待验收分支都改过 `class/+page.svelte`：pause（+63 行）、caption-focus（+16）、meter（1 行）。先合哪边另一边要手搬，改动量小。
 - `tests/core/drift`、`tests/prep/python-drift` 在这个 worktree 会红：脚本默认拿 `~/lecture-live`（停在旧分支）当桌面源。
-  拿 origin/main 自己比也有 `stream_core.py` 切片漂移 —— **main 上本来就有**，和这次无关，另记。
-- 页面还有约 560 行脚本：开课接线 / 离开回来 / 自动下课 / 标记。下一步可再拆「标记」（marks + 接回）和「离开回来」两块。
+  已修：判据改认同一份 checkout（b6940dd），main 上原有的 stream_core.py 漂移已同步（8585c3e）。
+- 后续治理（存储归一、Pyodide 装载归一、测试入口等）的进度与任务池见 `docs/WEB-GOVERNANCE.md`。

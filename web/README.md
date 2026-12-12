@@ -53,3 +53,9 @@ npx wrangler dev   # 本地按静态 Worker 跑 build/
 | `lib/course/decide.ts` | 下课认课分三档：只猜一门 / 给候选问 / 先不动（T_ASK 0.14、T_GUESS 0.22、M_GUESS 0.02） | 留一实测：`docs/PLAN-web-course-match-20261208.md`「P0 结果」 |
 | `lib/course/signature.ts` | 节签名（命中共享池的术语，按 idf 取前 80）与 idf 加权 Jaccard 相似度 | 留一实测：`docs/experiments/course-match-20261208/eval_sigs.py` |
 | `lib/library/library.ts`、`lib/course/schedule.ts`、`lib/course/end-match.ts` | 服务器占位课名「未命名」当没起名（不成组、不当候选） | `lib/live/connect.ts` 的 UNNAMED（同步开课时发的占位名） |
+
+## 架构规矩（有测试钉着）
+- 本机存储只经 `lib/store/local`（`import * as storage from '#lib/store/local'`）；按业务的键（课名 / 术语 / 标记 / 服务器会话号）用 `env.ts` 的具名函数。`tests/store/local-contract.test.ts` 钉着。
+- 服务端会话号形状与路径：`api/http` 的 `isServerSessionId` / `sessionPath`；课名判等：`env.courseKey`；时间格式：`lib/time`。
+- Pyodide 装载：`core/pyodide-runtime` 的 `stageCorePy` + `browserCoreDeps`。
+- `npm test` 跑全部 `test:*`，新加测试目录要有对应的 `test:*`，否则红。进度与任务池：`docs/WEB-GOVERNANCE.md`。

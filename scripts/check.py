@@ -54,6 +54,17 @@ SLOW_FOR = {
     "test_fetch_model.py": ["fetch_model.py", "models.py"],
 }
 
+# 只在作者本机算数的：量的是**真机渲染**（字体度量、CoreAnimation 动画、能耗计数）。GitHub 的 macOS
+# 虚拟机字体 / 动画 / 能耗计数都和真机不同（12-12 第一次 CI 跑红在这里，本机全绿），所以 CI（环境变量
+# `CI=true`）里跳过、列出来；本机照跑。test_audit_regressions 里量字宽的那一条同理，在文件里自己跳。
+CI_LOCAL_ONLY = {
+    "test_duty_card_ui.py": "量输入框文字与胶囊左缘（字体度量）",
+    "test_ear_dot.py": "量呼吸点亮灭时长（动画时钟）",
+    "test_energy.py": "读进程能耗计数（虚拟机恒 0）",
+    "test_motion_cds.py": "按下 / 进行态动画挂层（CoreAnimation）",
+    "test_text_stability.py": "淡换动画的起跑时刻（CoreAnimation）",
+}
+
 # 要人去跑的：花钱 / 要真跑一节 / 要人手 / 本身会翻转。只列出来，不自动跑。
 MANUAL_FOR = [
     (["main.py", "testmode.py"],
@@ -328,6 +339,10 @@ def main() -> int:
     changed = changed_files(a.changed) if a.changed else set()
     slow = {n for n, pats in SLOW_FOR.items() if a.all or _hit(changed, pats)}
     tests = [t for t in tests if t.name not in SLOW_FOR or t.name in slow]
+    ci_skipped = []
+    if os.environ.get("CI") == "true":
+        ci_skipped = [t.name for t in tests if t.name in CI_LOCAL_ONLY]
+        tests = [t for t in tests if t.name not in CI_LOCAL_ONLY]
 
     # ⚠️⚠️ **`--update-pyright-baseline` 会故意重写一个 tracked 文件**
     #    （`scripts/pyright_baseline.json`），而下面的写端快照含 `git status --porcelain`
@@ -361,6 +376,8 @@ def main() -> int:
             tail = "\n".join(out.strip().splitlines()[-8:])
             print(f"  {mark} {name}  rc={rc}  {dt:.1f}s\n" + "\n".join("      " + ln for ln in tail.splitlines()))
     print(f"  ✅ 其余 {sum(r[1] == 0 for r in results)} 个通过")
+    for n in ci_skipped:
+        print(f"  ⚪ {n}  CI 里不跑（{CI_LOCAL_ONLY[n]}，只在真机算数）")
 
     for label, (st, msg) in (("ruff", ruff), ("pyright（两条规则）", pyright)):
         mark = {"ok": "✅", "skip": "⚪", "fail": "❌"}[st]

@@ -35,7 +35,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent / "src" / "prompt-allow.js"
-DEFAULT_CORE = Path("/Users/owen/lecture-live-prompt/prompt_core.py")
+#: `prompt_core.py` 真源：作者本机的桌面工作区（还没进仓库）；不在（CI / 别的机器）就用网页打包的那份拷贝
+#: —— 它与真源逐字节相同由 `web/scripts/sync-core.py --check` 在作者本机钉着。
+_AUTHOR_CORE = Path("/Users/owen/lecture-live-prompt/prompt_core.py")
+_WEB_CORE = HERE.parent.parent.parent / "web" / "static" / "core-py" / "prompt_core.py"
+DEFAULT_CORE = _AUTHOR_CORE if _AUTHOR_CORE.exists() else _WEB_CORE
 #: `prep.py` 切片（网页版跑的那份）。相对本脚本：scripts/ → asr-worker/ → server/ → 仓库根。
 DEFAULT_PREP = HERE.parent.parent.parent / "web" / "static" / "core-py" / "prep.py"
 NAMES = ("SYSTEM_PROMPT_CLOUD", "DRAFT_SYSTEM_CLOUD", "FIX_SYSTEM_CLOUD")

@@ -1232,6 +1232,7 @@ class R8_AnswerRowIntegrity(unittest.TestCase):
             self.fail(f"Overlay() 构造失败: {type(e).__name__}: {e}")
         return o
 
+    @unittest.skipIf(os.environ.get("CI") == "true", "量真机字宽（CI 虚拟机字体度量不同；scripts/check.py 的 CI_LOCAL_ONLY 同理）")
     def test_unbreakable_token_is_split_not_clipped(self):
         """超长无空格词必须被切开成多行, 而不是画成一行被裁掉。"""
         o = self._overlay()

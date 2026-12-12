@@ -73,7 +73,7 @@ const hms = (time: string): string | null => {
 };
 
 /**
- * 一件事占的时间段（.ics 与 Google 日历共用，紧凑格式）：没日期 / 日期不合法 → null。
+ * 一件事占的时间段（紧凑格式，.ics 用）：没日期 / 日期不合法 → null。
  * 没时间 = 全天，`start`/`end` 是 `YYYYMMDD`、`end` 为次日（RFC 排他）；
  * 有时间 = 浮动本地时间 `YYYYMMDDTHHMMSS`，默认 1 小时（23:30 进位到次日）。
  */

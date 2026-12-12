@@ -2,7 +2,7 @@
 // 对外：getSummary(id) → LiveSummary | null，getNote(id, fmt) → string | null。
 // 「还没出」（404 not_ready）是正常状态，回 null，不抛；其余失败照常抛 ApiError，由界面决定怎么说。
 
-import { ApiError, request, type FetchLike } from './http';
+import { ApiError, request, type FetchLike, sessionPath } from './http';
 
 export interface ArtifactOptions {
 	fetch?: FetchLike;
@@ -44,11 +44,6 @@ export interface LiveSummary {
 	duties: SummaryDuty[];
 }
 
-const SESSION_ID_RE = /^s_[0-9a-f]{12}$/;
-const seg = (id: string): string => {
-	if (!SESSION_ID_RE.test(id)) throw new Error(`不是服务端的 session_id：${id.slice(0, 24)}`);
-	return `/v1/web/session/${id}`;
-};
 
 const notReady = (e: unknown) => e instanceof ApiError && e.status === 404;
 
@@ -120,7 +115,7 @@ function normalize(raw: unknown): LiveSummary | null {
 /** GET /v1/web/session/:id/summary —— 正在上的课每 20 s 左右更新一次；没出回 null */
 export async function getSummary(id: string, opts: ArtifactOptions = {}): Promise<LiveSummary | null> {
 	try {
-		const res = await request<unknown>(`${seg(id)}/summary`, undefined, { call: 'web_session', ...opts, method: 'GET' });
+		const res = await request<unknown>(`${sessionPath(id)}/summary`, undefined, { call: 'web_session', ...opts, method: 'GET' });
 		return normalize(res);
 	} catch (e) {
 		if (notReady(e)) return null;
@@ -131,7 +126,7 @@ export async function getSummary(id: string, opts: ArtifactOptions = {}): Promis
 /** GET /v1/web/session/:id/note?fmt=html|md —— 课后笔记原文；没出回 null */
 export async function getNote(id: string, fmt: 'html' | 'md' = 'html', opts: ArtifactOptions = {}): Promise<string | null> {
 	try {
-		const text = await request<string>(`${seg(id)}/note?fmt=${fmt}`, undefined, {
+		const text = await request<string>(`${sessionPath(id)}/note?fmt=${fmt}`, undefined, {
 			call: 'web_session',
 			deadlineMs: 20_000, // 一份笔记几百 KB，比领 key 慢
 			...opts,

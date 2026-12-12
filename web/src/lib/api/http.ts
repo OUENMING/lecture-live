@@ -55,6 +55,15 @@ export class ApiError extends Error {
 /** 基址：`VITE_API_BASE`（打包时注入，可在 `.env` 里改）→ 默认线上 Worker */
 export const DEFAULT_BASE = 'https://asr.bldcam.page';
 
+/** 服务端会话号的形状（`s_` + 12 位十六进制；服务端路径里会再校验一次） */
+const SERVER_SESSION_RE = /^s_[0-9a-f]{12}$/;
+export const isServerSessionId = (id: string | null | undefined): id is string => SERVER_SESSION_RE.test(id ?? '');
+/** `/v1/web/session/<id>`；不是服务端会话号就抛 —— 先挡住把本机会话 id 拼进 URL */
+export function sessionPath(id: string): string {
+	if (!SERVER_SESSION_RE.test(id)) throw new Error(`不是服务端的 session_id：${id.slice(0, 24)}`);
+	return `/v1/web/session/${id}`;
+}
+
 export function apiBase(): string {
 	const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
 	return (env?.VITE_API_BASE || DEFAULT_BASE).replace(/\/+$/, '');

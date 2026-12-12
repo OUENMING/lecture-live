@@ -20,7 +20,7 @@
 	import { renameCourse, retryPendingRenames, COURSE_MAX } from '#lib/after/rename.ts';
 	import { downloadMarkdown } from '#lib/after/export.ts';
 	import { createTelemetry, type Telemetry } from '#lib/telemetry/index.ts';
-	import { ApiError, type LiveSummary } from '#lib/api/index.ts';
+	import { ApiError, isServerSessionId, type LiveSummary } from '#lib/api/index.ts';
 	import { pollEvery } from '#lib/summary/poll.ts';
 	import { portableNote } from '#lib/after/note-frame.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
@@ -87,7 +87,7 @@
 				if (my !== loadGen) return;
 				meta = m;
 				lines = ls;
-			} else if (r.server && /^s_[0-9a-f]{12}$/.test(r.server)) {
+			} else if (isServerSessionId(r.server)) {
 				const got = await fetchRemote(api, r.server);
 				if (my !== loadGen) return;
 				meta = got.meta;

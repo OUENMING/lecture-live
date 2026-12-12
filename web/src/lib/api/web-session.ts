@@ -4,7 +4,7 @@
 // 失败只抛 `ApiError`，kind 里带「这节课怎么了」（not_found / gone / too_large）由调用方决定退不退。
 // 时间在对外接口上是 epoch 毫秒（与本机 store 一致），在这里转服务端要的 ISO 字符串。
 
-import { request, type FetchLike } from './http';
+import { request, type FetchLike, sessionPath } from './http';
 
 /** 调用方可以不传网络选项：测试注入假 fetch，生产走默认 */
 export interface WebSessionOptions {
@@ -100,12 +100,6 @@ export interface LinesPage {
 	next_after?: number;
 }
 
-/** 服务端 session_id 的形状（路径里会再校验一次；这里先挡住把本地 id 拼进 URL） */
-const SESSION_ID_RE = /^s_[0-9a-f]{12}$/;
-const SEG = (id: string): string => {
-	if (!SESSION_ID_RE.test(id)) throw new Error(`不是服务端的 session_id：${id.slice(0, 24)}`);
-	return `/v1/web/session/${id}`;
-};
 
 /** epoch 毫秒 → 服务端要的 ISO（UTC，秒精度）；非法值退回现在 */
 const iso = (ms: number | undefined): string => {
@@ -140,7 +134,7 @@ export async function putLines(
 	lines: WireLine[],
 	opts: WebSessionOptions = {}
 ): Promise<PutResult> {
-	const res = await request<Partial<PutResult>>(`${SEG(id)}/lines`, { lines }, {
+	const res = await request<Partial<PutResult>>(`${sessionPath(id)}/lines`, { lines }, {
 		...base(opts),
 		method: 'PUT'
 	});
@@ -161,7 +155,7 @@ export async function endSession(
 	// marks = 课上「没听懂」标记的服务端句号（2026-12-08）：服务端记进账本，runner 出笔记时写进 ❓ 那一节。没有就不带。
 	const marks = (info.marks ?? []).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
 	const res = await request<Partial<EndResult>>(
-		`${SEG(id)}/end`,
+		`${sessionPath(id)}/end`,
 		{
 			ended_at: iso(info.ended_at),
 			lines_total: info.lines_total,
@@ -175,7 +169,7 @@ export async function endSession(
 
 /** 这节课的状态 / 笔记地址（只读）。 */
 export async function getSession(id: string, opts: WebSessionOptions = {}): Promise<SessionView> {
-	const res = await request<SessionView>(SEG(id), undefined, { ...base(opts), method: 'GET' });
+	const res = await request<SessionView>(sessionPath(id), undefined, { ...base(opts), method: 'GET' });
 	if (!res || typeof res.session_id !== 'string') throw new Error('会话回包形状不对');
 	return res;
 }
@@ -186,7 +180,7 @@ export async function renameSession(
 	course: string,
 	opts: WebSessionOptions = {}
 ): Promise<{ session_id: string; course: string }> {
-	const res = await request<Partial<{ session_id: string; course: string }>>(SEG(id), { course }, {
+	const res = await request<Partial<{ session_id: string; course: string }>>(sessionPath(id), { course }, {
 		...base(opts),
 		method: 'PATCH'
 	});
@@ -217,7 +211,7 @@ export async function getLines(
 	if (opts.after !== undefined) q.set('after', String(opts.after));
 	if (opts.limit !== undefined) q.set('limit', String(Math.min(1000, opts.limit)));
 	const qs = q.toString();
-	const res = await request<Partial<LinesPage>>(`${SEG(id)}/lines${qs ? `?${qs}` : ''}`, undefined, {
+	const res = await request<Partial<LinesPage>>(`${sessionPath(id)}/lines${qs ? `?${qs}` : ''}`, undefined, {
 		...base(opts),
 		method: 'GET'
 	});

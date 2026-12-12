@@ -6,7 +6,7 @@
 	import { pageTracker } from '#lib/telemetry/page-track.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { api, getSigs, putCourseNeg, type AutoTerm, type TermsCourse } from '#lib/api/index.ts';
-	import { marksOf, serverIdOf } from '#lib/env.ts';
+	import { courseKey, marksOf, serverIdOf } from '#lib/env.ts';
 	import { openStore, type LineStore } from '#lib/store/index.ts';
 	import { renameCourse } from '#lib/after/rename.ts';
 	import {
@@ -218,13 +218,13 @@
 	// ---- 术语本：这门课下课后自动挑出的词，挑错的能删 ----
 	const courseTerms = $derived.by((): AutoTerm[] => {
 		if (!terms || !selected || mode !== 'course') return [];
-		const k = Object.keys(terms).find((c) => c.trim().toLowerCase() === selected.trim().toLowerCase());
+		const k = Object.keys(terms).find((c) => courseKey(c) === courseKey(selected));
 		return k ? (terms[k].auto ?? []) : [];
 	});
 	let termErr = $state('');
 	async function dropTerm(en: string) {
 		if (!terms || !selected) return;
-		const k = Object.keys(terms).find((c) => c.trim().toLowerCase() === selected.trim().toLowerCase());
+		const k = Object.keys(terms).find((c) => courseKey(c) === courseKey(selected));
 		if (!k) return;
 		const before = terms[k];
 		terms = { ...terms, [k]: { ...before, auto: (before.auto ?? []).filter((t) => t.en !== en) } };

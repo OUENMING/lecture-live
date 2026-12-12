@@ -4,6 +4,7 @@
 // 现有调用方（`routes/+page.svelte`）不用改。
 
 import { passcode } from './api/identity';
+import { isServerSessionId } from './api/http';
 import * as storage from './store/local';
 
 export type BrowserVerdict = 'ok' | 'other' | 'mobile';
@@ -41,8 +42,10 @@ export const savePass = (p: string): void => passcode.set(p);
 // 课名可以为空（2026-11-19 起课名可课后填）：空课名的术语存进草稿键 `cl.terms.__next`，
 // 下课命名时用 `mergeTermsInto` 并进那门课、再 `clearDraftTerms()`。
 export const DRAFT_TERMS_KEY = 'cl.terms.__next';
+/** 同一门课的判等口径（首尾空格、大小写不算不同）：本机按课存的键、课名比较都用它 */
+export const courseKey = (course: string): string => course.trim().toLowerCase();
 const termKey = (course: string) => {
-	const c = course.trim().toLowerCase();
+	const c = courseKey(course);
 	return c ? `cl.terms.${c}` : DRAFT_TERMS_KEY;
 };
 export const termsText = (course: string): string => storage.get(termKey(course)) ?? '';
@@ -113,10 +116,9 @@ export function parseTerms(text: string): string[] {
 // 本机会话 → 服务器会话号：开课时 live/sync 记下（刷新后靠它续推，不重开一节）；课后页 / 课库 / 改课名补发都按它找服务器那节。
 // 读出来的形状不对当没有（服务器会话号永远是 `s_` + 12 位十六进制）。
 const srvKey = (local: string) => `cl.srv.${local}`;
-const SERVER_ID_RE = /^s_[0-9a-f]{12}$/;
 export function serverIdOf(local: string): string | null {
 	const v = storage.get(srvKey(local));
-	return v && SERVER_ID_RE.test(v) ? v : null;
+	return isServerSessionId(v) ? v : null;
 }
 /** 记下（或 null = 忘掉：服务器那边已经没有这节了） */
 export function linkServerId(local: string, srv: string | null): void {

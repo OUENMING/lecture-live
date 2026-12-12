@@ -9,7 +9,7 @@ import type { WebTermsOptions } from '../api';
 import type { SharedTier } from '../api/web-terms';
 import { saveTerms, termsText } from '../env';
 import * as storage from '../store/local';
-import { autoTerms, personalTerms, saveAutoTerms, type AutoTerm } from './personal';
+import { autoTerms, personalTerms, saveAutoTerms, type AutoTerm, fold } from './personal';
 
 /** 写只需要这一个：`lib/after` 的调用方不一定有 getTerms / sharedTerms */
 export interface TermsPutApi {
@@ -225,8 +225,6 @@ function autoKeyDiffers(course: string, rows: readonly AutoTerm[]): boolean {
 	return JSON.stringify(autoTerms(course)) !== JSON.stringify(rows);
 }
 
-/** 比较用的归一：大小写 + 折叠空白；共享池去重就用这个口径 */
-const fold = (t: string): string => t.trim().toLowerCase().replace(/\s+/g, ' ');
 
 /**
  * 开课要用的术语：个人（本机）+ 共享池里个人没有的词，个人在前。

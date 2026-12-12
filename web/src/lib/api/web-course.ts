@@ -2,7 +2,7 @@
 // 对外：putSig / getSigs / putCourseMeta / putCourseNeg / getCoursePool；一律经 `lib/api/http.request`
 // + `identity.headers('web')`，不自己 fetch，失败只抛 `ApiError`（要不要吞由 lib/course/end-match 定）。
 // 三档判定本身不算在这里 —— 规则在 `lib/course/`（纯函数），这一层只搬运。
-import { request, type FetchLike } from './http';
+import { request, type FetchLike, sessionPath } from './http';
 
 /** 调用方可以不传网络选项：测试注入假 fetch，生产走默认 */
 export interface CourseMatchOptions {
@@ -33,18 +33,12 @@ export interface CoursePool {
 	df: Record<string, number>;
 }
 
-/** 服务端 session_id 的形状（路径里再校验一次，别把本地 id 拼进 URL） */
-const SESSION_ID_RE = /^s_[0-9a-f]{12}$/;
-const SEG = (id: string): string => {
-	if (!SESSION_ID_RE.test(id)) throw new Error(`不是服务端的 session_id：${id.slice(0, 24)}`);
-	return `/v1/web/session/${id}`;
-};
 
 const base = (opts: CourseMatchOptions) => ({ call: 'web_course', ...opts });
 
 /** PUT /v1/web/session/:id/sig —— 存这节的签名（幂等覆盖，空签名也收） */
 export async function putSig(id: string, sig: CourseSig, opts: CourseMatchOptions = {}): Promise<void> {
-	await request(`${SEG(id)}/sig`, { sig }, { ...base(opts), method: 'PUT' });
+	await request(`${sessionPath(id)}/sig`, { sig }, { ...base(opts), method: 'PUT' });
 }
 
 /** GET /v1/web/sigs —— 有签名的最近 50 节 + 否定表。坏形状的行整行丢，不连累别节 */
@@ -75,7 +69,7 @@ export async function putCourseMeta(
 	m: { course_suggest?: string[]; lecture?: string },
 	opts: CourseMatchOptions = {}
 ): Promise<void> {
-	await request(`${SEG(id)}/course-meta`, m, { ...base(opts), method: 'PUT' });
+	await request(`${sessionPath(id)}/course-meta`, m, { ...base(opts), method: 'PUT' });
 }
 
 /** PUT /v1/web/course-neg —— 「这节不是这门课」追加（同对再发服务端去重） */

@@ -7,6 +7,7 @@
 //    读同一份）。改口径要连两边的表一起改。
 
 import type { AutoTerm } from '../api/web-terms';
+import { courseKey } from '../env';
 import * as storage from '../store/local';
 
 export type { AutoTerm };
@@ -15,8 +16,8 @@ export type { AutoTerm };
 const TERM_MAX_LEN = 80;
 const TERMS_MAX_LINES = 500;
 
-/** 比较键：大小写 + 折叠空白 —— 与服务端 `termKey` 同式 */
-const fold = (t: string): string => t.trim().toLowerCase().replace(/\s+/g, ' ');
+/** 术语比较键：大小写 + 折叠空白 —— 与服务端 `termKey` 同式（共享池去重也用它） */
+export const fold = (t: string): string => t.trim().toLowerCase().replace(/\s+/g, ' ');
 /** 控制字符（与服务端 parseTermsText 同一张表） */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 
@@ -69,9 +70,9 @@ export function personalTerms(
 
 // ---- auto 层的本机缓存（服务端只存不改，这里只是镜像一份给上课用）----
 
-/** 缓存键前缀；课名折叠式与 env.ts 的 termKey 同款（那边没 export，双胞胎互相指着改） */
+/** 缓存键前缀；课名折叠用 env.courseKey（与手写术语表同一口径） */
 export const AUTO_KEY_PREFIX = 'cl.autoTerms.';
-const storeKey = (course: string): string => AUTO_KEY_PREFIX + course.trim().toLowerCase();
+const storeKey = (course: string): string => AUTO_KEY_PREFIX + courseKey(course);
 
 /** 该课本机缓存的自动词；没存过 / 读不到 → []（旧缓存兼容：没 auto 字段当空） */
 export function autoTerms(course: string): AutoTerm[] {

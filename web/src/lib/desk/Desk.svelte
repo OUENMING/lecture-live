@@ -18,6 +18,7 @@
 		type DeskSession,
 		type Guess
 	} from './desk.ts';
+	import { courseKey } from '#lib/env.ts';
 
 	let {
 		course = '',
@@ -58,8 +59,8 @@
 	});
 
 	// 只有敲的是上过的课名才换回顾（边敲边换会一直闪）；敲了新课名就留着猜到的那门
-	const known = $derived(new Map((sessions ?? []).map((s) => [s.course.trim().toLowerCase(), s.course.trim()])));
-	const chosen = $derived(known.get(course.trim().toLowerCase()) ?? '');
+	const known = $derived(new Map((sessions ?? []).map((s) => [courseKey(s.course), s.course.trim()])));
+	const chosen = $derived(known.get(courseKey(course)) ?? '');
 	const target = $derived(sessions ? recapCourse(chosen, guess, sessions) : null);
 	const sure = $derived(!!chosen || (!!guess && target === guess.course));
 

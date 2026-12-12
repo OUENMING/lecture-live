@@ -12,7 +12,7 @@
 - 结构 + 计算样式快照（37 个 CSS 属性，逐元素）：20 个状态对照 origin/main **0 差异**。含 `?state=listening|nomic|reconnect`、
   示例回放 + 更多 / 亮色 / 没听懂 / 关侧栏 / 中文、窄屏 700/600，以及拦截接口伪造的实时总结 / 一些事儿（打开、记下、存失败）/
   课前回顾（点开、收起）。比较器做过反例（换一个状态的快照进去 → 报 89 处差异）。脚本：`web/scripts/class-snapshot/`（用法见那里的 README）。
-- `npm run check` 0 错 0 警告；`svelte-autofixer` 各组件 0 issue；网页各组测试除两条 drift（见「已知的」）外全过；`npm run build` 过；新增 `tests/class/status.test.ts`（70 格对照拆前原式，做过变异）。
+- `npm run check` 0 错 0 警告；`svelte-autofixer` 各组件 0 issue；`npm test` 全绿；`npm run build` 过；新增 `tests/class/status.test.ts`（70 格对照拆前原式，做过变异）。
 
 ## 没覆盖到的（只靠读代码）
 真开课才有的：横幅（还在上课吗 / 自动下课倒计时 / 额度 / 本机翻译）、「更多」里麦克风 / 说话人 / 课件三行、拖课件遮罩、小窗、接回。
@@ -20,6 +20,5 @@
 
 ## 已知的
 - 三个待验收分支都改过 `class/+page.svelte`：pause（+63 行）、caption-focus（+16）、meter（1 行）。先合哪边另一边要手搬，改动量小。
-- `tests/core/drift`、`tests/prep/python-drift` 在这个 worktree 会红：脚本默认拿 `~/lecture-live`（停在旧分支）当桌面源。
-  已修：判据改认同一份 checkout（b6940dd），main 上原有的 stream_core.py 漂移已同步（8585c3e）。
+- core-py 漂移判据：改认同一份 checkout（b6940dd）；main 上原有的 stream_core.py 漂移已同步（8585c3e）。
 - 后续治理（存储归一、Pyodide 装载归一、测试入口等）的进度与任务池见 `docs/WEB-GOVERNANCE.md`。

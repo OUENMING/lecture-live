@@ -1,7 +1,7 @@
 // 控制条状态字 / 好不好（lib/class/status.ts）：拆页前写在 +page.svelte 里的两条三元链，逐格对照。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classStatus, type Phase } from '../../src/lib/class/status.ts';
+import { classStatus, syncTrouble, type Phase } from '../../src/lib/class/status.ts';
 
 /** 拆页前的原式（routes/class/+page.svelte @ b067e50，statusText / statusOk），一字不改搬来当参照 */
 const STATUS_TEXT: Record<string, string> = { starting: '正在连接', listening: '在听', silent: '没听到声音', reconnecting: '重连中', ended: '已下课', error: '连接断了' };
@@ -26,4 +26,13 @@ test('每个阶段 × 开课错误 × 会话状态：与拆页前一致', () => 
 				n++;
 			}
 	assert.equal(n, 70);
+});
+
+test('syncTrouble：只在上课时说；不让存 > 连不上 > 同步失败', () => {
+	assert.equal(syncTrouble('demo', false, 'error'), '');
+	assert.equal(syncTrouble('live', false, 'offline'), '这个浏览器不让存，关掉标签页字幕就没了');
+	assert.match(syncTrouble('live', true, 'offline'), /^服务器暂时连不上/);
+	assert.match(syncTrouble('live', undefined, 'error'), /^同步到服务器失败/);
+	assert.equal(syncTrouble('live', true, 'idle'), '');
+	assert.equal(syncTrouble('live', undefined, undefined), '');
 });

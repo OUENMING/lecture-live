@@ -36,7 +36,8 @@
 	import * as storage from '#lib/store/local.ts';
 	import { Recap } from '#lib/class/recap.svelte.ts';
 	import { SlideDrop } from '#lib/class/slides.svelte.ts';
-	import { classStatus, type Phase } from '#lib/class/status.ts';
+	import { mergeMarks, priorMarks } from '#lib/class/marks.ts';
+	import { classStatus, syncTrouble, type Phase } from '#lib/class/status.ts';
 	import { TimedNote } from '#lib/class/timed-note.svelte.ts';
 
 	// 课名可以不填（Owen 2026-11-19）：空串照样开课，界面上显示「未命名的课」，下课在课后页起名
@@ -163,9 +164,8 @@
 			const lines = (await h.store.linesOf(h.session_id)).filter((l) => l.seq <= base).sort((a, b) => a.seq - b.seq);
 			const back = lines.map((l): CapRow => ({ id: l.seq - base, en: l.en, zh: l.zh, t: l.t_s }));
 			for (const r of back) arrived.set(r.id, r.t);
-			const ids = new Set(back.map((r) => r.id));
-			const old = marksOf(h.session_id).filter((x) => x <= base && ids.has(x - base));
-			const oldRows = back.filter((r) => old.includes(r.id + base));
+			const old = new Set(priorMarks(marksOf(h.session_id), base, new Set(back.map((r) => r.id))));
+			const oldRows = back.filter((r) => old.has(r.id));
 			if (oldRows.length) marks = [...oldRows, ...marks].sort((a, b) => a.id - b.id);
 			prior = back;
 		} catch {
@@ -175,11 +175,9 @@
 	function toggleMark(row: CapRow) {
 		marks = markedIds.has(row.id) ? marks.filter((m) => m.id !== row.id) : [...marks, row].sort((a, b) => a.id - b.id);
 		if (live) {
-			// 接回过的课：页内句号 + seq_base 才是服务端 / 课后页认的序号；接回前标的（≤ seq_base）原样保留
-			const base = live.seq_base;
-			// 屏幕上有的（刷新前读回来的那些）以 marks 为准，没读回来的旧标记照留
-			const kept = base ? marksOf(live.session_id).filter((x) => x <= base && !rowOnScreen(x - base)) : [];
-			saveMarks(live.session_id, [...kept, ...marks.map((m) => m.id + base)]);
+			// 页内句号 ↔ 整节序号的换算规则在 lib/class/marks.ts
+			const sid = live.session_id;
+			saveMarks(sid, mergeMarks(marksOf(sid), live.seq_base, rowOnScreen, marks.map((m) => m.id)));
 		}
 	}
 	function markLatest() {
@@ -224,17 +222,7 @@
 		const m = Math.floor((Date.now() - sumAt) / 60_000);
 		return m < 1 ? '刚刚更新' : `${m} 分钟前更新`;
 	});
-	const syncTrouble = $derived(
-		phase !== 'live'
-			? ''
-			: live?.store?.persistent === false
-				? '这个浏览器不让存，关掉标签页字幕就没了'
-				: syncView?.phase === 'offline'
-					? '服务器暂时连不上：字幕已存本机，连上后自动补传'
-					: syncView?.phase === 'error'
-						? '同步到服务器失败：字幕已存本机，连上后会补传，下课后也能在课后页下载'
-						: ''
-	);
+	const trouble = $derived(syncTrouble(phase, live?.store?.persistent, syncView?.phase));
 
 	const duties = new DutyDesk(
 		() => serverId,
@@ -732,7 +720,7 @@
 				canJump={rowOnScreen}
 				onjump={jump}
 				onunmark={toggleMark}
-				{syncTrouble}
+				syncTrouble={trouble}
 				{pipSupported}
 			/>
 		{/if}

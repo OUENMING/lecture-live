@@ -265,6 +265,7 @@ class StreamCore:
                 max(t.end_ms for t in toks) / 1000.0, _sent_lang(toks), _sent_speaker(toks)))
             self._final, self._nonfinal = [], []
             self._cand_key, self._cand_at = None, None
+            self._hold_at = None                    # OCR 12-10：挂起计时别跨句残留
         return self.take_sentences()
 
     def seal_open(self) -> list[Sealed]:
@@ -287,6 +288,7 @@ class StreamCore:
             self._final = [t for t in self._final if t.end_ms > self._wm_ms]
             self._nonfinal = [t for t in self._nonfinal if t.end_ms > self._wm_ms]
             self._cand_key, self._cand_at = None, None
+            self._hold_at = None                    # OCR 12-10：挂起计时别跨句残留
         return self.take_sentences()
 
     # ---- 语意封口（`semantic_seal.py` 用）

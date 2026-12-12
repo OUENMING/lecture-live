@@ -1,0 +1,71 @@
+# CI：每次推送 / PR 在 GitHub 的 Linux 机器上跑一遍（公开仓库，Actions 分钟不收费）。
+# 管什么：网页测试 + 类型检查 + 构建、两个 Worker 的测试、Python 代码的 ruff、新提交里有没有密钥。
+# 不管什么：桌面 Python 测试（要 macOS + PyObjC + 本机才有的 glossary/ 等，跑 scripts/check.py，在本机做）。
+# 只读：不部署、不用任何密钥（gitleaks 只用自带的 GITHUB_TOKEN 读提交）。
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      # 全部 test:* + 「tests/ 下每个目录都有人跑」那条守卫（scripts/test-all.mjs）
+      - run: npm test
+      - run: npm run check -- --threshold error
+      # prebuild 会从网上拉 Pyodide / pdf.js（按 manifest 校验 sha256）
+      - run: npm run build
+
+  workers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test test.mjs
+        working-directory: server/upload-worker
+      - run: npm test
+        working-directory: server/asr-worker
+
+  python-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # 版本与 scripts/check.py 的 RUFF 钉在一起
+      - run: uvx ruff@0.17.0 check --no-cache .
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # 只扫这次推送 / PR 新带进来的提交（个人仓库不需要 license）
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -8,7 +8,7 @@
 	import { api, getSigs, putCourseNeg, type AutoTerm, type TermsCourse } from '#lib/api/index.ts';
 	import { courseKey, marksOf, serverIdOf } from '#lib/env.ts';
 	import { openStore, type LineStore } from '#lib/store/index.ts';
-	import { renameCourse } from '#lib/after/rename.ts';
+	import { fileSession } from '#lib/after/rename.ts';
 	import {
 		dayParts,
 		libraryOf,
@@ -168,8 +168,7 @@
 		if (!course || filing[it.id] === 'busy') return;
 		filing[it.id] = 'busy';
 		try {
-			if (it.local && store) await renameCourse({ store, api, local_session_id: it.local, course });
-			else if (it.server) await api.renameSession(it.server, course);
+			await fileSession({ store, api, local: it.local, server: it.server, course });
 			delete filing[it.id];
 			tel.track('library_file', { via, n: 1, ok: true });
 			await reload();
@@ -186,10 +185,7 @@
 	async function acceptHint(course: string, items: LibItem[]) {
 		hintState = 'busy';
 		try {
-			for (const it of items) {
-				if (it.local && store) await renameCourse({ store, api, local_session_id: it.local, course });
-				else if (it.server) await api.renameSession(it.server, course);
-			}
+			for (const it of items) await fileSession({ store, api, local: it.local, server: it.server, course });
 			hintState = '';
 			tel.track('library_file', { via: 'hint', n: items.length, ok: true });
 			await reload();
@@ -216,16 +212,13 @@
 	}
 
 	// ---- 术语本：这门课下课后自动挑出的词，挑错的能删 ----
-	const courseTerms = $derived.by((): AutoTerm[] => {
-		if (!terms || !selected || mode !== 'course') return [];
-		const k = Object.keys(terms).find((c) => courseKey(c) === courseKey(selected));
-		return k ? (terms[k].auto ?? []) : [];
-	});
+	/** 术语本里这门课用的那个键（课名大小写 / 空白可能和分组不一样，按 courseKey 认） */
+	const termsKey = $derived(terms && selected ? Object.keys(terms).find((c) => courseKey(c) === courseKey(selected)) : undefined);
+	const courseTerms = $derived<AutoTerm[]>(terms && termsKey && mode === 'course' ? (terms[termsKey].auto ?? []) : []);
 	let termErr = $state('');
 	async function dropTerm(en: string) {
-		if (!terms || !selected) return;
-		const k = Object.keys(terms).find((c) => courseKey(c) === courseKey(selected));
-		if (!k) return;
+		const k = termsKey;
+		if (!terms || !k) return;
 		const before = terms[k];
 		terms = { ...terms, [k]: { ...before, auto: (before.auto ?? []).filter((t) => t.en !== en) } };
 		termErr = '';

@@ -159,3 +159,15 @@ test('没有术语快照：addedTerms = 0，不凭空写术语表', async () => 
 	assert.equal(res.addedTerms, 0);
 	assert.equal(termsText('ECON10740'), '');
 });
+
+test('fileSession：本机有这节走 renameCourse（本机也改）；只在服务器就只改服务端，课名照样规整', async () => {
+	const { fileSession } = await import('../../src/lib/after/rename.ts');
+	const store = await setup();
+	const { api } = fakeApi();
+	await fileSession({ store, api, local: LOCAL, server: SRV, course: ' ECON10770 ' });
+	assert.equal((await store.listSessions())[0].course, 'ECON10770');
+	const { api: api2, calls } = fakeApi();
+	await fileSession({ store: null, api: api2, local: LOCAL, server: SRV, course: '  FIN20010\u0007 ' });
+	assert.deepEqual(calls, [{ id: SRV, course: 'FIN20010' }]);
+	await assert.rejects(fileSession({ store: null, api: api2, local: null, server: SRV, course: '   ' }), /课名/);
+});

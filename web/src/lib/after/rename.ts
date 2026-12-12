@@ -90,6 +90,24 @@ export async function renameCourse(p: RenameParams): Promise<RenameResult> {
 }
 
 /**
+ * 把一节课归到某门课（笔记库「归到 X」/ 下拉选 / 课页顶的建议都走这里）：
+ * 这台电脑有这节 → 走 renameCourse（本机、术语、服务端一起改）；只在服务器上 → 只改服务端。课名同样先规整。
+ */
+export async function fileSession(p: {
+	store: RenameParams['store'] | null;
+	api: RenameApi;
+	local: string | null;
+	server: string | null;
+	course: string;
+}): Promise<void> {
+	if (p.local && p.store) {
+		await renameCourse({ store: p.store, api: p.api, local_session_id: p.local, course: p.course });
+		return;
+	}
+	if (p.server) await p.api.renameSession(p.server, normalizeCourseName(p.course));
+}
+
+/**
  * 把排队的改课名逐个补发：每个键只试一次（失败留着下次），成功的删键，返回成功数。
  * 不重试风暴：这里没有退避也没有循环，节奏交给调用方（课后页打开 / 下次同步）。
  */

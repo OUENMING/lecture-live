@@ -33,7 +33,8 @@
 		"test:misc": "node --import tsx --test tests/misc/*.test.ts",
 		"test:desk": "node --import tsx --test tests/desk/*.test.ts",
 		"test:library": "node --import tsx --test tests/library/*.test.ts",
-		"test:duties": "node --import tsx --test tests/duties/*.test.ts"
+		"test:duties": "node --import tsx --test tests/duties/*.test.ts",
+		"test:class": "node --import tsx --test tests/class/*.test.ts"
 	},
 	"devDependencies": {
 		"@lucide/svelte": "^1.74.0",

@@ -53,10 +53,11 @@ npx wrangler dev   # 本地按静态 Worker 跑 build/
 | `lib/course/schedule.ts` | 开课时按「同星期、开课时刻相差 ≤30 分钟、70 天内上过 ≥2 节」猜是哪门课 | 文件头常数，按课表习惯定的，没做过实测 |
 | `lib/course/decide.ts` | 下课认课分三档：只猜一门 / 给候选问 / 先不动（T_ASK 0.14、T_GUESS 0.22、M_GUESS 0.02） | 留一实测：`docs/PLAN-web-course-match-20261208.md`「P0 结果」 |
 | `lib/course/signature.ts` | 节签名（命中共享池的术语，按 idf 取前 80）与 idf 加权 Jaccard 相似度 | 留一实测：`docs/experiments/course-match-20261208/eval_sigs.py` |
-| `lib/library/library.ts`、`lib/course/schedule.ts`、`lib/course/end-match.ts` | 服务器占位课名「未命名」当没起名（不成组、不当候选） | `lib/live/connect.ts` 的 UNNAMED（同步开课时发的占位名） |
+| `lib/library/library.ts`、`lib/course/schedule.ts`、`lib/course/end-match.ts` | 服务器占位课名「未命名」当没起名（不成组、不当候选） | `lib/course/naming` 的 `UNNAMED_COURSE` / `realCourse`（开课发、读回来认同一处） |
 
 ## 架构规矩（有测试钉着）
-- 本机存储只经 `lib/store/local`（`import * as storage from '#lib/store/local'`）；按业务的键（课名 / 术语 / 标记 / 服务器会话号）用 `env.ts` 的具名函数。`tests/store/local-contract.test.ts` 钉着。
-- 服务端会话号形状与路径：`api/http` 的 `isServerSessionId` / `sessionPath`；课名判等：`env.courseKey`；时间格式：`lib/time`。
+- 本机存储只经 `lib/store/local`（`import * as storage from '#lib/store/local'`）；按业务的键（课名 / 术语 / 标记 / 服务器会话号）用 `env.ts` 的具名函数。
+- 服务端会话号形状与路径：`api/http` 的 `isServerSessionId` / `sessionPath`；本机会话号：`store/session-id`；课名判等：`env.courseKey`；占位课名：`course/naming.realCourse`；时间格式与日期（本地哪一天 `todayIso`、日历加法 `addDays`）：`lib/time`。
+- `tests/misc/canon-contract.test.ts`：每条「写法 → 唯一出口」一行规则，别处出现就红（localStorage、UTC 取日期、`sv-SE` 取日期、「未命名」字面量、本机会话号正则）；出口里没这个写法了也红（规则过期）。
 - Pyodide 装载：`core/pyodide-runtime` 的 `stageCorePy` + `browserCoreDeps`。
 - `npm test` 跑全部 `test:*`，新加测试目录要有对应的 `test:*`，否则红。进度与任务池：`docs/WEB-GOVERNANCE.md`。

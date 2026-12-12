@@ -1,0 +1,92 @@
+// 架构约束：一个语义只留一处实现（Single Source of Truth）。下面每条规则 = 一个写法 + 唯一许可它出现的文件；
+// 别的文件一出现就红，并告诉你该用哪个出口。注释里提到不算。加规则：往 RULES 里加一行，先确认现有代码已经收口。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+
+const SRC = path.resolve(import.meta.dirname, '../../src');
+
+interface Rule {
+	name: string;
+	pattern: RegExp;
+	/** 许可出现的文件（相对 src/） */
+	owners: string[];
+	use: string;
+}
+
+const RULES: Rule[] = [
+	{
+		// 隐私窗口 / 禁用存储会抛：以前 15 个文件各写一份 try/catch，口径不一。`src/app.html` 开屏前那一行不在扫描范围
+		name: 'localStorage',
+		pattern: /\blocalStorage\b/,
+		owners: ['lib/store/local.ts'],
+		use: '`import * as storage from "#lib/store/local"`'
+	},
+	{
+		// UTC 的日子 ≠ 本地那天（北京早 8 点前的课会落到前一天）
+		name: '用 toISOString 取日期',
+		pattern: /toISOString\(\)\.slice\(0,\s*10\)/,
+		owners: ['lib/time.ts'],
+		use: '`todayIso(时刻)`（本地那天）或 `addDays`（日历加法），都在 `#lib/time`'
+	},
+	{
+		name: "toLocaleDateString('sv-SE') 取日期",
+		pattern: /toLocaleDateString\(\s*['"]sv-SE/,
+		owners: [],
+		use: '`todayIso(时刻)`（`#lib/time`）'
+	},
+	{
+		name: '占位课名「未命名」',
+		pattern: /['"`]未命名['"`]/,
+		owners: ['lib/course/naming.ts'],
+		use: '`UNNAMED_COURSE` / `realCourse()`（`#lib/course/naming`）'
+	},
+	{
+		name: '认本机会话号的正则',
+		pattern: /\^web-\\d/,
+		owners: ['lib/store/session-id.ts'],
+		use: '`newLocalSessionId` / `isLocalSessionId`（`#lib/store/session-id`）'
+	}
+];
+
+function* files(dir: string): Generator<string> {
+	for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+		const p = path.join(dir, e.name);
+		if (e.isDirectory()) yield* files(p);
+		else if (/\.(ts|js|svelte)$/.test(e.name)) yield p;
+	}
+}
+
+/** 去掉注释后的代码行（够用的粗剥：行注释、块注释、JSDoc 行） */
+function codeLines(src: string): string[] {
+	return src
+		.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ''))
+		.split('\n')
+		.map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1'));
+}
+
+const all = [...files(SRC)].map((f) => ({ rel: path.relative(SRC, f).split(path.sep).join('/'), lines: codeLines(fs.readFileSync(f, 'utf8')) }));
+
+for (const r of RULES) {
+	test(`${r.name} 只在 ${r.owners.join('、') || '（哪儿都不许）'}`, () => {
+		const bad: string[] = [];
+		for (const f of all) {
+			if (r.owners.includes(f.rel)) continue;
+			f.lines.forEach((l, i) => {
+				if (r.pattern.test(l)) bad.push(`${f.rel}:${i + 1}  ${l.trim()}`);
+			});
+		}
+		assert.deepEqual(bad, [], `改用 ${r.use}`);
+	});
+}
+
+test('每条规则的出口文件都还在、而且真的用着那个写法（规则没过期）', () => {
+	for (const r of RULES) {
+		for (const o of r.owners) {
+			const f = all.find((x) => x.rel === o);
+			assert.ok(f, `${r.name}：出口 ${o} 不在了`);
+			assert.ok(f.lines.some((l) => r.pattern.test(l)), `${r.name}：${o} 里已经没有这个写法，规则该删或改`);
+		}
+	}
+});

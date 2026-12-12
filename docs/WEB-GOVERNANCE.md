@@ -13,7 +13,7 @@
 | 提交 | 内容 | 防回归 |
 |---|---|---|
 | cf06cde | 上课页 2372 → 1096 行，拆进 `lib/class/` | 快照 20 状态 0 差异；`tests/class/status.test.ts` |
-| da57e4b | localStorage 只经 `lib/store/local`（原来 15 个文件各写一份 try/catch）；`cl.srv` / `cl.sessterms` / `cl.mic` 各只剩一个出口；19 份假存储合成 `tests/helpers/storage.ts` | `tests/store/local-contract.test.ts`：别处一出现 localStorage 就红 |
+| da57e4b | localStorage 只经 `lib/store/local`（原来 15 个文件各写一份 try/catch）；`cl.srv` / `cl.sessterms` / `cl.mic` 各只剩一个出口；19 份假存储合成 `tests/helpers/storage.ts` | `tests/misc/canon-contract.test.ts`（原 `store/local-contract`）：别处一出现 localStorage 就红 |
 | ca8790b | Pyodide 装载（3 处各抄一份）→ `stageCorePy` + `browserCoreDeps` | 浏览器里三条入口都跑通过 |
 | b6940dd | `npm test` 统一入口；补上没人跑的 tests/course、tests/recap（54 条）；漂移判据改认同一份 checkout 的桌面源 | test-all 检查没人跑的目录 |
 | 8585c3e | core-py 同步桌面 416e09a（main 上一直是红的） | drift 测试转绿 |
@@ -23,6 +23,8 @@
 | 93aa701 | **桌面**删 ICS 课表导入（D4）：`timetable.py` + 测试 873 行、`entry_panel` 拖入 `.ics` / 确认卡 / 顶部「现在该上」块 / `likely_course` 三档、`home_model` 的 Suggest / next_slot、`paths.timetable`。「最可能那门」只剩一个口径 `last_course_of` | `check.py`：除 3 个本 worktree 缺文件的测试外全过；`test_panel` 补 glossary 副本后 127/127 |
 | 7bf9d53 | 分段控件 3 份 → `lib/ui/Segmented.svelte`（上课页字幕模式 radiogroup、侧栏两页 tablist、课后页笔记/字幕 tablist）：角色、只有选中那段可 Tab、左右键循环 + 焦点跟随、滑块都在一处；皮肤是调用方 `:global(.seg)` 上的一组 `--seg-*` 变量。快照补了课后页 5 个状态 + 两个键盘用例 | 快照：除改名（类名 / `data-value`）和上课页三段按钮 block→flex 外 0 差异；27 张截图逐像素一样（只有计时数字不同）。上课页三段多了悬停变亮，同另外两处 |
 | e4240ee | 日期：`addDays` 3 份 → `time.addDays`；「哪一天」4 种写法 → `time.todayIso(Date \| ms)`（修了字幕下载文件名用 UTC 日期、北京早 8 点前的课落到前一天）。课后页 1038 → 976：笔记状态机 → `after/note-watch`、补译接线 → `after/backfill-session`、下载笔记 → `export.downloadNoteHtml / noteTitle`（删掉和 `saveFile` 重复的 `saveBlob`） | `tests/after/note-watch.test.ts`（9 种状态）、`export.test.ts`；快照 27 状态 0 差异 |
+| fcc918d | 上课页标记序号换算 → `class/marks`（priorMarks / mergeMarks）、同步提示 → `status.syncTrouble` | `tests/class/marks.test.ts`、`status.test.ts`；快照 0 差异 |
+| （本批） | 「唯一出口」规则表：`tests/misc/canon-contract.test.ts` 一行一条（localStorage / UTC 取日期 / sv-SE 取日期 / 未命名 / 本机会话号正则），并查出口没过期 | 本身就是判据 |
 | 05c4758 | 占位课名「未命名」4 份 → `course/naming.UNNAMED_COURSE / realCourse`；本机会话号造（connect）和认（resume 的正则）→ `store/session-id` | `naming.test.ts`、`session-id.test.ts` |
 
 ## 决策记录
@@ -34,7 +36,7 @@
 - **D4 ICS 课表不再要**（Owen 12-12）：后面改成研究「用学校邮箱登录拿课表」。网页端本来就没有课表导入；`.ics` 只用在「一些事儿 → 加进日历」，与课表无关，保留。
 
 ## 任务池（价值高的在前）
-1. 上课页脚本 519 行：「标记 + 接回」「离开回来」两块有自己的规则，可以搬进 `lib/class/`。
+1. 上课页「离开回来」那块（可见性 → 小窗 / 提示 / 回来问还在不在）：规则已在 `back-ask.ts`，剩下是接线，暂不搬。
 2. 课后页「起名 / 认课」那块（约 65 行，和读数据的 `load` 交织）：等认课规则稳定再搬。
 3. `env.ts` 150 行（浏览器判定 + 课名 + 术语 + 标记 + 会话链接）：现在不拆（D5），按业务键再长就拆成 `lib/local-records/`。
 

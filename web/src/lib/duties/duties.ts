@@ -1,6 +1,7 @@
 // lib/duties/duties.ts —— 「一些事儿」页的纯函数：按日期分组、月历。
 // 日期一律 "YYYY-MM-DD" 字符串比（服务端给的就是这个形状），不经 Date 的时区换算。
 import type { DutyRow } from '../api/web-duties';
+import { addDays } from '../time';
 
 export interface DutyGroups {
 	/** 今天到这周日 */
@@ -14,13 +15,6 @@ export interface DutyGroups {
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-
-/** "YYYY-MM-DD" 加 n 天（按 UTC 算，只做日历加法） */
-export function addDays(iso: string, n: number): string {
-	const d = new Date(`${iso}T00:00:00Z`);
-	d.setUTCDate(d.getUTCDate() + n);
-	return d.toISOString().slice(0, 10);
-}
 
 /** 周一 = 0 … 周日 = 6 */
 export function weekdayIdx(iso: string): number {

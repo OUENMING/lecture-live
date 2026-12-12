@@ -5,7 +5,7 @@
 //   没时间 = 全天事件；有时间 = 浮动本地时间（不写 TZID —— 用户导入到哪个日历就按那个时区显示），
 //   默认持续 1 小时；UID 固定 `<id>@class.bldcam.page`（同一件事重复导入会覆盖，不堆重复）。
 
-import { addDays } from './duties';
+import { addDays } from '../time';
 
 /** summary.json duties 的一条（契约 §5，2026-12-08） */
 export interface DutyItem {

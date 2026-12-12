@@ -19,6 +19,7 @@
 		type Guess
 	} from './desk.ts';
 	import { courseKey } from '#lib/env.ts';
+	import { todayIso } from '#lib/time.ts';
 
 	let {
 		course = '',
@@ -42,7 +43,7 @@
 
 	let sessions = $state<DeskSession[] | null>(null);
 	let listErr = $state(false);
-	const today = new Date().toLocaleDateString('sv-SE');
+	const today = todayIso();
 
 	onMount(() => {
 		api

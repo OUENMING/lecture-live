@@ -3,6 +3,8 @@
 //   「临近的一些事儿」按今天过滤（upcoming）、空的块就是空数组（UI 据此整行不画）。
 // 纯函数：坏形状不炸，字段收窄成字符串；不联网、不看钟（「今天」由调用方传进来）。
 
+import { addDays } from '../time';
+
 export const POINTS_MAX = 6;
 export const STARS_MAX = 3;
 export const OPEN_MAX = 2;
@@ -44,12 +46,6 @@ export function isoDate(v: unknown): string | null {
 	return Number.isNaN(t.getTime()) ? null : s;
 }
 
-const dayPlus = (day: string, n: number): string => {
-	const t = new Date(`${day}T00:00:00Z`);
-	t.setUTCDate(t.getUTCDate() + n);
-	return t.toISOString().slice(0, 10);
-};
-
 /**
  * 「临近的一些事儿」按今天过滤（与 recap.upcoming 同一套规则）：
  * ① 有日期的只在 `[今天, 今天+14 天]` 之内（过去的不跟着一节节传下去）；
@@ -58,7 +54,7 @@ const dayPlus = (day: string, n: number): string => {
  * ⚠️ carry 上限只约束**没有可用日期**的条目（窗口内的考试不许因为传了几次就被丢）。
  */
 export function upcoming(duties: unknown, day: string | null): RecapDuty[] {
-	const horizon = day ? dayPlus(day, DUTIES_WINDOW_DAYS) : null;
+	const horizon = day ? addDays(day, DUTIES_WINDOW_DAYS) : null;
 	const out: RecapDuty[] = [];
 	for (const x of Array.isArray(duties) ? duties : []) {
 		if (!x || typeof x !== 'object') continue;

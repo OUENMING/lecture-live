@@ -12,18 +12,16 @@
 	import { fetchRemote } from '#lib/library/remote.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { openStore, type Line, type LineStore, type SessionMeta } from '#lib/store/index.ts';
-	import { marksOf, clearLocalMarks, courseLabel, serverIdOf, sessionTermsOf } from '#lib/env.ts';
+	import { marksOf, clearLocalMarks, courseLabel, serverIdOf } from '#lib/env.ts';
 	import * as storage from '#lib/store/local.ts';
-	import { api, apiBase, headers } from '#lib/api/index.ts';
-	import { backfill, needsBackfill } from '#lib/after/backfill.ts';
-	import { createPrompt } from '#lib/translate/index.ts';
-	import { mergeForContext, termsForClass } from '#lib/terms/cloud.ts';
+	import { api } from '#lib/api/index.ts';
+	import { needsBackfill } from '#lib/after/backfill.ts';
+	import { backfillSession } from '#lib/after/backfill-session.ts';
 	import { renameCourse, retryPendingRenames, COURSE_MAX } from '#lib/after/rename.ts';
-	import { downloadMarkdown } from '#lib/after/export.ts';
+	import { downloadMarkdown, downloadNoteHtml as saveNoteHtml, noteTitle } from '#lib/after/export.ts';
 	import { createTelemetry, type Telemetry } from '#lib/telemetry/index.ts';
-	import { ApiError, isServerSessionId, type LiveSummary } from '#lib/api/index.ts';
-	import { pollEvery } from '#lib/summary/poll.ts';
-	import { portableNote } from '#lib/after/note-frame.ts';
+	import { isServerSessionId, type LiveSummary } from '#lib/api/index.ts';
+	import { watchNote, type NoteStatus } from '#lib/after/note-watch.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import NameAsk from '#lib/after/NameAsk.svelte';
 	import { matchSession, rejectCourse, saveCourseMeta, type EndMatch } from '#lib/course/end-match.ts';
@@ -145,28 +143,14 @@
 	});
 
 	async function runBackfill(s: LineStore, m: SessionMeta, snap: Line[]) {
-		const total = needsBackfill(snap).length;
 		filling = true;
-		fillNote = `有 ${total} 句课上没来得及译，正在补译…`;
-		const prompt = createPrompt();
-		let terms: string[] = [];
+		fillNote = `有 ${needsBackfill(snap).length} 句课上没来得及译，正在补译…`;
 		try {
-			// 与上课页同一套术语（个人快照优先，没有就按课名取）+ 同课共享池
-			const pulled = await termsForClass(api, m.course);
-			let personal = pulled.personal;
-			const snapTerms = sessionTermsOf(m.session_id);
-			if (snapTerms.trim()) personal = snapTerms.split('\n').filter((x) => x.trim());
-			terms = mergeForContext(personal, pulled.shared);
-		} catch {
-			/* 没术语也照样补 */
-		}
-		try {
-			const r = await backfill(snap, {
-				prompt,
-				endpoint: () => ({ url: `${apiBase()}/v1/chat/completions`, headers: headers() }),
-				cfg: terms.length ? { terms } : undefined,
-				save: async (seq, zh) => {
-					await s.fillZh(m.session_id, seq, zh);
+			const r = await backfillSession({
+				store: s,
+				meta: m,
+				lines: snap,
+				onSaved: (seq, zh) => {
 					if (meta?.session_id === m.session_id) lines = lines.map((l) => (l.seq === seq && !l.zh ? { ...l, zh } : l));
 				},
 				onProgress: (done, all) => (fillNote = `正在补译课上没来得及译的句子：${done} / ${all}`)
@@ -177,7 +161,6 @@
 		} catch {
 			fillNote = '补译没成功，下次打开这页会再试。';
 		} finally {
-			prompt.dispose();
 			filling = false;
 		}
 	}
@@ -277,9 +260,7 @@
 		trackDownload('lines', 'md');
 	}
 
-	// ---- 课后笔记 ----
-	/** none = 没传到服务器；waiting = 服务器还没开始写（含下课还没送达）；writing = 正在写 */
-	type NoteStatus = 'loading' | 'none' | 'skipped' | 'waiting' | 'writing' | 'done' | 'failed' | 'missing' | 'gone';
+	// ---- 课后笔记（状态机在 lib/after/note-watch.ts，这里只把它接到界面上）----
 	const serverId = $derived(meta ? (remote ? meta.session_id : serverIdOf(meta.session_id)) : null);
 	$effect(() => {
 		const id = serverId;
@@ -311,12 +292,6 @@
 		{ value: 'lines', id: 'tab-lines', controls: 'panel-lines' }
 	];
 
-	interface NotePoll {
-		status: NoteStatus;
-		html?: string;
-		expires?: number | null;
-		summary?: LiveSummary | null;
-	}
 	/** 下课时选了「只要字幕」→ 这里补要：重新下课一次（level std，服务端只在还没有任务时建一条），再从头轮询 */
 	let askAgain = $state(0);
 	let asking = $state(false);
@@ -345,61 +320,24 @@
 			return;
 		}
 		noteStatus = 'loading';
-		let htmlFetched = false;
-		const p = pollEvery<NotePoll>({
-			everyMs: 10_000,
-			maxMs: 60_000,
-			load: async () => {
-				try {
-					const s = await api.getSession(id);
-					const n = s.note;
-					const expires = n?.expires_at ? Date.parse(n.expires_at) || null : null;
-					if (n?.state === 'done' && !htmlFetched) {
-						const html = await api.getNote(id, 'html');
-						// 账本说 done、对象还没到 R2（极短的窗口）：当作还在写，下轮再取
-						if (!html) return { value: { status: 'writing', expires } };
-						htmlFetched = true;
-						return { value: { status: 'done', html, expires }, done: true };
-					}
-					// 下课时选了只要字幕：不轮询（没有任务会来），等人点「生成笔记」
-					if (!n && s.note_skipped) return { value: { status: 'skipped' }, done: true };
-					const summary = await api.getSummary(id).catch(() => null);
-					if (n?.state === 'failed') return { value: { status: 'failed', summary, expires }, done: true };
-					return { value: { status: n?.state === 'running' ? 'writing' : 'waiting', summary, expires } };
-				} catch (e) {
-					if (e instanceof ApiError && e.kind === 'not_found') return { value: { status: 'missing' }, done: true };
-					if (e instanceof ApiError && e.kind === 'gone') return { value: { status: 'gone' }, done: true };
-					throw e;
-				}
-			},
-			onchange: (st) => {
-				noteError = st.error;
-				const v = st.value;
-				// 一次都没拿到就失败（断网）：别一直转圈，按「还没出」说，底下再挂一句连不上
-				if (!v) {
-					if (st.error && noteStatus === 'loading') noteStatus = 'waiting';
-					return;
-				}
-				noteStatus = v.status;
-				if (v.status === 'skipped' && !viewPicked) view = 'lines';
-				if (v.html) noteHtml = v.html;
-				if (v.summary) noteSummary = v.summary;
+		const w = watchNote(api, id, (st) => {
+			noteError = st.error;
+			const v = st.value;
+			// 一次都没拿到就失败（断网）：别一直转圈，按「还没出」说，底下再挂一句连不上
+			if (!v) {
+				if (st.error && noteStatus === 'loading') noteStatus = 'waiting';
+				return;
 			}
+			noteStatus = v.status;
+			if (v.status === 'skipped' && !viewPicked) view = 'lines';
+			if (v.html) noteHtml = v.html;
+			if (v.summary) noteSummary = v.summary;
 		});
-		return () => p.stop();
+		return () => w.stop();
 	});
-	const noteName = $derived(`${courseLabel(meta?.course ?? '')} ${meta ? new Date(meta.started_at).toLocaleDateString('sv-SE') : ''} 笔记`.trim());
-	function saveBlob(text: string, type: string, ext: string) {
-		const url = URL.createObjectURL(new Blob([text], { type }));
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `${noteName.replace(/[\\/:*?"<>|]+/g, '-')}.${ext}`;
-		a.click();
-		setTimeout(() => URL.revokeObjectURL(url), 1000);
-	}
 	function downloadNoteHtml() {
 		if (!noteHtml) return;
-		saveBlob(portableNote(noteHtml), 'text/html;charset=utf-8', 'html');
+		saveNoteHtml(meta, noteHtml);
 		trackDownload('note', 'html');
 	}
 	const noteWorking = $derived(noteStatus === 'loading' || noteStatus === 'waiting' || noteStatus === 'writing');
@@ -500,7 +438,7 @@
 
 			<div class="panel-note" id="panel-note" role="tabpanel" aria-labelledby="tab-note" hidden={view !== 'note'}>
 				{#if noteStatus === 'done' && noteHtml}
-					<NoteFrame html={noteHtml} dark={theme === 'dark'} title={noteName} />
+					<NoteFrame html={noteHtml} dark={theme === 'dark'} title={noteTitle(meta)} />
 				{:else if noteStatus === 'none' || noteStatus === 'missing' || noteStatus === 'gone'}
 					<div class="state">
 						<h2>{noteStatus === 'gone' ? '这节课在服务器上已经删除' : '这节课没有笔记'}</h2>

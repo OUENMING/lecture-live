@@ -5,6 +5,7 @@ import { api } from '#lib/api/index.ts';
 import { getRecap } from '#lib/api/web-duties.ts';
 import { card as recapCard, type RecapCard } from '#lib/recap/card.ts';
 import { confidentCourse, scheduleMatches } from '#lib/course/schedule.ts';
+import { todayIso } from '#lib/time.ts';
 
 export type RecapView = { card: RecapCard; date: string; guessed: boolean };
 
@@ -22,7 +23,7 @@ export async function findRecap(courseRaw: string, now = Date.now()): Promise<Re
 		if (!name) return null;
 		const hit = await getRecap(name);
 		if (!hit) return null;
-		const c = recapCard(hit.recap, { day: new Date(now).toLocaleDateString('sv-SE') });
+		const c = recapCard(hit.recap, { day: todayIso(now) });
 		if (!c.points.length && !c.duties.length && !c.open.length) return null;
 		return { card: { ...c, course: name }, date: hit.date || c.date, guessed };
 	} catch {

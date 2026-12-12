@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addDays, dayLabel, groupDuties, monthGrid, weekdayName } from '../../src/lib/duties/duties.ts';
+import { dayLabel, groupDuties, monthGrid, weekdayName } from '../../src/lib/duties/duties.ts';
 import type { DutyRow } from '../../src/lib/api/web-duties.ts';
 
 const row = (id: string, date: string, undecided = false): DutyRow => ({
@@ -25,8 +25,7 @@ test('周日当天：这周只剩今天', () => {
 	assert.deepEqual([g.week.map((r) => r.id), g.later.map((r) => r.id)], [['a'], ['b']]);
 });
 
-test('日期工具：跨月加天、星期、跨年才带年份', () => {
-	assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+test('日期工具：星期、跨年才带年份', () => {
 	assert.equal(weekdayName('2026-12-09'), '周三');
 	assert.equal(dayLabel('2026-12-01', '2026-12-09'), '12 月 1 日');
 	assert.equal(dayLabel('2027-01-05', '2026-12-09'), '2027 年 1 月 5 日');

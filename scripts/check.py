@@ -41,6 +41,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PY = ROOT / "ClassLive.app/Contents/MacOS/python"
 PY = PY if PY.exists() else pathlib.Path(sys.executable)
 SKIP_RC = 77
+#: 单个测试文件的超时。CI 的 macOS 虚拟机只有 3 核、比作者的 M1 Pro 慢得多（test_entry_panel 12-12 在 CI 上
+#: 300 s 超时，同一提交上一轮在 CI 是过的），CI 里放宽一倍。
+PER_TEST_TIMEOUT_S = 600 if os.environ.get("CI") == "true" else 300
 RUFF = "ruff@0.17.0"   # 钉版本：新版加规则会让同一份代码突然变红
 PYRIGHT = "pyright@1.1.414"
 PYRIGHT_RULES = {"reportUndefinedVariable", "reportCallIssue"}
@@ -232,7 +235,7 @@ def run_test(path: pathlib.Path, home: pathlib.Path) -> tuple:
                 p.kill()
                 out, _ = p.communicate()
                 rc = f"内存超限（{gb:.1f} GB > {TEST_MAX_GB} GB，已杀）"
-            elif time.monotonic() - t > 300:
+            elif time.monotonic() - t > PER_TEST_TIMEOUT_S:
                 p.kill()
                 out, _ = p.communicate()
                 rc = "超时"

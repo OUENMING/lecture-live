@@ -5,21 +5,10 @@ import { beforeEach, test } from 'node:test';
 import { ApiError, apiBase, isNotReady, request, type RequestOutcome } from '../../src/lib/api/http.ts';
 import { checkPasscode, createKeySource, getSonioxKey } from '../../src/lib/api/soniox-key.ts';
 import { passcode } from '../../src/lib/api/identity.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
 const CODE = 'cl-owen-0123456789abcdef';
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	throwOn = new Set<string>();
-	getItem(k: string): string | null {
-		if (this.throwOn.has('get')) throw new Error('SecurityError');
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		if (this.throwOn.has('set')) throw new Error('SecurityError');
-		this.map.set(k, String(v));
-	}
-}
 
 /** 记下每次调用（地址 / 头 / body），按剧本回包 */
 function fakeFetch(script: (n: number) => Response) {
@@ -39,7 +28,7 @@ const json = (status: number, body: unknown): Response =>
 const text = (status: number, body: string): Response => new Response(body, { status });
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 	passcode.set(CODE);
 });
 
@@ -224,7 +213,7 @@ test('checkPasscode：形状对就真查一次（用刚输的那个码，不是�
 });
 
 test('没存通行码时不带 Authorization（调用方自己会先拒绝）', async () => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 	const { calls, fetch } = fakeFetch(() => text(401, 'unauthorized'));
 	await getSonioxKey(undefined, { fetch }).catch(() => {});
 	assert.equal('Authorization' in (calls[0].init.headers as Record<string, string>), false);

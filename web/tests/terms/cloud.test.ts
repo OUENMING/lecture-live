@@ -20,28 +20,8 @@ import {
 	type TermsApi
 } from '../../src/lib/terms/cloud.ts';
 import { autoTerms, saveAutoTerms } from '../../src/lib/terms/personal.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string): string | null {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		this.map.set(k, String(v));
-	}
-	removeItem(k: string): void {
-		this.map.delete(k);
-	}
-	key(i: number): string | null {
-		return [...this.map.keys()][i] ?? null;
-	}
-	get length(): number {
-		return this.map.size;
-	}
-	*[Symbol.iterator](): IterableIterator<string> {
-		yield* this.map.keys();
-	}
-}
 
 interface PutCall {
 	course: string;
@@ -78,7 +58,7 @@ function fakeApi(opts: { courses?: Record<string, { text: string; updated_at: nu
 const meta = () => JSON.parse(localStorage.getItem(META_KEY) ?? '{}') as Record<string, number>;
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 });
 
 test('pullTerms：服务端更新的赢（落本机 + 记 updated_at）', async () => {

@@ -7,28 +7,11 @@ import { renameCourse } from '../../src/lib/after/rename.ts';
 import { termsText } from '../../src/lib/env.ts';
 import { memoryStore } from '../../src/lib/store/memory.ts';
 import { PENDING_PREFIX, retryPendingTerms } from '../../src/lib/terms/cloud.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
 const LOCAL = 'web-20261119-090000-ab12cd';
 const SRV = 's_3f9a1c2e7b40';
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string): string | null {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		this.map.set(k, String(v));
-	}
-	removeItem(k: string): void {
-		this.map.delete(k);
-	}
-	key(i: number): string | null {
-		return [...this.map.keys()][i] ?? null;
-	}
-	get length(): number {
-		return this.map.size;
-	}
-}
 
 function fakeApi(fail = 0) {
 	const puts: { course: string; text: string; share: boolean }[] = [];
@@ -60,7 +43,7 @@ async function setup() {
 }
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 });
 
 test('命名后把这门课的术语整体推上云（不是只推快照里那几条）', async () => {

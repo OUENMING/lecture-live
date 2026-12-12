@@ -30,7 +30,8 @@
 	import RecapCard from '#lib/class/RecapCard.svelte';
 	import { DutyDesk } from '#lib/class/duties.svelte.ts';
 	import { PipWindow, pipSupported } from '#lib/class/pip.svelte.ts';
-	import { CaptionPrefs, MODES, persist } from '#lib/class/prefs.svelte.ts';
+	import { CaptionPrefs, MODES } from '#lib/class/prefs.svelte.ts';
+	import * as storage from '#lib/store/local.ts';
 	import { Recap } from '#lib/class/recap.svelte.ts';
 	import { SlideDrop } from '#lib/class/slides.svelte.ts';
 	import { classStatus, type Phase } from '#lib/class/status.ts';
@@ -73,16 +74,12 @@
 		if (ok) {
 			micNote.clear();
 			micCur = id;
+			storage.set('cl.mic', id); // 下节课开课时按它换回来（useSavedMic）
 		}
 		return ok;
 	}
 	async function useSavedMic(h: LiveHandle) {
-		let want = '';
-		try {
-			want = localStorage.getItem('cl.mic') ?? '';
-		} catch {
-			return;
-		}
+		const want = storage.get('cl.mic') ?? '';
 		// 拔掉了 / 换了电脑：换不成就留在系统默认，不提示（开课本身已经好了）
 		if (want && h.audio.switchDevice && (await h.audio.switchDevice(want).catch(() => false))) micCur = want;
 	}
@@ -91,17 +88,10 @@
 	 * 「Okay / Yeah」（模型把底噪当第二个人）；安静时两者一样。记在 cl.diarize，下节课沿用。
 	 */
 	let diarize = $state(false);
-	function savedDiarize(): boolean {
-		try {
-			return localStorage.getItem('cl.diarize') === '1';
-		} catch {
-			return false;
-		}
-	}
 	function toggleDiarize() {
 		const on = !diarize;
 		diarize = on;
-		persist('cl.diarize', on ? '1' : '0');
+		storage.set('cl.diarize', on ? '1' : '0');
 		live?.setDiarize(on);
 	}
 	const slides = new SlideDrop({
@@ -263,13 +253,9 @@
 
 	/** 中文草稿用 Soniox 自带翻译（2026-12-09 Owen 定默认开）：`?sxzh=0` 关、`?sxzh=1` 开，记在本机 */
 	function sonioxZhOn(): boolean {
-		try {
-			const q = page.url.searchParams.get('sxzh');
-			if (q === '1' || q === '0') localStorage.setItem('cl.sxzh', q);
-			return localStorage.getItem('cl.sxzh') !== '0';
-		} catch {
-			return true;
-		}
+		const q = page.url.searchParams.get('sxzh');
+		if (q === '1' || q === '0') storage.set('cl.sxzh', q);
+		return storage.get('cl.sxzh') !== '0';
 	}
 
 	const pip = new PipWindow({
@@ -405,7 +391,7 @@
 			unHidden = watchHidden((span) => {
 				if (import.meta.env.DEV) console.info('[class] hidden', Math.round((span.shownAt - span.hiddenAt) / 1000), 's');
 			});
-			diarize = savedDiarize();
+			diarize = storage.get('cl.diarize') === '1';
 			connectLive(courseRaw, { diarize, sonioxZh: sonioxZhOn() })
 				.then((h) => {
 					if (gone) {

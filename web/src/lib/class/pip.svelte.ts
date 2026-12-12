@@ -2,7 +2,7 @@
 // 小窗里画什么由调用方决定（`render` 把字幕组件挂进小窗 body，返回卸载函数）；这里只管窗口本身的生命周期。
 import { pipCap, registerAutoPip, type PipCap } from '#lib/live/auto-pip.ts';
 import { holdWakeLock, type WakeDeps } from '#lib/live/wake.ts';
-import { persist } from './prefs.svelte.ts';
+import * as storage from '#lib/store/local.ts';
 import { TimedNote } from './timed-note.svelte.ts';
 
 type Track = (event: string, props: Record<string, unknown>) => void;
@@ -113,12 +113,9 @@ export class PipWindow {
 		const dpip = (globalThis as unknown as { documentPictureInPicture: DocPip }).documentPictureInPicture;
 		// 小窗尺寸记住：每个人摆课件的方式不同，上次拖成什么样这次就还是什么样
 		let size = { width: 560, height: 200 };
-		try {
-			const raw = JSON.parse(localStorage.getItem('cl.pipSize') ?? 'null');
-			if (raw && raw.width >= 240 && raw.height >= 80) size = { width: raw.width, height: raw.height };
-		} catch {
-			/* 用默认 */
-		}
+		const kept = storage.getJSON<{ width?: unknown; height?: unknown } | null>('cl.pipSize', null);
+		const width = Number(kept?.width), height = Number(kept?.height);
+		if (width >= 240 && height >= 80) size = { width, height };
 		let w: Window;
 		try {
 			w = await dpip.requestWindow(size);
@@ -165,7 +162,7 @@ export class PipWindow {
 		});
 		w.addEventListener('pagehide', () => {
 			lock.release();
-			persist('cl.pipSize', JSON.stringify({ width: w.innerWidth, height: w.innerHeight }));
+			storage.setJSON('cl.pipSize', { width: w.innerWidth, height: w.innerHeight });
 			unrender();
 			this.win = null;
 			d.track()?.('pip_close', { ms: Date.now() - this.#openedAt, auto: this.#auto });

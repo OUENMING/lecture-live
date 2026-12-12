@@ -5,19 +5,11 @@ import { beforeEach, test } from 'node:test';
 import { ApiError, apiBase } from '../../src/lib/api/http.ts';
 import { passcode } from '../../src/lib/api/identity.ts';
 import { listMaterials, putMaterial } from '../../src/lib/api/web-materials.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
 const CODE = 'cl-owen-0123456789abcdef';
 const SID = 's_0123456789ab';
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string): string | null {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		this.map.set(k, String(v));
-	}
-}
 
 /** 记下每次调用（地址 / 方法 / 头 / body），按剧本回包 */
 function fakeFetch(script: (n: number) => Response) {
@@ -38,7 +30,7 @@ const json = (status: number, body: unknown): Response =>
 	new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 	passcode.set(CODE);
 });
 

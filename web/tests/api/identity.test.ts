@@ -16,20 +16,8 @@ import {
 	passcode,
 	timeZone
 } from '../../src/lib/api/identity.ts';
+import { FakeStorage, useFakeStorage } from '../helpers/storage.ts';
 
-/** 假 localStorage（Node 没有）；`throwOn` 里的操作故意抛异常，模拟隐私窗口 / 禁用存储 */
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	throwOn = new Set<string>();
-	getItem(k: string): string | null {
-		if (this.throwOn.has('get')) throw new Error('SecurityError');
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		if (this.throwOn.has('set')) throw new Error('SecurityError');
-		this.map.set(k, String(v));
-	}
-}
 
 let store: FakeStorage;
 
@@ -49,7 +37,7 @@ function serverRe(file: string, name: string): RegExp {
 
 beforeEach(() => {
 	store = new FakeStorage();
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = store;
+	useFakeStorage(store);
 });
 
 test('安装号是 32 位 hex，且同一页里稳定', () => {

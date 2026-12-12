@@ -8,6 +8,7 @@ import type { WebTermsOptions } from '../api';
 /** 深一级取 tier 的类型：`../api` 那个 barrel 还没转出它，这一层只借个名字 */
 import type { SharedTier } from '../api/web-terms';
 import { saveTerms, termsText } from '../env';
+import * as storage from '../store/local';
 import { autoTerms, personalTerms, saveAutoTerms, type AutoTerm } from './personal';
 
 /** 写只需要这一个：`lib/after` 的调用方不一定有 getTerms / sharedTerms */
@@ -43,31 +44,9 @@ export const PENDING_PREFIX = 'cl.terms.pending.';
  * 再多的术语对识别率的边际收益已经很低，却会把开课首包撑大（首包 = 全部术语一遍发完）。*/
 export const CONTEXT_TERMS_MAX = 300;
 
-function readRaw(key: string): string | null {
-	try {
-		return localStorage.getItem(key);
-	} catch {
-		return null;
-	}
-}
-function writeRaw(key: string, value: string): void {
-	try {
-		localStorage.setItem(key, value);
-	} catch {
-		/* 存不住：这一程照用 */
-	}
-}
-function delRaw(key: string): void {
-	try {
-		localStorage.removeItem(key);
-	} catch {
-		/* 同上 */
-	}
-}
-
 /** 本机记录的每门课 updated_at；存对象而不是「一课一键」，省掉键名转义问题 */
 function readMeta(): Record<string, number> {
-	const raw = readRaw(META_KEY);
+	const raw = storage.get(META_KEY);
 	if (!raw) return {};
 	try {
 		const v = JSON.parse(raw) as unknown;
@@ -92,11 +71,11 @@ function setMetaIfNewer(course: string, at: number): void {
 	if (at <= metaOf(course)) return;
 	const m = readMeta();
 	m[course] = at;
-	writeRaw(META_KEY, JSON.stringify(m));
+	storage.set(META_KEY, JSON.stringify(m));
 }
 
 /** 这门课有没有等着的推送；有就是「本机有没推上去的改动」 */
-const pendingOf = (course: string): string | null => readRaw(PENDING_PREFIX + course);
+const pendingOf = (course: string): string | null => storage.get(PENDING_PREFIX + course);
 const hasPending = (course: string): boolean => pendingOf(course) !== null;
 
 /**
@@ -105,24 +84,20 @@ const hasPending = (course: string): boolean => pendingOf(course) !== null;
  */
 function snapshotTerms(): Map<string, string> {
 	const out = new Map<string, string>();
-	try {
-		for (let i = 0; i < localStorage.length; i++) {
-			const k = localStorage.key(i);
-			if (!k || !k.startsWith('cl.terms.') || k === META_KEY || k.startsWith(PENDING_PREFIX)) continue;
-			out.set(k.slice('cl.terms.'.length), localStorage.getItem(k) ?? '');
-		}
-	} catch {
-		/* 读不到就当没快照：退回「远端赢」的老行为 */
+	// 读不到存储 = 空快照：退回「远端赢」的老行为
+	for (const k of storage.keys('cl.terms.')) {
+		if (k === META_KEY || k.startsWith(PENDING_PREFIX)) continue;
+		out.set(k.slice('cl.terms.'.length), storage.get(k) ?? '');
 	}
 	return out;
 }
 
 /** 共享开关：本机，默认开 */
 export function shareEnabled(): boolean {
-	return readRaw(SHARE_KEY) !== 'false';
+	return storage.get(SHARE_KEY) !== 'false';
 }
 export function setShareEnabled(v: boolean): void {
-	writeRaw(SHARE_KEY, v ? 'true' : 'false');
+	storage.set(SHARE_KEY, v ? 'true' : 'false');
 }
 
 /**
@@ -137,14 +112,14 @@ export async function pushTerms(api: TermsPutApi, course: string, text: string):
 		const res = await api.putTerms(c, text, shareEnabled());
 		// 2026-12-02 compare-and-delete：在飞期间用户又存了一次，排队键已换成本次之后的内容 ——
 		// 无条件删会把最新改动悄悄丢掉（它再也补推不上去）；只有排的还是这份才删
-		if (pendingOf(c) === text) delRaw(PENDING_PREFIX + c);
+		if (pendingOf(c) === text) storage.remove(PENDING_PREFIX + c);
 		setMetaIfNewer(c, typeof res?.updated_at === 'number' ? res.updated_at : Date.now());
 	} catch {
 		// 2026-12-02 排队写「本机现在的内容」而不是本次要发的那份：在飞期间用户又存了一次的话，
 		// 这一发失败回来用旧 text 排队，下次补推就把服务端顶回旧的（本机新内容永远上不了云）
 		const latest = termsText(c);
-		if (latest.trim()) writeRaw(PENDING_PREFIX + c, latest);
-		else delRaw(PENDING_PREFIX + c);
+		if (latest.trim()) storage.set(PENDING_PREFIX + c, latest);
+		else storage.remove(PENDING_PREFIX + c);
 	}
 }
 
@@ -162,25 +137,16 @@ export async function saveTermsSynced(api: TermsPutApi, course: string, text: st
 
 /** 把排队的术语逐个补发：每门课只试一次，成功的删键，返回成功数 */
 export async function retryPendingTerms(api: TermsPutApi): Promise<number> {
-	const keys: string[] = [];
-	try {
-		for (let i = 0; i < localStorage.length; i++) {
-			const k = localStorage.key(i);
-			if (k && k.startsWith(PENDING_PREFIX)) keys.push(k);
-		}
-	} catch {
-		return 0;
-	}
-
+	const keys = storage.keys(PENDING_PREFIX);
 	let done = 0;
 	for (const key of keys) {
 		const course = key.slice(PENDING_PREFIX.length);
-		const text = readRaw(key);
+		const text = storage.get(key);
 		if (course.trim().length === 0 || text === null) continue;
 		try {
 			const res = await api.putTerms(course, text, shareEnabled());
 			// 2026-12-02 只删自己发的那一份（在飞期间可能已排队更新的）
-			if (readRaw(key) === text) delRaw(key);
+			if (storage.get(key) === text) storage.remove(key);
 			setMetaIfNewer(course, typeof res?.updated_at === 'number' ? res.updated_at : Date.now());
 			done++;
 		} catch {

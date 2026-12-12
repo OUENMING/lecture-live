@@ -6,7 +6,7 @@
 	import { pageTracker } from '#lib/telemetry/page-track.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { api, getSigs, putCourseNeg, type AutoTerm, type TermsCourse } from '#lib/api/index.ts';
-	import { marksOf } from '#lib/env.ts';
+	import { marksOf, serverIdOf } from '#lib/env.ts';
 	import { openStore, type LineStore } from '#lib/store/index.ts';
 	import { renameCourse } from '#lib/after/rename.ts';
 	import {
@@ -28,14 +28,6 @@
 	let serverErr = $state(false);
 	let localErr = $state(false);
 
-	const srvOf = (l: string): string | null => {
-		try {
-			const v = localStorage.getItem(`cl.srv.${l}`);
-			return v && /^s_[0-9a-f]{12}$/.test(v) ? v : null;
-		} catch {
-			return null;
-		}
-	};
 
 	async function loadServer() {
 		const all: ServerRow[] = [];
@@ -89,7 +81,7 @@
 	// 遥测（12-10 owen-60 D）：进页面、搜索、归课。只带计数 / 动作，不带课名、标题、搜的词
 	const tel = pageTracker();
 	onDestroy(() => tel.stop());
-	const groups = $derived<LibGroup[]>(ready ? libraryOf(server!, local!, srvOf) : []);
+	const groups = $derived<LibGroup[]>(ready ? libraryOf(server!, local!, serverIdOf) : []);
 	const named = $derived(groups.filter((g) => g.course !== ''));
 	const loose = $derived(groups.find((g) => g.course === '') ?? null);
 	const everything = $derived(groups.flatMap((g) => g.items).sort((a, b) => b.at - a.at));

@@ -11,6 +11,7 @@ import type { Telemetry } from './buffer';
 import { createAudioStore } from './audio-store';
 import type { AudioChunk, AudioStore } from './audio-store';
 import { putChunk } from './upload';
+import * as storage from '../store/local';
 
 export const DB_BYTES_MAX = 200 * 1024 * 1024;
 export const CHUNK_MS = 60_000;
@@ -64,20 +65,11 @@ export interface SegCounter {
 const SEG_KEY = (session: string) => `cl-audio-n:${session}`;
 export const localCounter: SegCounter = {
 	get(session) {
-		try {
-			const v = Number(globalThis.localStorage?.getItem(SEG_KEY(session)));
-			return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
-		} catch {
-			return 0;
-		}
+		const v = Number(storage.get(SEG_KEY(session)));
+		return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
 	},
-	set(session, n) {
-		try {
-			globalThis.localStorage?.setItem(SEG_KEY(session), String(n));
-		} catch {
-			/* 存不了就只靠本地库那条（最多重编，录音照录） */
-		}
-	}
+	/** 存不了就只靠本地库那条（最多重编，录音照录） */
+	set: (session, n) => void storage.set(SEG_KEY(session), String(n))
 };
 
 export interface ClassRecorder {

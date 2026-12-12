@@ -7,6 +7,7 @@
 //    读同一份）。改口径要连两边的表一起改。
 
 import type { AutoTerm } from '../api/web-terms';
+import * as storage from '../store/local';
 
 export type { AutoTerm };
 
@@ -74,28 +75,17 @@ const storeKey = (course: string): string => AUTO_KEY_PREFIX + course.trim().toL
 
 /** 该课本机缓存的自动词；没存过 / 读不到 → []（旧缓存兼容：没 auto 字段当空） */
 export function autoTerms(course: string): AutoTerm[] {
-	try {
-		const raw = localStorage.getItem(storeKey(course));
-		if (!raw) return [];
-		const v = JSON.parse(raw) as unknown;
-		if (!Array.isArray(v)) return [];
-		return v.filter(
-			(a): a is AutoTerm => !!a && typeof (a as AutoTerm).en === 'string' && !!(a as AutoTerm).en
-		);
-	} catch {
-		return [];
-	}
+	const v = storage.getJSON<unknown>(storeKey(course), []);
+	if (!Array.isArray(v)) return [];
+	return v.filter((a): a is AutoTerm => !!a && typeof (a as AutoTerm).en === 'string' && !!(a as AutoTerm).en);
 }
 
 /** 镜像服务端的 auto 列表（pull 远端赢时调用）；空列表删键，不留空壳 */
 export function saveAutoTerms(course: string, rows: readonly AutoTerm[] | null | undefined): void {
 	const c = course.trim();
 	if (!c) return;
-	try {
-		const list = rows ?? [];
-		if (list.length) localStorage.setItem(storeKey(c), JSON.stringify(list));
-		else localStorage.removeItem(storeKey(c));
-	} catch {
-		/* 存不住照用：下次 pull 再对齐 */
-	}
+	// 存不住照用：下次 pull 再对齐
+	const list = rows ?? [];
+	if (list.length) storage.setJSON(storeKey(c), list);
+	else storage.remove(storeKey(c));
 }

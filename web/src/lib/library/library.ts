@@ -1,7 +1,7 @@
 // 我的课（笔记库）：服务器列表为准，并上这台电脑还没传完的课；按课名分组。纯函数，界面在 routes/after。
 //
 // 为什么要并：服务器列表跟着通行码走（换电脑也在），但刚下课、还没同步上的课只在本机；
-// 两边的会话 id 不一样 —— 本机 id 开课时生成，服务器 id 由 live/sync.ts 存在 `cl.srv.<本机 id>`。
+// 两边的会话 id 不一样 —— 本机 id 开课时生成，服务器 id 由 live/sync.ts 经 `env.linkServerId` 存在本机（读：`env.serverIdOf`）。
 
 import { decide } from '../course/decide';
 

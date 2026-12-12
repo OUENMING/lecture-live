@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import * as storage from '#lib/store/local.ts';
 	// 圣诞开场动画（网页版）：和桌面同一份页面（`xmas/page/`，build 前 sync-xmas.mjs 拷进 static/xmas/），
 	// 门面上每天第一次打开自动播一遍、**每人最多自动播 2 次**（Owen 2026-12-02），之后只有点 SiteHeader 的 🎄 才播。
 	// 窗口与次数同桌面 `xmas/__init__.py`。
@@ -19,14 +20,9 @@
 		const d = today();
 		if (d < XMAS_FIRST || d > XMAS_LAST) return false;
 		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
-		try {
-			const days = (localStorage.getItem(KEY) ?? '').split(',').filter(Boolean);
-			if (days.includes(d) || days.length >= AUTO_MAX) return false;
-			localStorage.setItem(KEY, [...days, d].join(','));
-		} catch {
-			return false; // 存不了就不自动播，免得每次刷新都弹
-		}
-		return true;
+		const days = (storage.get(KEY) ?? '').split(',').filter(Boolean);
+		if (days.includes(d) || days.length >= AUTO_MAX) return false;
+		return storage.set(KEY, [...days, d].join(',')); // 存不了就不自动播，免得每次刷新都弹
 	}
 
 	let open = $state(false);

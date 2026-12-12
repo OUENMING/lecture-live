@@ -7,22 +7,10 @@ import { test } from 'node:test';
 import {
 	EDGE_MS, TTL_MS, decide, probeOne, probeSummary, regionChoice, runProbe, startRegionProbe, type ProbeResult, type RegionMeasure
 } from '../../src/lib/live/region-probe.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
 const m = (c: number | null, r: number | null, error = ''): RegionMeasure => ({ connect_ms: c, rtt_ms: r, error });
 
-function mem(): Storage {
-	const raw = new Map<string, string>();
-	return {
-		getItem: (k: string) => raw.get(k) ?? null,
-		setItem: (k: string, v: string) => void raw.set(k, v),
-		removeItem: (k: string) => void raw.delete(k),
-		clear: () => raw.clear(),
-		key: () => null,
-		get length() {
-			return raw.size;
-		}
-	} as Storage;
-}
 
 /** 假 Soniox：`script` 决定开了以后回什么 */
 type Script = 'finished' | 'error' | 'silent' | 'close';
@@ -105,41 +93,42 @@ test('四个问题并行：默认 = 不带 region 那次回的区；同区只开
 });
 
 test('领 key 失败的区不进结果；全失败不缓存（下次进首页再量）', async () => {
-	const kv = mem();
+	const kv = useFakeStorage();
 	const getKey = async () => {
 		throw new Error('403');
 	};
-	const r = await startRegionProbe({ getKey, open: fakeOpen({}).open, budgetMs: 100, kv, now: () => 1000 });
+	const r = await startRegionProbe({ getKey, open: fakeOpen({}).open, budgetMs: 100, now: () => 1000 });
 	assert.ok(r);
 	assert.equal(r!.default, null);
 	assert.deepEqual(r!.regions, {});
-	assert.equal(regionChoice(1000, kv).reason, 'none');
+	assert.equal(regionChoice(1000).reason, 'none');
 });
 
 test('上课页：只读新鲜结果；过期 / 没有 → 不带 region', async () => {
-	const kv = mem();
+	const kv = useFakeStorage();
 	const p: ProbeResult = { default: 'us', regions: { us: m(900, 200), jp: m(300, 100) }, at: 1_000_000, ms: 800 };
 	kv.setItem('cl.regionProbe', JSON.stringify(p));
-	assert.deepEqual(regionChoice(1_000_000 + 60_000, kv), { region: 'jp', reason: 'faster', age_s: 60 });
-	assert.deepEqual(regionChoice(1_000_000 + TTL_MS + 1, kv), { region: '', reason: 'stale', age_s: Math.round((TTL_MS + 1) / 1000) });
-	assert.equal(regionChoice(0, mem()).reason, 'none');
+	assert.deepEqual(regionChoice(1_000_000 + 60_000), { region: 'jp', reason: 'faster', age_s: 60 });
+	assert.deepEqual(regionChoice(1_000_000 + TTL_MS + 1), { region: '', reason: 'stale', age_s: Math.round((TTL_MS + 1) / 1000) });
+	kv.removeItem('cl.regionProbe');
+	assert.equal(regionChoice(0).reason, 'none', '没有记录');
 	kv.setItem('cl.regionProbe', '{坏的');
-	assert.equal(regionChoice(1_000_000, kv).reason, 'none');
+	assert.equal(regionChoice(1_000_000).reason, 'none');
 	// 遥测摘要：各区给总毫秒，量不成的给错误名，不带 key
 	kv.setItem('cl.regionProbe', JSON.stringify({ ...p, regions: { ...p.regions, eu: m(null, null, 'timeout') } }));
-	const c = regionChoice(1_000_000 + 1000, kv);
-	assert.deepEqual(probeSummary(c, kv), { pick: 'jp', reason: 'faster', age_s: 1, def: 'us', ms: { us: 1100, jp: 400, eu: 'timeout' } });
+	const c = regionChoice(1_000_000 + 1000);
+	assert.deepEqual(probeSummary(c), { pick: 'jp', reason: 'faster', age_s: 1, def: 'us', ms: { us: 1100, jp: 400, eu: 'timeout' } });
 });
 
 test('有新鲜结果就不再量', async () => {
-	const kv = mem();
+	const kv = useFakeStorage();
 	kv.setItem('cl.regionProbe', JSON.stringify({ default: 'us', regions: { us: m(1, 1) }, at: 5000, ms: 1 }));
 	let called = 0;
 	const getKey = async () => {
 		called++;
 		throw new Error('x');
 	};
-	const r = await startRegionProbe({ getKey, kv, now: () => 5000 + 1000 });
+	const r = await startRegionProbe({ getKey, now: () => 5000 + 1000 });
 	assert.equal(called, 0);
 	assert.equal(r?.at, 5000);
 });

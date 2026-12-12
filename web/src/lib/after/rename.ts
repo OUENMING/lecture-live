@@ -5,9 +5,10 @@
 // 术语为什么读快照：开课时课名可能还没定，当时用的术语来自草稿键，快照是唯一「这节真正用过什么」的记录。
 // 术语为什么还要推上云：这节用的词刚并进那门课，不推就只活在这台电脑上（pushTerms 自己排队，不挡改名）。
 
-import { clearDraftTerms, mergeTermsInto, rememberCourse, termsText } from '../env';
+import { clearDraftTerms, mergeTermsInto, rememberCourse, saveSessionTerms, serverIdOf, sessionTermsOf, termsText } from '../env';
 import { pushTerms, type TermsPutApi } from '../terms/cloud';
 import type { LineStore } from '../store';
+import * as storage from '../store/local';
 
 /** 服务端改名只用到这一个方法（测试可整块替身，不造一个完整 api 对象）。
  *  `terms` 是可选的：给了就在术语归位后把整门课的术语推上云（本机那份已经在上面写好了）。*/
@@ -35,32 +36,9 @@ export const COURSE_MAX = 80;
 /** C0 + DEL + C1：课名来自随手输入，别让控制字符进账本 / localStorage 键 */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 
-const SESSTERMS = (local: string) => `cl.sessterms.${local}`;
-const SRV = (local: string) => `cl.srv.${local}`;
 const PENDING = (local: string) => `cl.rename.${local}`;
 const PENDING_PREFIX = 'cl.rename.';
 
-function get(key: string): string | null {
-	try {
-		return localStorage.getItem(key);
-	} catch {
-		return null;
-	}
-}
-function set(key: string, value: string): void {
-	try {
-		localStorage.setItem(key, value);
-	} catch {
-		/* 存不住：这一程照用，刷新后丢 */
-	}
-}
-function del(key: string): void {
-	try {
-		localStorage.removeItem(key);
-	} catch {
-		/* 同上 */
-	}
-}
 
 /** 课名规整：去控制字符、trim；不合法（1–80 字以外）抛错，调用方据此不改任何东西 */
 export function normalizeCourseName(raw: string): string {
@@ -81,9 +59,9 @@ export async function renameCourse(p: RenameParams): Promise<RenameResult> {
 	await p.store.renameSession(p.local_session_id, course);
 	rememberCourse(course);
 
-	const snapshot = get(SESSTERMS(p.local_session_id)) ?? '';
+	const snapshot = sessionTermsOf(p.local_session_id);
 	const addedTerms = snapshot.trim() ? mergeTermsInto(course, snapshot) : 0;
-	if (snapshot) del(SESSTERMS(p.local_session_id));
+	if (snapshot) saveSessionTerms(p.local_session_id, '');
 	clearDraftTerms();
 
 	// 术语归位后把整门课推上云：与改服务端课名**并发**发，不叠加两次网络等待。
@@ -93,19 +71,19 @@ export async function renameCourse(p: RenameParams): Promise<RenameResult> {
 	const termsPush: Promise<void> =
 		terms.trim() && put ? pushTerms({ putTerms: put }, course, terms) : Promise.resolve();
 
-	const srv = get(SRV(p.local_session_id));
+	const srv = serverIdOf(p.local_session_id);
 	if (!srv) {
-		set(PENDING(p.local_session_id), course);
+		storage.set(PENDING(p.local_session_id), course);
 		await termsPush;
 		return { ok: true, addedTerms, serverQueued: true };
 	}
 	try {
 		await p.api.renameSession(srv, course);
-		del(PENDING(p.local_session_id));
+		storage.remove(PENDING(p.local_session_id));
 		await termsPush;
 		return { ok: true, addedTerms, serverQueued: false };
 	} catch {
-		set(PENDING(p.local_session_id), course);
+		storage.set(PENDING(p.local_session_id), course);
 		await termsPush;
 		return { ok: true, addedTerms, serverQueued: true };
 	}
@@ -116,26 +94,15 @@ export async function renameCourse(p: RenameParams): Promise<RenameResult> {
  * 不重试风暴：这里没有退避也没有循环，节奏交给调用方（课后页打开 / 下次同步）。
  */
 export async function retryPendingRenames(api: RenameApi): Promise<number> {
-	let keys: string[] = [];
-	try {
-		// 用标准 Storage 接口枚举（`Object.keys(localStorage)` 依赖实现细节，测试里的假存储就没有）
-		for (let i = 0; i < localStorage.length; i++) {
-			const k = localStorage.key(i);
-			if (k && k.startsWith(PENDING_PREFIX)) keys.push(k);
-		}
-	} catch {
-		return 0;
-	}
-
 	let done = 0;
-	for (const key of keys) {
+	for (const key of storage.keys(PENDING_PREFIX)) {
 		const local = key.slice(PENDING_PREFIX.length);
-		const course = get(key);
-		const srv = get(SRV(local));
+		const course = storage.get(key);
+		const srv = serverIdOf(local);
 		if (!course || !srv) continue; // 没服务端号就补发不了：服务端根本没开成这节课
 		try {
 			await api.renameSession(srv, course);
-			del(key);
+			storage.remove(key);
 			done++;
 		} catch {
 			/* 留着，下次再说 */

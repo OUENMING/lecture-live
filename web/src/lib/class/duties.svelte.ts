@@ -3,26 +3,18 @@
 // 决定写服务端 duties.json；本机按服务端会话号记一份（cl.duty.<会话号>），刷新 / 课后页不再问已经点过的。
 import type { SummaryDuty } from '#lib/api/index.ts';
 import { putDutyDecision, type DutyAction } from '#lib/api/web-duties.ts';
+import * as storage from '#lib/store/local.ts';
 
 type Done = Record<string, DutyAction>;
 const key = (sid: string) => `cl.duty.${sid}`;
 
 function readDone(sid: string | null): Done {
 	if (!sid) return {};
-	try {
-		const raw = JSON.parse(localStorage.getItem(key(sid)) ?? '{}');
-		return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-	} catch {
-		return {};
-	}
+	const raw = storage.getJSON<unknown>(key(sid), {});
+	return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Done) : {};
 }
-function writeDone(sid: string, done: Done) {
-	try {
-		localStorage.setItem(key(sid), JSON.stringify(done));
-	} catch {
-		/* 本机记不住也行：服务端已经存了 */
-	}
-}
+/** 本机记不住也行：服务端已经存了 */
+const writeDone = (sid: string, done: Done) => void storage.setJSON(key(sid), done);
 
 export class DutyDesk {
 	/** 浮层开着（用户点开的）；真正显示看 `show` */

@@ -2,20 +2,9 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { useFakeStorage } from '../helpers/storage.ts';
 import { LINK_ROUTES, WEB_RELEASES, WEB_VERSION, cmpVer, linkOf, markSeen, pendingReleases } from '../../src/lib/whatsnew.ts';
 
-/** 像 localStorage：数据是自身可枚举属性（Object.keys 能列出来），方法在原型上 */
-function fakeStore(init: Record<string, string> = {}): Storage {
-	const proto = {
-		getItem(this: Record<string, string>, k: string) {
-			return Object.hasOwn(this, k) ? this[k] : null;
-		},
-		setItem(this: Record<string, string>, k: string, v: string) {
-			this[k] = String(v);
-		}
-	};
-	return Object.assign(Object.create(proto), init) as Storage;
-}
 
 test('版号：package.json 的 version = 更新记录最新一版；版号逐版严格变大、格式 x.y.z', () => {
 	const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -33,25 +22,28 @@ test('cmpVer 按数字比，不按字典序（1.10.0 > 1.9.0）', () => {
 
 test('弹哪几版：看过的之后的都弹；看过最新的不弹；第一次来的不弹且记成已看', () => {
 	const used = { 'cl.pass': 'x' };
-	assert.deepEqual(pendingReleases(fakeStore({ ...used, 'cl.whatsnew.seen': WEB_VERSION })), []);
+	useFakeStorage({ ...used, 'cl.whatsnew.seen': WEB_VERSION });
+	assert.deepEqual(pendingReleases(), []);
 	const older = WEB_RELEASES[1].ver;
-	assert.deepEqual(pendingReleases(fakeStore({ ...used, 'cl.whatsnew.seen': older })).map((r) => r.ver), [WEB_VERSION]);
-	const fresh = fakeStore();
-	assert.deepEqual(pendingReleases(fresh), []);
+	useFakeStorage({ ...used, 'cl.whatsnew.seen': older });
+	assert.deepEqual(pendingReleases().map((r) => r.ver), [WEB_VERSION]);
+	const fresh = useFakeStorage();
+	assert.deepEqual(pendingReleases(), []);
 	assert.equal(fresh.getItem('cl.whatsnew.seen'), WEB_VERSION);
-	const s = fakeStore(used);
-	markSeen('1.1.0', s);
+	const s = useFakeStorage(used);
+	markSeen('1.1.0');
 	assert.equal(s.getItem('cl.whatsnew.seen'), '1.1.0');
 });
 
 test('老格式（12-02 上午存的是日期）：同一天后发的 1.2.0 照样会弹', () => {
-	const st = fakeStore({ 'cl.pass': 'x', 'cl.whatsnew.seen': '2026-12-02' });
-	const vers = pendingReleases(st).map((r) => r.ver);
+	useFakeStorage({ 'cl.pass': 'x', 'cl.whatsnew.seen': '2026-12-02' });
+	const vers = pendingReleases().map((r) => r.ver);
 	// 1.2.0 之后又发过版时，1.2.0 会被「最多摊 3 版」挤掉 —— 判据跟着 WEB_RELEASES 算，不写死
 	assert.deepEqual(vers, WEB_RELEASES.filter((r) => cmpVer(r.ver, '1.1.0') > 0).slice(0, 3).map((r) => r.ver));
 	assert.ok(!vers.includes('1.1.0'), '那天上午看过的 1.1.0 不再弹');
+	useFakeStorage({ 'cl.pass': 'x', 'cl.whatsnew.seen': '2026-12-01' });
 	assert.deepEqual(
-		pendingReleases(fakeStore({ 'cl.pass': 'x', 'cl.whatsnew.seen': '2026-12-01' })).map((r) => r.ver),
+		pendingReleases().map((r) => r.ver),
 		WEB_RELEASES.filter((r) => cmpVer(r.ver, '1.0.0') > 0).slice(0, 3).map((r) => r.ver)
 	);
 });

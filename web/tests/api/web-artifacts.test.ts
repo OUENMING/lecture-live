@@ -6,19 +6,11 @@ import { getNote, getSummary } from '../../src/lib/api/web-artifacts.ts';
 import { ApiError } from '../../src/lib/api/http.ts';
 import { passcode } from '../../src/lib/api/identity.ts';
 import { embedNote, portableNote, isNoteMessage } from '../../src/lib/after/note-frame.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
 const SID = 's_3f9a1c2e7b40';
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string) {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string) {
-		this.map.set(k, String(v));
-	}
-}
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 	passcode.set('cl-owen-0123456789abcdef');
 });
 const res = (status: number, body: string, type = 'application/json') =>

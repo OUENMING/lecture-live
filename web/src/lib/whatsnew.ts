@@ -9,6 +9,8 @@
 //   · 弹窗（WhatsNew.svelte）：这台浏览器以前用过、且没看过这一版才弹；第一次来的人不弹（直接记成已看）。
 //   · 首页「更新记录」（ReleaseNotes.svelte）：一直在，最新一版摊开，更早的折起来。
 
+import * as storage from './store/local';
+
 export type WebRelease = {
 	/** 版号 x.y.z（排序 / 已看记账都按它，同一天发两版也分得开） */
 	ver: string;
@@ -122,30 +124,22 @@ function seenVer(raw: string | null): string | null {
 
 /** 该弹的那几版（新的在前，空数组 = 不弹）：上次看过的那版之后的都算（同桌面「已更新到 X」报 (seen, cur]）。
  *  用过的判据：存过通行码或上过课（同 env.ts 的键）。 */
-export function pendingReleases(store: Storage | undefined = globalThis.localStorage): WebRelease[] {
+export function pendingReleases(): WebRelease[] {
 	const latest = WEB_RELEASES[0];
-	if (!latest || !store) return [];
-	try {
-		const seen = seenVer(store.getItem(SEEN_KEY));
-		if (seen && cmpVer(seen, latest.ver) >= 0) return [];
-		const used = Object.keys(store).some((k) => k === 'cl.pass' || k.startsWith('cl.courses') || k.startsWith('cl.terms.'));
-		if (!used) {
-			store.setItem(SEEN_KEY, latest.ver);
-			return [];
-		}
-		return WEB_RELEASES.filter((r) => !seen || cmpVer(r.ver, seen) > 0).slice(0, MAX_VERSIONS);
-	} catch {
-		return []; // 无痕 / 禁存储：不弹
+	if (!latest) return [];
+	const seen = seenVer(storage.get(SEEN_KEY));
+	if (seen && cmpVer(seen, latest.ver) >= 0) return [];
+	const used = storage.get('cl.pass') !== null || storage.keys('cl.courses').length > 0 || storage.keys('cl.terms.').length > 0;
+	if (!used) {
+		// 第一次来不弹、记成已看；存不住（无痕 / 禁存储）也就不弹
+		storage.set(SEEN_KEY, latest.ver);
+		return [];
 	}
+	return WEB_RELEASES.filter((r) => !seen || cmpVer(r.ver, seen) > 0).slice(0, MAX_VERSIONS);
 }
 
-export function markSeen(ver: string, store: Storage | undefined = globalThis.localStorage): void {
-	try {
-		store?.setItem(SEEN_KEY, ver);
-	} catch {
-		/* 存不了就下次再弹一次，无害 */
-	}
-}
+/** 存不了就下次再弹一次，无害 */
+export const markSeen = (ver: string): void => void storage.set(SEEN_KEY, ver);
 
 /** `[改进] xxx` → { tag: '改进', text: 'xxx' }；没标签的行（节日问候）tag 为空 */
 export function splitTag(line: string): { tag: string; text: string } {

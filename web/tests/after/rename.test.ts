@@ -6,31 +6,11 @@ import { ApiError } from '../../src/lib/api/http.ts';
 import { renameCourse, retryPendingRenames } from '../../src/lib/after/rename.ts';
 import { parseTerms, termsText } from '../../src/lib/env.ts';
 import { memoryStore } from '../../src/lib/store/memory.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
 const LOCAL = 'web-20261119-090000-ab12cd';
 const SRV = 's_3f9a1c2e7b40';
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string): string | null {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		this.map.set(k, String(v));
-	}
-	removeItem(k: string): void {
-		this.map.delete(k);
-	}
-	key(i: number): string | null {
-		return [...this.map.keys()][i] ?? null;
-	}
-	get length(): number {
-		return this.map.size;
-	}
-	*[Symbol.iterator](): IterableIterator<string> {
-		yield* this.map.keys();
-	}
-}
 
 /** 假 api：`fail` 次网络错之后成功；记下每次调用 */
 function fakeApi(fail = 0) {
@@ -61,7 +41,7 @@ async function setup(opts: { srv?: boolean; snapshot?: string } = {}) {
 }
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 });
 
 test('空课名开课 → 改名后 listSessions 显示新课名，服务端也改了', async () => {

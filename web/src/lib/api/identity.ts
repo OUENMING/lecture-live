@@ -1,9 +1,10 @@
 // lib/api/identity.ts —— 「我是谁」：安装号、通行码、发给 Worker 的请求头。纯逻辑，不碰网络/界面。
 // 对外：installId() · passcode.get/set · isPasscodeShape(code) · headers(call?) · timeZone()。
 // 为什么单独一层：安装号与通行码是 Worker 认人（设备名额、日额度、记账）的唯一依据，
-// 而隐私窗口里 localStorage 会抛异常 —— 这些事只在这里收口，别的模块不自己读 storage。
+// 存储异常（隐私窗口 / 禁用存储）由 `store/local` 收口。
 // 形状口径一律抄服务端（passes-core 的 CODE_RE、handler 的 INSTALL_OK / clientTz），测试钉住两边一致。
 
+import * as storage from '../store/local';
 /** 通行码留在 localStorage 的键（与 `lib/env` 的老键同名，迁过来后老用户不用重输） */
 export const PASS_KEY = 'cl.pass';
 
@@ -46,21 +47,11 @@ let fallbackId = '';
  * 不挡开课（同 `final_asr.install_id` 的兜底）。
  */
 export function installId(): string {
-	let kept = '';
-	try {
-		kept = localStorage.getItem(INSTALL_KEY) || '';
-	} catch {
-		/* 读不到存储：下面走兜底 */
-	}
+	const kept = storage.get(INSTALL_KEY) || '';
 	if (INSTALL_RE.test(kept)) return kept;
 	// 存储里没有可用的号：现生成一枚写进去；读得回来才算数，写不进去才用进程内那一枚
 	const fresh = randomHex32();
-	try {
-		localStorage.setItem(INSTALL_KEY, fresh);
-		if (localStorage.getItem(INSTALL_KEY) === fresh) return fresh;
-	} catch {
-		/* 写不进去：下面兜底 */
-	}
+	if (storage.set(INSTALL_KEY, fresh) && storage.get(INSTALL_KEY) === fresh) return fresh;
 	if (fallbackId) return fallbackId;
 	fallbackId = fresh;
 	return fallbackId;
@@ -79,20 +70,9 @@ function decodeStored(raw: string): string {
 
 /** 通行码的读写（`lib/env` 的 hasPass / savePass 只是它的别名） */
 export const passcode = {
-	get(): string {
-		try {
-			return decodeStored(localStorage.getItem(PASS_KEY) || '');
-		} catch {
-			return '';
-		}
-	},
-	set(code: string): void {
-		try {
-			localStorage.setItem(PASS_KEY, code.trim());
-		} catch {
-			/* 禁用存储：这一程本来就在内存里，不记也能用 */
-		}
-	}
+	get: (): string => decodeStored(storage.get(PASS_KEY) || ''),
+	/** 禁用存储时不记也能用：这一程本来就在内存里 */
+	set: (code: string): void => void storage.set(PASS_KEY, code.trim())
 };
 
 /** 形状对不对（不联网；能不能用要问 `checkPasscode`） */

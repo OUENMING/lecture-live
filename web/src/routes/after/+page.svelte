@@ -10,7 +10,8 @@
 	import { fetchRemote } from '#lib/library/remote.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { openStore, type Line, type LineStore, type SessionMeta } from '#lib/store/index.ts';
-	import { marksOf, clearLocalMarks, courseLabel } from '#lib/env.ts';
+	import { marksOf, clearLocalMarks, courseLabel, serverIdOf, sessionTermsOf } from '#lib/env.ts';
+	import * as storage from '#lib/store/local.ts';
 	import { api, apiBase, headers } from '#lib/api/index.ts';
 	import { backfill, needsBackfill } from '#lib/after/backfill.ts';
 	import { createPrompt } from '#lib/translate/index.ts';
@@ -47,11 +48,7 @@
 	let theme = $state<'dark' | 'light'>('dark');
 	function toggleTheme() {
 		theme = theme === 'dark' ? 'light' : 'dark';
-		try {
-			localStorage.setItem('cl.afterTheme', theme);
-		} catch {
-			/* 不记也行 */
-		}
+		storage.set('cl.afterTheme', theme);
 	}
 
 	const fmt = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -82,7 +79,7 @@
 		if (my !== loadGen) return;
 		sessions = all;
 		// 地址里的可能是服务器 id（首页「最近的笔记」、笔记库里只在服务器的课）：先反查本机那份
-		const r = id ? resolveSession(id, all, srvOf) : { local: null, server: null };
+		const r = id ? resolveSession(id, all, serverIdOf) : { local: null, server: null };
 		try {
 			if (r.local) {
 				const m = all.find((s) => s.session_id === r.local) ?? null;
@@ -105,12 +102,8 @@
 	}
 
 	onMount(() => {
-		try {
-			const t = localStorage.getItem('cl.afterTheme');
-			if (t === 'light' || t === 'dark') theme = t;
-		} catch {
-			/* 默认深色 */
-		}
+		const t = storage.get('cl.afterTheme');
+		if (t === 'light' || t === 'dark') theme = t;
 		// 读本机一般几十毫秒；5 秒还没好多半是浏览器存储卡住了，说一声
 		const slowTimer = setTimeout(() => (slow = true), 5000);
 		openStore()
@@ -160,12 +153,8 @@
 			// 与上课页同一套术语（个人快照优先，没有就按课名取）+ 同课共享池
 			const pulled = await termsForClass(api, m.course);
 			let personal = pulled.personal;
-			try {
-				const snapTerms = localStorage.getItem(`cl.sessterms.${m.session_id}`) ?? '';
-				if (snapTerms.trim()) personal = snapTerms.split('\n').filter((x) => x.trim());
-			} catch {
-				/* 读不到快照就用课名那份 */
-			}
+			const snapTerms = sessionTermsOf(m.session_id);
+			if (snapTerms.trim()) personal = snapTerms.split('\n').filter((x) => x.trim());
 			terms = mergeForContext(personal, pulled.shared);
 		} catch {
 			/* 没术语也照样补 */
@@ -210,11 +199,7 @@
 	// 「先不起名」：这台电脑上这节不再问（不自动归课，Owen 12-09）；标题处留「改名」能再起
 	let skipped = $state<Record<string, true>>({});
 	onMount(() => {
-		try {
-			skipped = JSON.parse(localStorage.getItem('cl.nameskip') || '{}');
-		} catch {
-			/* 读不到就当没跳过 */
-		}
+		skipped = storage.getJSON<Record<string, true>>('cl.nameskip', {});
 	});
 	function skipName() {
 		if (!meta) return;
@@ -222,11 +207,7 @@
 		const cands = match && match.tier !== 'none' ? match.candidates.map((c) => c.course) : [];
 		if (serverId && cands.length) void saveCourseMeta(serverId, { course_suggest: cands }).catch(() => {});
 		skipped = { ...skipped, [meta.session_id]: true };
-		try {
-			localStorage.setItem('cl.nameskip', JSON.stringify(skipped));
-		} catch {
-			/* 存不了就只这一次不问 */
-		}
+		storage.setJSON('cl.nameskip', skipped); // 存不了就只这一次不问
 	}
 	const askName = $derived(!!meta && unnamed && !naming && !skipped[meta.session_id]);
 	async function nameAs(course: string, lecture: string | null) {
@@ -298,15 +279,7 @@
 	// ---- 课后笔记 ----
 	/** none = 没传到服务器；waiting = 服务器还没开始写（含下课还没送达）；writing = 正在写 */
 	type NoteStatus = 'loading' | 'none' | 'skipped' | 'waiting' | 'writing' | 'done' | 'failed' | 'missing' | 'gone';
-	const srvOf = (local: string): string | null => {
-		try {
-			const v = localStorage.getItem(`cl.srv.${local}`);
-			return v && /^s_[0-9a-f]{12}$/.test(v) ? v : null;
-		} catch {
-			return null;
-		}
-	};
-	const serverId = $derived(meta ? (remote ? meta.session_id : srvOf(meta.session_id)) : null);
+	const serverId = $derived(meta ? (remote ? meta.session_id : serverIdOf(meta.session_id)) : null);
 	$effect(() => {
 		const id = serverId;
 		if (!askName || !id || !lines.length || matchedFor === id) return;

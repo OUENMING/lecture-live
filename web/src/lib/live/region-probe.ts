@@ -12,6 +12,7 @@
 // config + 200 ms 静音 + 空帧（官方结束信号）→ 等 `finished`。可比数 = 建连 + 往返。
 // 四个问题并行（不带 region 的那次 = 默认区），按**回的** region 去重，总预算 3 s。
 import { getSonioxKey, type SonioxKey } from '../api/soniox-key';
+import * as storage from '../store/local';
 
 export const REGIONS = ['us', 'jp', 'eu'] as const;
 /** 别的区要比默认区快这么多（毫秒）才改道（桌面 `EDGE_MS`） */
@@ -153,26 +154,14 @@ export async function runProbe(deps: ProbeDeps = {}): Promise<ProbeResult> {
 	return { default: def || null, regions, at: now(), ms: Math.round(performance.now() - t0) };
 }
 
-function store(): Storage | null {
-	try {
-		return typeof localStorage === 'undefined' ? null : localStorage;
-	} catch {
-		return null;
-	}
-}
-
-export function readProbe(kv: Storage | null = store()): ProbeResult | null {
-	try {
-		const v = JSON.parse(kv?.getItem(CACHE_KEY) ?? 'null');
-		return v && typeof v.at === 'number' && v.regions && typeof v.regions === 'object' ? (v as ProbeResult) : null;
-	} catch {
-		return null;
-	}
+export function readProbe(): ProbeResult | null {
+	const v = storage.getJSON<Partial<ProbeResult> | null>(CACHE_KEY, null);
+	return v && typeof v.at === 'number' && v.regions && typeof v.regions === 'object' ? (v as ProbeResult) : null;
 }
 
 /** 上课页用：量好的、没过期的结果 → 该带的 region。只读，不联网，不等。 */
-export function regionChoice(now = Date.now(), kv: Storage | null = store()): Choice {
-	const p = readProbe(kv);
+export function regionChoice(now = Date.now()): Choice {
+	const p = readProbe();
 	if (!p) return { region: '', reason: 'none', age_s: null };
 	const age_s = Math.round((now - p.at) / 1000);
 	if (now - p.at > TTL_MS || now < p.at) return { region: '', reason: 'stale', age_s };
@@ -181,8 +170,8 @@ export function regionChoice(now = Date.now(), kv: Storage | null = store()): Ch
 }
 
 /** 遥测用的一行（进 `key_ok`）：选了什么、为什么、各区建连 + 往返多少毫秒。不含 key。 */
-export function probeSummary(c: Choice, kv: Storage | null = store()): Record<string, unknown> {
-	const p = c.age_s === null ? null : readProbe(kv);
+export function probeSummary(c: Choice): Record<string, unknown> {
+	const p = c.age_s === null ? null : readProbe();
 	const ms: Record<string, number | string> = {};
 	for (const [r, m] of Object.entries(p?.regions ?? {})) ms[r] = total(m) ?? m.error.slice(0, 20);
 	return { pick: c.region, reason: c.reason, age_s: c.age_s, def: p?.default ?? null, ms };
@@ -191,16 +180,15 @@ export function probeSummary(c: Choice, kv: Storage | null = store()): Record<st
 let inflight: Promise<ProbeResult | null> | null = null;
 
 /** 首页用：没有新鲜结果就在后台量一次并存下。同一页面只跑一个；永不抛。 */
-export function startRegionProbe(deps: ProbeDeps & { kv?: Storage | null } = {}): Promise<ProbeResult | null> {
-	const kv = deps.kv === undefined ? store() : deps.kv;
+export function startRegionProbe(deps: ProbeDeps = {}): Promise<ProbeResult | null> {
 	const now = deps.now ?? Date.now;
-	const p = readProbe(kv);
+	const p = readProbe();
 	if (p && now() - p.at <= TTL_MS && now() >= p.at) return Promise.resolve(p);
 	if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve(null);
 	inflight ??= runProbe(deps)
 		.then((r) => {
 			// 一个区都没量成（没网 / 码不对）就不存：下次进首页再量，别把「全失败」缓存 30 分钟
-			if (Object.values(r.regions).some((m) => total(m) !== null)) kv?.setItem(CACHE_KEY, JSON.stringify(r));
+			if (Object.values(r.regions).some((m) => total(m) !== null)) storage.setJSON(CACHE_KEY, r);
 			return r;
 		})
 		.catch(() => null)

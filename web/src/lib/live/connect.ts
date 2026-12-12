@@ -16,9 +16,9 @@ import { appendTerms, mergeForContext, termsForClass } from '../terms/cloud';
 import { attachSync, type SyncView } from './sync';
 import { probeSummary, regionChoice } from './region-probe';
 import { startClassTelemetry } from './class-telemetry';
-import { marksOf, termsText } from '../env';
+import { marksOf, saveSessionTerms, sessionTermsOf, termsText } from '../env';
 import { personalTerms } from '../terms/personal';
-import { BEAT_MS, clearActive, pickResume, tryTakeClassLock, writeActive, holdClassLock, type KV, type LockApi } from './resume';
+import { BEAT_MS, clearActive, pickResume, tryTakeClassLock, writeActive, holdClassLock, type LockApi } from './resume';
 
 /** 一节课是怎么结束的（遥测用）：user=点了下课 · back-*=离开回来那个弹窗 · auto-*=autoend 判据 ·
  *  leave=离开上课页（刷新 / 关页 / 跳走） */
@@ -89,21 +89,20 @@ function newSessionId(): string {
  */
 export async function connectLive(course: string, opts: { diarize?: boolean; sonioxZh?: boolean } = {}): Promise<LiveHandle> {
 	let diarize = opts.diarize === true;
-	const kv: KV | null = typeof localStorage === 'undefined' ? null : localStorage;
 	const locks = (typeof navigator !== 'undefined' ? ((navigator as unknown as { locks?: LockApi }).locks ?? null) : null) as LockApi | null;
 	// 刷新 / 重开：同课名、心跳新鲜、没被别的标签页占着 → 接回同一节课（不开新会话）
-	const prev = pickResume(kv, course, Date.now());
+	const prev = pickResume(course, Date.now());
 	let lock = prev ? await tryTakeClassLock(locks, prev) : null;
 	const resumed = !!lock;
 	const session_id = lock && prev ? prev : newSessionId();
 	if (!lock) lock = await holdClassLock(locks, session_id);
 	const courseKey = course.trim();
-	const beat = () => writeActive(kv, { session_id, course: courseKey, beat: Date.now() });
+	const beat = () => writeActive({ session_id, course: courseKey, beat: Date.now() });
 	beat();
 	const beatTimer = setInterval(beat, BEAT_MS);
 	const stopBeat = (forget: boolean) => {
 		clearInterval(beatTimer);
-		if (forget) clearActive(kv, session_id);
+		if (forget) clearActive(session_id);
 		lock?.release();
 	};
 	// 测试数据（旁路，出错只丢数据）：开课前就起，领 key 失败也要记下来
@@ -181,13 +180,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 	// 共享池的不进快照 —— 那不是用户自己敲的，不该在改名时被写进他的术语表。
 	// 快照只存手写的那份：课后改名会把它并进课的术语表，自动词（auto）不许借此升格成手写
 	const personalRaw = personalTerms(termsText(course), []).join('\n');
-	if (personalRaw.trim()) {
-		try {
-			localStorage.setItem(`cl.sessterms.${session_id}`, personalRaw);
-		} catch {
-			/* 存不住就只影响「课后并术语」这一步 */
-		}
-	}
+	saveSessionTerms(session_id, personalRaw);
 	const sonioxContext = {
 		general: [
 			{ key: 'topic', value: course.slice(0, 120) },
@@ -282,7 +275,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 			// 这节正在下课的课「接回」去。2026-12-02 Owen 实测：离开上课页马上回来 → 接回 → 旧页面那边按「要笔记」
 			// 下了课 → 再点「只要字幕」被服务端去重，课后页一直「笔记排上队了」，接回后的句子也推不上去（已下课）。
 			clearInterval(beatTimer);
-			clearActive(kv, session_id);
+			clearActive(session_id);
 			// 2026-12-02 H16：收尾任一环抛出（`session.end()` 之外还有 persist 循环 / `ct.end` / `syncer.end`）
 			// 都要先把心跳、锁、Worker 放掉 —— 原来跳过 stopBeat/core.dispose，`ending` 又缓存着，再也清不掉
 			try {
@@ -350,12 +343,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 			if (n && !sonioxContext.terms) sonioxContext.terms = terms;
 			if (n) {
 				// 课后命名时靠这份快照把本节术语并进那门课（见上面 personalRaw）
-				try {
-					const prev = localStorage.getItem(`cl.sessterms.${session_id}`) ?? '';
-					localStorage.setItem(`cl.sessterms.${session_id}`, [prev, ...added].filter(Boolean).join('\n'));
-				} catch {
-					/* 存不住只影响课后并术语 */
-				}
+				saveSessionTerms(session_id, [sessionTermsOf(session_id), ...added].filter(Boolean).join('\n'));
 			}
 			ct.track('terms_add_live', { n, total: terms.length });
 			return n;

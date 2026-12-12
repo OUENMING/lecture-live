@@ -4,6 +4,7 @@
 // 现有调用方（`routes/+page.svelte`）不用改。
 
 import { passcode } from './api/identity';
+import * as storage from './store/local';
 
 export type BrowserVerdict = 'ok' | 'other' | 'mobile';
 
@@ -27,25 +28,9 @@ export function browserVerdict(): BrowserVerdict {
 
 const COURSE_KEY = 'cl.courses';
 
-function read<T>(key: string, fallback: T): T {
-	try {
-		const v = localStorage.getItem(key);
-		return v === null ? fallback : (JSON.parse(v) as T);
-	} catch {
-		return fallback;
-	}
-}
-function write(key: string, value: unknown): void {
-	try {
-		localStorage.setItem(key, JSON.stringify(value));
-	} catch {
-		/* 隐私窗口 / 禁用存储：不记也能用 */
-	}
-}
-
-export const recentCourses = (): string[] => read<string[]>(COURSE_KEY, []);
+export const recentCourses = (): string[] => storage.getJSON<string[]>(COURSE_KEY, []);
 export function rememberCourse(c: string): void {
-	write(COURSE_KEY, [c, ...recentCourses().filter((x) => x !== c)].slice(0, 6));
+	storage.setJSON(COURSE_KEY, [c, ...recentCourses().filter((x) => x !== c)].slice(0, 6));
 }
 
 // 通行码：真正读写住在 `lib/api/identity.ts`（与安装号、请求头同一处，老键名不变）
@@ -60,20 +45,11 @@ const termKey = (course: string) => {
 	const c = course.trim().toLowerCase();
 	return c ? `cl.terms.${c}` : DRAFT_TERMS_KEY;
 };
-export function termsText(course: string): string {
-	try {
-		return localStorage.getItem(termKey(course)) ?? '';
-	} catch {
-		return '';
-	}
-}
+export const termsText = (course: string): string => storage.get(termKey(course)) ?? '';
+/** 存不住也能上课，只是没有术语 */
 export function saveTerms(course: string, text: string): void {
-	try {
-		if (text.trim()) localStorage.setItem(termKey(course), text);
-		else localStorage.removeItem(termKey(course));
-	} catch {
-		/* 不记也能上课，只是没有术语 */
-	}
+	if (text.trim()) storage.set(termKey(course), text);
+	else storage.remove(termKey(course));
 }
 /**
  * 合并去重用的解析：只去注释 / 空行 / 单条超长 / 重复，**不截条数**。
@@ -110,13 +86,7 @@ export function mergeTermsInto(course: string, text: string): number {
 	if (added.length) saveTerms(course, [...have, ...added].join('\n'));
 	return added.length;
 }
-export function clearDraftTerms(): void {
-	try {
-		localStorage.removeItem(DRAFT_TERMS_KEY);
-	} catch {
-		/* 读不到存储也就没草稿可清 */
-	}
-}
+export const clearDraftTerms = (): void => storage.remove(DRAFT_TERMS_KEY);
 /** 界面上显示课名的地方都走这里：没命名就说「未命名的课」，不留空白 */
 export const courseLabel = (course: string): string => course.trim() || '未命名的课';
 /** 1.3.0 之前本机单条上限（已存的数据可能有这么长；合并覆写时不能按新上限删掉） */
@@ -140,20 +110,39 @@ export function parseTerms(text: string): string[] {
 	return out;
 }
 
+// 本机会话 → 服务器会话号：开课时 live/sync 记下（刷新后靠它续推，不重开一节）；课后页 / 课库 / 改课名补发都按它找服务器那节。
+// 读出来的形状不对当没有（服务器会话号永远是 `s_` + 12 位十六进制）。
+const srvKey = (local: string) => `cl.srv.${local}`;
+const SERVER_ID_RE = /^s_[0-9a-f]{12}$/;
+export function serverIdOf(local: string): string | null {
+	const v = storage.get(srvKey(local));
+	return v && SERVER_ID_RE.test(v) ? v : null;
+}
+/** 记下（或 null = 忘掉：服务器那边已经没有这节了） */
+export function linkServerId(local: string, srv: string | null): void {
+	if (srv) storage.set(srvKey(local), srv);
+	else storage.remove(srvKey(local));
+}
+
+// 这节课实际用过的个人术语快照（一行一个）：课名课后才定，命名时靠它把本节术语并进那门课；用一次就删。
+// 存不住只影响「课后并术语」这一步。
+const sessTermsKey = (sid: string) => `cl.sessterms.${sid}`;
+export const sessionTermsOf = (sid: string): string => storage.get(sessTermsKey(sid)) ?? '';
+export function saveSessionTerms(sid: string, text: string): void {
+	if (text.trim()) storage.set(sessTermsKey(sid), text);
+	else storage.remove(sessTermsKey(sid));
+}
+
 // 「没听懂」标记：按会话存本机（句子序号列表），课后页高亮、导出时带 ❓
 const markKey = (sid: string) => `cl.marks.${sid}`;
 export function marksOf(sid: string): number[] {
-	const v = read<unknown>(markKey(sid), []);
+	const v = storage.getJSON<unknown>(markKey(sid), []);
 	return Array.isArray(v) ? v.filter((x): x is number => Number.isInteger(x)) : [];
 }
 export function saveMarks(sid: string, seqs: number[]): void {
-	write(markKey(sid), seqs);
+	storage.setJSON(markKey(sid), seqs);
 }
 /** 「删除这台电脑上的全部记录」：标记跟字幕一起清 */
 export function clearLocalMarks(): void {
-	try {
-		for (const k of Object.keys(localStorage)) if (k.startsWith('cl.marks.')) localStorage.removeItem(k);
-	} catch {
-		/* 读不到存储也就没东西可清 */
-	}
+	for (const k of storage.keys('cl.marks.')) storage.remove(k);
 }

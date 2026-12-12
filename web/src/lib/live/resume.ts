@@ -5,7 +5,9 @@
 // 为什么要有：以前每次进上课页都生成新的本机会话号 → 服务端开新一节、旧的一节永远停在 live，
 // 管理面板上出现「两节课在上」，一节课的字幕被切成两段。
 // 判据：记录里有同课名的会话、最后心跳在窗口内、且没被别的标签页占着 → 接回；否则开新的。
-// 全部可注入存储 / 时钟 / 锁，Node 下直接测（tests/live/resume.test.ts）。
+// 时钟 / 锁可注入；存储走 `store/local`（测试换 globalThis.localStorage），Node 下直接测（tests/live/resume.test.ts）。
+
+import * as storage from '../store/local';
 
 export const ACTIVE_KEY = 'cl.active';
 /** 最后一次心跳到现在不超过这么久才接回（刷新是几秒；合盖 / 重开浏览器放宽到 15 分钟） */
@@ -21,48 +23,27 @@ export interface Active {
 	beat: number;
 }
 
-export interface KV {
-	getItem(k: string): string | null;
-	setItem(k: string, v: string): void;
-	removeItem(k: string): void;
-}
-
 const SID_RE = /^web-\d{8}-\d{6}-[0-9a-f]{6}$/;
 
-export function readActive(store: KV | null): Active | null {
-	if (!store) return null;
-	try {
-		const raw = store.getItem(ACTIVE_KEY);
-		if (!raw) return null;
-		const v = JSON.parse(raw) as Partial<Active>;
-		if (typeof v.session_id !== 'string' || !SID_RE.test(v.session_id)) return null;
-		if (typeof v.course !== 'string' || !Number.isFinite(v.beat)) return null;
-		return { session_id: v.session_id, course: v.course, beat: v.beat as number };
-	} catch {
-		return null;
-	}
+export function readActive(): Active | null {
+	const v = storage.getJSON<Partial<Active> | null>(ACTIVE_KEY, null);
+	if (!v || typeof v !== 'object') return null;
+	if (typeof v.session_id !== 'string' || !SID_RE.test(v.session_id)) return null;
+	if (typeof v.course !== 'string' || !Number.isFinite(v.beat)) return null;
+	return { session_id: v.session_id, course: v.course, beat: v.beat as number };
 }
 
-export function writeActive(store: KV | null, a: Active): void {
-	try {
-		store?.setItem(ACTIVE_KEY, JSON.stringify(a));
-	} catch {
-		/* 存不住就退回「刷新开新课」，不影响上课 */
-	}
-}
+/** 存不住就退回「刷新开新课」，不影响上课 */
+export const writeActive = (a: Active): void => void storage.setJSON(ACTIVE_KEY, a);
 
 /** 只清自己的记录：别的标签页已经开了新一节，不能把人家的记录删了 */
-export function clearActive(store: KV | null, session_id: string): void {
-	try {
-		if (readActive(store)?.session_id === session_id) store?.removeItem(ACTIVE_KEY);
-	} catch {
-		/* 同上 */
-	}
+export function clearActive(session_id: string): void {
+	if (readActive()?.session_id === session_id) storage.remove(ACTIVE_KEY);
 }
 
 /** 该接回哪一节：记录存在、同课名、心跳新鲜 → 它的会话号；否则 null */
-export function pickResume(store: KV | null, course: string, now: number): string | null {
-	const a = readActive(store);
+export function pickResume(course: string, now: number): string | null {
+	const a = readActive();
 	if (!a) return null;
 	if (a.course !== course.trim()) return null;
 	const age = now - a.beat;

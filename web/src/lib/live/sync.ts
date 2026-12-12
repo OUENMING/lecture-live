@@ -3,11 +3,12 @@
 // 为什么把开课塞进发送端：推送与「服务端会话号从哪来」是同一件事的两面 —— 没会话号就先开课，
 // 开课失败即发送失败，于是节拍、退避（1 s→2→4…封顶 60 s）、下课补齐全都由 `lib/store/sync.ts`
 // 的 createSyncer 一处管，这里不再自己排定时器（那会多出一套节拍，也会把开课前的 push 折叠掉）。
-// 服务端 session_id 存 localStorage `cl.srv.<local_session_id>`：刷新页面后拿它续推，不重开一节课。
+// 服务端 session_id 经 `env.linkServerId` 存本机（`cl.srv.<local_session_id>`）：刷新页面后拿它续推，不重开一节课。
 
 import { ApiError, type WebSessionOptions, type WireLine } from '../api';
 import type { Line, LineStore } from '../store';
 import { createSyncer, type SyncClock, type Syncer } from '../store/sync';
+import { linkServerId, serverIdOf } from '../env';
 
 export type SyncPhase = 'off' | 'syncing' | 'synced' | 'offline' | 'error';
 
@@ -74,22 +75,6 @@ const realClock: SyncClock = {
 	}
 };
 
-const KEY = (local: string) => `cl.srv.${local}`;
-const readKey = (local: string): string | null => {
-	try {
-		return localStorage.getItem(KEY(local)) || null;
-	} catch {
-		return null;
-	}
-};
-const writeKey = (local: string, srv: string): void => {
-	try {
-		localStorage.setItem(KEY(local), srv);
-	} catch {
-		/* 存不住：这一程仍能推，刷新后才丢 */
-	}
-};
-
 const kindOf = (e: unknown) => (e instanceof ApiError ? e.kind : '');
 const reasonOf = (e: unknown) => (e instanceof ApiError ? e.reason : '');
 
@@ -104,7 +89,7 @@ export function attachSync(p: AttachParams): AttachedSync {
 		maxBackoffMs: 60_000
 	};
 
-	let serverId: string | null = readKey(p.local_session_id);
+	let serverId: string | null = serverIdOf(p.local_session_id);
 	let phase: SyncPhase = 'off';
 	let message = '还没开始同步';
 	let acked = 0;
@@ -141,7 +126,7 @@ export function attachSync(p: AttachParams): AttachedSync {
 			.startSession(p.course, startedAt, p.local_session_id)
 			.then((res) => {
 				serverId = res.session_id;
-				writeKey(p.local_session_id, res.session_id);
+				linkServerId(p.local_session_id, res.session_id);
 				phase = 'syncing';
 				message = '正在同步';
 				return res.session_id;
@@ -186,7 +171,7 @@ export function attachSync(p: AttachParams): AttachedSync {
 				message = '单句都发不上去 —— 这节课不再上传';
 			} else if (kindOf(e) === 'not_found') {
 				// 服务端没有这个会话（换过码 / 服务端清过）：丢掉旧号，下次从头开课
-				writeKey(p.local_session_id, '');
+				linkServerId(p.local_session_id, null);
 				serverId = null;
 				phase = 'offline';
 				message = '服务器上找不到这节课 —— 会重新开课';

@@ -5,55 +5,65 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
 	ACTIVE_KEY, RESUME_WINDOW_MS, clearActive, holdClassLock, pickResume, readActive, tryTakeClassLock, writeActive,
-	type KV, type LockApi
+	type LockApi
 } from '../../src/lib/live/resume.ts';
 
 const SID = 'web-20261120-103000-abc123';
 const SID2 = 'web-20261120-110000-def456';
-function mem(): KV & { raw: Map<string, string> } {
+/** 换一份全新的假 localStorage（store/local 每次现取 globalThis.localStorage） */
+function mem(): { raw: Map<string, string> } {
 	const raw = new Map<string, string>();
-	return { raw, getItem: (k) => raw.get(k) ?? null, setItem: (k, v) => void raw.set(k, v), removeItem: (k) => void raw.delete(k) };
+	const fake = {
+		get length() { return raw.size; },
+		key: (i: number) => [...raw.keys()][i] ?? null,
+		getItem: (k: string) => raw.get(k) ?? null,
+		setItem: (k: string, v: string) => void raw.set(k, v),
+		removeItem: (k: string) => void raw.delete(k)
+	};
+	(globalThis as unknown as { localStorage: unknown }).localStorage = fake;
+	return { raw };
 }
 
 test('心跳新鲜 + 同课名 → 接回；课名首尾空格不算不同', () => {
-	const kv = mem();
-	writeActive(kv, { session_id: SID, course: 'ECON10740', beat: 1000 });
-	assert.equal(pickResume(kv, ' ECON10740 ', 1000 + 5000), SID);
+	mem();
+	writeActive({ session_id: SID, course: 'ECON10740', beat: 1000 });
+	assert.equal(pickResume(' ECON10740 ', 1000 + 5000), SID);
 });
 
 test('过窗口 / 换课名 / 时钟倒退 / 没记录 → 不接回', () => {
-	const kv = mem();
-	assert.equal(pickResume(kv, 'A', 0), null);
-	writeActive(kv, { session_id: SID, course: 'A', beat: 1000 });
-	assert.equal(pickResume(kv, 'A', 1000 + RESUME_WINDOW_MS + 1), null);
-	assert.equal(pickResume(kv, 'B', 2000), null);
-	assert.equal(pickResume(kv, 'A', 500), null);
+	mem();
+	assert.equal(pickResume('A', 0), null);
+	writeActive({ session_id: SID, course: 'A', beat: 1000 });
+	assert.equal(pickResume('A', 1000 + RESUME_WINDOW_MS + 1), null);
+	assert.equal(pickResume('B', 2000), null);
+	assert.equal(pickResume('A', 500), null);
 });
 
 test('空课名也能接回（课名可下课后再填）', () => {
-	const kv = mem();
-	writeActive(kv, { session_id: SID, course: '', beat: 1000 });
-	assert.equal(pickResume(kv, '', 2000), SID);
-	assert.equal(pickResume(kv, '  ', 2000), SID);
+	mem();
+	writeActive({ session_id: SID, course: '', beat: 1000 });
+	assert.equal(pickResume('', 2000), SID);
+	assert.equal(pickResume('  ', 2000), SID);
 });
 
 test('坏记录 / 乱会话号 / 没有存储 → null，不抛', () => {
 	const kv = mem();
 	kv.raw.set(ACTIVE_KEY, '{bad');
-	assert.equal(readActive(kv), null);
+	assert.equal(readActive(), null);
 	kv.raw.set(ACTIVE_KEY, JSON.stringify({ session_id: 'x/../y', course: 'A', beat: 1 }));
-	assert.equal(readActive(kv), null);
-	assert.equal(pickResume(null, 'A', 1), null);
-	writeActive(null, { session_id: SID, course: 'A', beat: 1 });
+	assert.equal(readActive(), null);
+	delete (globalThis as { localStorage?: unknown }).localStorage;
+	assert.equal(pickResume('A', 1), null);
+	writeActive({ session_id: SID, course: 'A', beat: 1 });
 });
 
 test('clearActive 只清自己的：别的标签页开了新一节就不能误删', () => {
-	const kv = mem();
-	writeActive(kv, { session_id: SID2, course: 'A', beat: 1 });
-	clearActive(kv, SID);
-	assert.equal(readActive(kv)?.session_id, SID2);
-	clearActive(kv, SID2);
-	assert.equal(readActive(kv), null);
+	mem();
+	writeActive({ session_id: SID2, course: 'A', beat: 1 });
+	clearActive(SID);
+	assert.equal(readActive()?.session_id, SID2);
+	clearActive(SID2);
+	assert.equal(readActive(), null);
 });
 
 function fakeLocks(): LockApi & { held: Set<string>; drop(name: string): void } {

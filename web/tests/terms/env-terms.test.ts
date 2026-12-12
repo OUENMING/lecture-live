@@ -3,22 +3,11 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { TERM_MAX_LEN, mergeTermsInto, parseTerms, termsText } from '../../src/lib/env.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string): string | null {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		this.map.set(k, String(v));
-	}
-	removeItem(k: string): void {
-		this.map.delete(k);
-	}
-}
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 });
 
 test('H13：单条 >80 字不进术语表（服务端 TERM_MAX_LEN=80 且整段 400，本机留着就永远推不上云）', () => {

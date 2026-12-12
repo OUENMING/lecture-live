@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 import { autoTerms, personalTerms, saveAutoTerms } from '../../src/lib/terms/personal.ts';
+import { FakeStorage, useFakeStorage } from '../helpers/storage.ts';
 
 interface Case {
 	name: string;
@@ -21,21 +22,9 @@ const CASES: Case[] = JSON.parse(
 	readFileSync(new URL('./personal-cases.json', import.meta.url), 'utf8')
 ) as Case[];
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string): string | null {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		this.map.set(k, String(v));
-	}
-	removeItem(k: string): void {
-		this.map.delete(k);
-	}
-}
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 });
 
 test('personalTerms：与服务端同口径 —— 两边同一组表（personal-cases.json）', () => {
@@ -68,7 +57,7 @@ test('autoTerms / saveAutoTerms：本机缓存镜像 + 旧缓存兼容', () => {
 	saveAutoTerms('ECON10770', []);
 	assert.deepEqual(autoTerms('ECON10770'), [], '空列表删键，不留空壳');
 	// 旧缓存 / 坏数据不炸：非数组、没有 en 的行都当空 / 滤掉
-	const ls = (globalThis as unknown as { localStorage: FakeStorage }).localStorage;
+	const ls = (globalThis.localStorage as FakeStorage);
 	ls.setItem('cl.autoTerms.x', '不是数组');
 	assert.deepEqual(autoTerms('X'), []);
 	ls.setItem('cl.autoTerms.y', JSON.stringify([{ zh: '没有 en' }, { en: 'ok', n: 1 }]));

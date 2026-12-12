@@ -11,19 +11,11 @@ import {
 	putCourseNeg,
 	putSig
 } from '../../src/lib/api/web-course.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
 const CODE = 'cl-owen-0123456789abcdef';
 const SID = 's_3f9a1c2e7b40';
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string): string | null {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		this.map.set(k, String(v));
-	}
-}
 
 /** 按剧本回包，记下每次调用的地址 / 方法 / body */
 function fakeFetch(script: (n: number) => Response) {
@@ -42,7 +34,7 @@ const json = (status: number, body: unknown): Response =>
 	new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 	passcode.set(CODE);
 });
 

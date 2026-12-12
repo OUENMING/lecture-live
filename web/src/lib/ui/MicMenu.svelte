@@ -1,6 +1,6 @@
 <script lang="ts">
 	// 上课页工具条的「换麦克风」：列出浏览器给的输入设备，点一个就换（识别不断，帧序号连续 —— lib/audio/mic.ts switchDevice）。
-	// 选过的设备记在本机（cl.mic），下次开课上课页会换过去（换不成留在系统默认，见 class/+page useSavedMic）。没授权前浏览器不给设备名，显示「麦克风 1 / 2…」。
+	// 换成功后记不记由调用方定（上课页记在 cl.mic，下次开课换过去，见 class/+page useSavedMic）。没授权前浏览器不给设备名，显示「麦克风 1 / 2…」。
 	import { onMount } from 'svelte';
 	import { listMics, onDevicesChanged, type MicDevice } from '#lib/audio/devices.ts';
 
@@ -51,11 +51,6 @@
 		if (ok) {
 			picked = id;
 			open = false;
-			try {
-				localStorage.setItem('cl.mic', id);
-			} catch {
-				/* 不记也能用 */
-			}
 		} else {
 			failed = '这个麦克风打不开，换一个试试';
 		}

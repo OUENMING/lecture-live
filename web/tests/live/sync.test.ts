@@ -8,19 +8,11 @@ import type { SyncApi } from '../../src/lib/live/sync.ts';
 import { memoryStore } from '../../src/lib/store/memory.ts';
 import type { Line } from '../../src/lib/store/index.ts';
 import type { SyncClock } from '../../src/lib/store/sync.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
 const LOCAL = 'web-20261118-120000-ab12cd';
 const SRV = 's_3f9a1c2e7b40';
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string): string | null {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		this.map.set(k, String(v));
-	}
-}
 
 /** 假时钟：到点的定时器按时间顺序、每个都放行一轮 promise */
 function fakeClock(start = 1_000_000) {
@@ -113,7 +105,7 @@ function fakeApi(script: ApiScript = {}) {
 }
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 });
 
 test('开课成功 → 攒够 10 句推一批；幂等键 = 本机会话 id', async () => {

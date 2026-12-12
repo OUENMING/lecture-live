@@ -9,21 +9,13 @@ import {
 	type PrepFile
 } from '../../src/lib/prep/prepare.ts';
 import { uploadMaterials } from '../../src/lib/prep/upload.ts';
+import { useFakeStorage } from '../helpers/storage.ts';
 
 const CODE = 'cl-owen-0123456789abcdef';
 
-class FakeStorage {
-	readonly map = new Map<string, string>();
-	getItem(k: string): string | null {
-		return this.map.get(k) ?? null;
-	}
-	setItem(k: string, v: string): void {
-		this.map.set(k, String(v));
-	}
-}
 
 beforeEach(() => {
-	(globalThis as unknown as { localStorage: FakeStorage }).localStorage = new FakeStorage();
+	useFakeStorage();
 });
 
 /** 假 Python 接缝：两份 pptx 各回固定的块；chunks 一份一块；score 全过复核。 */

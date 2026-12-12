@@ -8,7 +8,7 @@ import { getCoursePool, getSigs, putCourseMeta, putCourseNeg, putSig } from '../
 import type { CoursePool } from '../api/web-course.ts';
 import type { FetchLike } from '../api/http.ts';
 import { decide } from './decide.ts';
-import { heardCode } from './naming.ts';
+import { heardCode, realCourse } from './naming.ts';
 import { signature, type Pool } from './signature.ts';
 
 export interface EndMatch {
@@ -20,8 +20,6 @@ export interface EndMatch {
 
 const NONE = (suggest: string): EndMatch => ({ tier: 'none', candidates: [], reason: [], suggest });
 
-/** 占位课名（与 `lib/live/connect.ts` 的 UNNAMED 是一对）：没起名的节不当候选 */
-const UNNAMED = '未命名';
 
 /** 词池的内存缓存：同一次会话（页面不重载）只拉一次，不进 localStorage ——
  * 里面是全体码的共享池子，落盘等于替别人存数据。只在拿到时缓存，失败不缓存（下次下课再试）。 */
@@ -72,8 +70,7 @@ export async function matchSession(o: {
 			.filter(
 				(s) =>
 					s.session_id !== o.serverId &&
-					s.course.trim() !== '' &&
-					s.course.trim() !== UNNAMED
+					realCourse(s.course) !== ''
 			)
 			.map((s) => ({ course: s.course, sig: s.sig }));
 		const d = decide(sig, others, negatives[o.serverId] ?? []);

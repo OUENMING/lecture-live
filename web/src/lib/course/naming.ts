@@ -4,6 +4,15 @@
 //   讲次留作这节的副标题，不丢；IFRS 18 这种「名字本身就是数字结尾」的不能剥。
 //   建议名的优先级：课上念过的课号 > 第一个章节标题。
 
+/** 没起名的节同步到服务器时的占位课名（服务端要求非空；课后改名会覆盖）。开课发它、读回来认它都只看这一处 */
+export const UNNAMED_COURSE = '未命名';
+
+/** 服务器 / 本机给的课名 → 真课名：去空白，占位 `未命名` 归成 ''（不当一门课） */
+export function realCourse(c: string | null | undefined): string {
+	const t = (c ?? '').trim();
+	return t === UNNAMED_COURSE ? '' : t;
+}
+
 /** 拆出来的名字：course 可能是空串（整段都是讲次，如「第3讲」），lecture 匹配原文数字（如 '10.1'） */
 export interface StrippedName {
 	course: string;

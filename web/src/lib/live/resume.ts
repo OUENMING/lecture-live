@@ -8,6 +8,7 @@
 // 时钟 / 锁可注入；存储走 `store/local`（测试换 globalThis.localStorage），Node 下直接测（tests/live/resume.test.ts）。
 
 import * as storage from '../store/local';
+import { isLocalSessionId } from '../store/session-id';
 
 export const ACTIVE_KEY = 'cl.active';
 /** 最后一次心跳到现在不超过这么久才接回（刷新是几秒；合盖 / 重开浏览器放宽到 15 分钟） */
@@ -23,12 +24,11 @@ export interface Active {
 	beat: number;
 }
 
-const SID_RE = /^web-\d{8}-\d{6}-[0-9a-f]{6}$/;
 
 export function readActive(): Active | null {
 	const v = storage.getJSON<Partial<Active> | null>(ACTIVE_KEY, null);
 	if (!v || typeof v !== 'object') return null;
-	if (typeof v.session_id !== 'string' || !SID_RE.test(v.session_id)) return null;
+	if (!isLocalSessionId(v.session_id)) return null;
 	if (typeof v.course !== 'string' || !Number.isFinite(v.beat)) return null;
 	return { session_id: v.session_id, course: v.course, beat: v.beat as number };
 }

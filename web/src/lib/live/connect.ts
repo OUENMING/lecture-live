@@ -11,6 +11,7 @@ import { createCore } from '../core';
 import { LiveSession } from '../session';
 import { createLocalMt } from '../translate/local-mt';
 import { openStore, type LineStore } from '../store';
+import { newLocalSessionId } from '../store/session-id';
 import { Translator, createPrompt } from '../translate';
 import { appendTerms, mergeForContext, termsForClass } from '../terms/cloud';
 import { attachSync, type SyncView } from './sync';
@@ -18,6 +19,7 @@ import { probeSummary, regionChoice } from './region-probe';
 import { startClassTelemetry } from './class-telemetry';
 import { marksOf, saveSessionTerms, sessionTermsOf, termsText } from '../env';
 import { personalTerms } from '../terms/personal';
+import { UNNAMED_COURSE } from '../course/naming';
 import { BEAT_MS, clearActive, pickResume, tryTakeClassLock, writeActive, holdClassLock, type LockApi } from './resume';
 
 /** 一节课是怎么结束的（遥测用）：user=点了下课 · back-*=离开回来那个弹窗 · auto-*=autoend 判据 ·
@@ -70,15 +72,6 @@ export interface LiveHandle {
 }
 
 const FALLBACK_WS = 'wss://stt-rt.soniox.com/transcribe-websocket';
-/** 课名留空时发给服务端的占位（服务端只要非空；课后改名会覆盖） */
-const UNNAMED = '未命名';
-
-function newSessionId(): string {
-	const d = new Date();
-	const p = (n: number) => String(n).padStart(2, '0');
-	const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-	return `web-${stamp}-${crypto.randomUUID().slice(0, 6)}`;
-}
 
 /**
  * 先领 key（同时就是查码 + 查额度）再装配。领 key 失败直接抛 `ApiError`，界面按 kind 出提示；
@@ -94,7 +87,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 	const prev = pickResume(course, Date.now());
 	let lock = prev ? await tryTakeClassLock(locks, prev) : null;
 	const resumed = !!lock;
-	const session_id = lock && prev ? prev : newSessionId();
+	const session_id = lock && prev ? prev : newLocalSessionId();
 	if (!lock) lock = await holdClassLock(locks, session_id);
 	const courseKey = course.trim();
 	const beat = () => writeActive({ session_id, course: courseKey, beat: Date.now() });
@@ -163,7 +156,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 			store,
 			local_session_id: session_id,
 			// 服务端要求 course 非空；没命名就发占位，课后改名会覆盖它
-			course: course.trim() || UNNAMED,
+			course: course.trim() || UNNAMED_COURSE,
 			api
 		});
 	} catch {

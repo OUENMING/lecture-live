@@ -3,6 +3,8 @@
 // 上过 ≥MIN_COUNT 节才算数；宁可不说、不说错 —— 猜不出就给空。
 // 星期几与时刻一律按 IANA 时区用 Intl 取（不用 getDay/getHours，那些只看本机时区，DST 会错）。
 
+import { realCourse } from './naming';
+
 export const WINDOW_MIN = 30; // 开课时刻相差 ≤30 分钟算同一时段
 export const MIN_COUNT = 2; // 这门课在这个时段至少上过 2 节才算
 export const LOOKBACK_DAYS = 70; // 只看最近 70 天（换学期的旧课表不算）
@@ -57,8 +59,6 @@ function localSlot(ms: number, fmt: Intl.DateTimeFormat): { weekday: string; min
 
 /** 同星期几、当地时刻相差 ≤WINDOW_MIN、在 [now-LOOKBACK_DAYS, now) 之内、课名非空的过去节，
  *  按课分组计数；只留 count ≥ MIN_COUNT；排序 count 降序 → last 降序 → 课名升序；最多 MAX_HITS 个。 */
-/** 没起名的节在服务器上的占位课名（live/connect.ts）：不算一门课 */
-const UNNAMED = '未命名';
 
 export function scheduleMatches(past: readonly PastSession[], now: number, zone?: string): ScheduleHit[] {
 	if (!Number.isFinite(now)) return [];
@@ -68,9 +68,9 @@ export function scheduleMatches(past: readonly PastSession[], now: number, zone?
 	const groups = new Map<string, { count: number; last: number; display: string }>();
 	for (const s of past) {
 		if (!s || typeof s !== 'object') continue;
-		const name = typeof s.course === 'string' ? s.course.trim() : '';
+		const name = typeof s.course === 'string' ? realCourse(s.course) : '';
 		const t = s.started_at;
-		if (!name || name === UNNAMED || typeof t !== 'number' || !Number.isFinite(t)) continue; // 坏行跳过，不抛
+		if (!name || typeof t !== 'number' || !Number.isFinite(t)) continue; // 坏行跳过，不抛
 		if (t < cutoff || t >= now) continue; // 只算过去 70 天
 		const slot = localSlot(t, fmt);
 		if (slot.weekday !== here.weekday || Math.abs(slot.minute - here.minute) > WINDOW_MIN) continue;

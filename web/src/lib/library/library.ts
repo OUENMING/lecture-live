@@ -4,6 +4,7 @@
 // 两边的会话 id 不一样 —— 本机 id 开课时生成，服务器 id 由 live/sync.ts 经 `env.linkServerId` 存在本机（读：`env.serverIdOf`）。
 
 import { decide } from '../course/decide';
+import { realCourse } from '../course/naming';
 
 export interface ServerRow {
 	session_id: string;
@@ -47,12 +48,6 @@ export interface LibGroup {
 /** 本机 id → 服务器 id（`cl.srv.*`），读不到给 null */
 export type SrvOf = (local: string) => string | null;
 
-/** 没起名的节同步到服务器时课名是占位 `未命名`（live/connect.ts）：归成 ''，别当一门课 */
-const UNNAMED = '未命名';
-const realCourse = (c: string | undefined): string => {
-	const t = (c ?? '').trim();
-	return t === UNNAMED ? '' : t;
-};
 
 export function libraryOf(server: readonly ServerRow[], local: readonly LocalRow[], srvOf: SrvOf): LibGroup[] {
 	const bySrv = new Map(server.map((s) => [s.session_id, s]));
@@ -205,7 +200,7 @@ export function suggestionsFor(
 	negatives: Readonly<Record<string, readonly string[]>>
 ): Map<string, Suggestion> {
 	const bySid = new Map(sigs.map((s) => [s.session_id, s]));
-	const named = sigs.filter((s) => s.course.trim() && s.course.trim() !== UNNAMED);
+	const named = sigs.filter((s) => realCourse(s.course));
 	const out = new Map<string, Suggestion>();
 	for (const it of loose) {
 		const own = it.server ? bySid.get(it.server) : undefined;

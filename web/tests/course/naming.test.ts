@@ -1,7 +1,7 @@
 // lib/course/naming 的判据：stripLecture 表驱动（计划点名的七个用例钉死）+ heardCode。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { heardCode, stripLecture } from '../../src/lib/course/naming.ts';
+import { heardCode, realCourse, stripLecture, UNNAMED_COURSE } from '../../src/lib/course/naming.ts';
 
 test('stripLecture：表驱动（PLAN 点名的用例 + 边角）', () => {
 	const cases: [string, { course: string; lecture: string | null }][] = [
@@ -59,4 +59,13 @@ test('heardCode：小写不认（躲开 page 10770 这类噪声），词中不�
 	assert.deepEqual(heardCode(['see page 10770 for details']), []);
 	assert.deepEqual(heardCode(['the XXXxECON10770 is glued']), []);
 	assert.deepEqual(heardCode(['CHE002A is not digits-only']), []); // 字母后缀的码抓不到，宁可漏不可错报
+});
+
+test('realCourse：占位「未命名」和空白都归成空串，真课名只去空白', () => {
+	assert.equal(realCourse(UNNAMED_COURSE), '');
+	assert.equal(realCourse(`  ${UNNAMED_COURSE} `), '');
+	assert.equal(realCourse(undefined), '');
+	assert.equal(realCourse(null), '');
+	assert.equal(realCourse(' ECON10770 '), 'ECON10770');
+	assert.equal(realCourse('未命名的课'), '未命名的课');
 });

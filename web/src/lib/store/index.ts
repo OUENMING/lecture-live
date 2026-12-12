@@ -55,6 +55,7 @@ export interface LineStore {
 }
 
 export { openStore, type OpenOptions } from './idb';
+export { newLocalSessionId, isLocalSessionId } from './session-id';
 export { memoryStore, type MemoryOptions } from './memory';
 export {
 	createSyncer,

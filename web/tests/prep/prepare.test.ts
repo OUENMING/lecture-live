@@ -112,6 +112,8 @@ test('走通：原文出现过的留下、编的丢掉，请求体是桌面的�
 	assert.equal(body.max_tokens, PREP_MAX_TOKENS);
 	assert.equal(body.temperature, PREP_TEMPERATURE);
 	assert.deepEqual(body.response_format, { type: 'json_object' });
+	// 12-12 真课：没写这条时退回 DeepSeek 的那次思考吃光 4000 预算、正文为空 →「模型回的不是 JSON」
+	assert.deepEqual(body.thinking, { type: 'disabled' }, '关思考（桌面 llm_client.chat_json 同口径）');
 	const msgs = body.messages as { role: string; content: string }[];
 	assert.deepEqual(
 		msgs.map((m) => m.role),

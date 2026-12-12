@@ -2,7 +2,7 @@
 //
 // 对外：`prepLLM({ system, user, fetch?, code?, deadlineMs? })` → 已解析的 `{ candidates: [...] }`。
 // 请求体逐字照桌面 `build_notes._chat_json` → `llm_client.chat_json`：非流式、
-// `response_format: json_object`、`max_tokens: 4000`、`temperature: 0.2`，形状只有 `[system, user]`
+// `response_format: json_object`、`thinking: disabled`、`max_tokens: 4000`、`temperature: 0.2`，形状只有 `[system, user]`
 // （Worker 的 `prompt-guard.js` 只放行这一种）。
 // 为什么不自己发 fetch：`lib/api/http.request` 已经是「基址 / 总墙钟 / 错误归一 / 请求头」的唯一定义点，
 // 这里再写一份 fetch 就等于第二套超时与错误码。
@@ -11,13 +11,7 @@ import { ApiError, request, type FetchLike } from '../api/http';
 /** Worker 只认这两个模型名（`handler.js` 的 LLM_MODELS）；桌面抽候选词也用 `deepseek-flash`。 */
 export const PREP_MODEL = 'deepseek-flash';
 /** 桌面 `prep._default_chat` 传的 4000 / 0.2 —— 数字照抄，不在这里另拍。
- *
- * ⚠️ **今天服务端会把它压到 400**：`handler.js` 的 `maxTokensCap(web)` 对 `X-ClassLive-Client: web`
- * 一律封顶 `FAST_LLM_MAX_TOKENS`（400，为实时翻译设的）。所以网页版抽候选词**会被截断**，
- * 出来的 JSON 很可能不完整。要真用起来得让服务端给 `X-ClassLive-Call: prep` 单开一档上限
- * （`handler.js` 不在本次改动范围，已写进交回的计划外问题）。这里照旧发 4000：
- * 截断是服务端的政策问题，客户端不该先自宫到 400。
- */
+ * 服务端对网页的 `X-ClassLive-Call: prep` 单开一档上限（`handler.js` 的 `PREP_MAX_TOKENS`，同为 4000）。 */
 export const PREP_MAX_TOKENS = 4000;
 export const PREP_TEMPERATURE = 0.2;
 /** 墙钟：一份课件 3 万字、4000 token 输出，实测远低于这个数；超了就当作失败（不重试整场）。 */
@@ -55,6 +49,9 @@ export async function prepLLM(args: PrepLLMArgs): Promise<PrepCandidate[]> {
 		max_tokens: PREP_MAX_TOKENS,
 		temperature: PREP_TEMPERATURE,
 		response_format: { type: 'json_object' },
+		// 关思考：桌面 `llm_client.chat_json` 就发这一条。不写时 Worker 退回 DeepSeek 那条路默认开思考，
+		// 12-12 真课两次都是推理吃光 4000 预算、正文 0 字 → 「模型回的不是 JSON」（AE：reasoning_tok 4000 / visible 0）
+		thinking: { type: 'disabled' },
 		messages: [
 			{ role: 'system', content: args.system },
 			{ role: 'user', content: args.user }

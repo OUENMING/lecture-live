@@ -15,13 +15,17 @@
 `wrangler r2 bucket lifecycle list` 两个桶（`classlive-web`、`classlive-ingest`）都只有 R2 默认的「7 天清未完成分片」，
 **没有任何过期删除规则**，与 Owen 12-09「测试期结束前全留着」一致。两个 `wrangler.toml` 里写着 30 天 / 180 天的旧注释已改成现状。
 
-## 3. 进度（Owen 12-12 勾了 CI、Worker 本地测试、日志量核对；分支 `infra-ci-20261212`，未推）
+## 3. 进度（Owen 12-12 勾了 CI、Worker 本地测试、日志量核对；分支 `infra-ci-20261212`，已推，CI 第 4 轮全绿）
 
 1. **CI 已写好**（`.github/workflows/ci.yml`）：网页（npm test / svelte-check / build）、两个 Worker（含下面的 workerd 冒烟）、ruff、gitleaks。
    历史上 gitleaks 的 11 条命中逐条看过，全是测试假值 / sha256 / 公开令牌 / 误报，收进 `.gitleaksignore`。
    **推荐方案：用 GitHub 自带的 Linux 机器，不接 InstaBox runner。** 理由：仓库公开 → GitHub 托管机器分钟不限、免费；
    公开仓库接自建 runner 有风险（别人的 PR 能在那台机器上跑代码，GitHub 官方文档明说不建议），InstaBox 省不了钱也省不了时间。
-   生效方式：把这个分支推上去即可，GitHub 那边不用点任何设置。以后要「CI 不绿不许合并」再开分支保护（另问）。
+   Owen 12-12 定：GitHub Linux + Mac。Mac 那组跑桌面 `check.py`（约 6.5 分钟）。CI 里跳过的（只在真机算数）：
+   `check.py` 的 `CI_LOCAL_ONLY` 5 个文件（字体度量 / CoreAnimation / 能耗计数）+ test_audit_regressions 量字宽那一条；
+   CI 只并行 2 个文件、单文件超时 600 s（3 核虚拟机满载时毫秒级判据会随机抖红）。
+   ⚠️ `prompt_core.py` 的真源只在作者本机 `~/lecture-live-prompt`（未提交的文件）：CI 用网页打包的拷贝；该文件进仓库后删 `sync-core.py` 的 TEMPORARY_FROM。
+   以后要「CI 不绿不许合并」再开分支保护（另问）。
 2. **Worker 本地真运行时测试已接上**（`server/asr-worker/test-workerd/`，`npm run test:workerd`，4 条）。
 3. **日志量（12-12 核）**：GraphQL（只读）拿到近 7 天请求数，峰值 12-08：asr 20,480 次 + 子请求 36,248 + upload 3,579。
    官方：免费档 0.5 GB/天（developers.cloudflare.com/observability/pricing，12-12 抓），到线当天停收、00:00 UTC 恢复。

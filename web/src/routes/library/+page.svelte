@@ -8,6 +8,7 @@
 	import { api, getSigs, putCourseNeg, type AutoTerm, type TermsCourse } from '#lib/api/index.ts';
 	import { courseKey, marksOf, serverIdOf } from '#lib/env.ts';
 	import { openStore, type LineStore } from '#lib/store/index.ts';
+	import Segmented, { type SegItem } from '#lib/ui/Segmented.svelte';
 	import { fileSession } from '#lib/after/rename.ts';
 	import {
 		dayParts,
@@ -88,6 +89,10 @@
 	const courseNames = $derived(named.map((g) => g.course));
 
 	let mode = $state<'course' | 'time'>('course');
+	const modeItems: SegItem<'course' | 'time'>[] = [
+		{ value: 'course', label: '按课' },
+		{ value: 'time', label: '按时间' }
+	];
 	/** 选中的课；'' = 还没归课。null = 跟着默认走（第一门课） */
 	let picked = $state<string | null>(null);
 	const selected = $derived(
@@ -343,10 +348,7 @@
 						<h1>{selected}</h1>
 						<p class="meta">{headline}</p>
 					{/if}
-					<div class="seg" role="group" aria-label="排列方式">
-						<button type="button" aria-pressed={mode === 'course'} onclick={() => (mode = 'course')}>按课</button>
-						<button type="button" aria-pressed={mode === 'time'} onclick={() => (mode = 'time')}>按时间</button>
-					</div>
+					<Segmented role="radiogroup" label="排列方式" items={modeItems} value={mode} onchange={(v) => (mode = v)} />
 				</header>
 
 				{#if serverErr}
@@ -572,36 +574,18 @@
 		font-size: var(--fs-m);
 		font-variant-numeric: tabular-nums;
 	}
-	.seg {
-		display: inline-flex;
+	/* 按课 / 按时间：同上课页、课后页的滑块分段（控件在 lib/ui/Segmented） */
+	.head > :global(.seg) {
 		margin-left: auto;
-		padding: 4px;
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius-pill);
 		align-self: center;
+		--seg-line: var(--line-2);
+		--seg-thumb: var(--bg-3);
+		--seg-fg: var(--t3);
+		--seg-fg-on: var(--t1);
+		--seg-h: 32px;
+		--seg-px: 18px;
+		--seg-fs: var(--fs-s);
 	}
-	.seg button {
-		padding: 7px 18px;
-		border: 0;
-		border-radius: var(--radius-pill);
-		background: none;
-		color: var(--t3);
-		font: inherit;
-		font-size: var(--fs-s);
-		cursor: pointer;
-		transition:
-			color var(--fast) var(--ease),
-			background-color var(--fast) var(--ease);
-	}
-	.seg button[aria-pressed='true'] {
-		background: var(--bg-3);
-		color: var(--t1);
-	}
-	.seg button:focus-visible {
-		outline: 2px solid var(--t2);
-		outline-offset: 2px;
-	}
-	.seg button:active,
 	.course:active,
 	.btn:active {
 		transform: scale(0.97);
@@ -979,7 +963,7 @@
 		.course.loose {
 			margin: 0 0 0 12px;
 		}
-		.seg {
+		.head > :global(.seg) {
 			margin-left: 0;
 		}
 		.row {

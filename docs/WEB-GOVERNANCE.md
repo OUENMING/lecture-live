@@ -23,8 +23,10 @@
 | 93aa701 | **桌面**删 ICS 课表导入（D4）：`timetable.py` + 测试 873 行、`entry_panel` 拖入 `.ics` / 确认卡 / 顶部「现在该上」块 / `likely_course` 三档、`home_model` 的 Suggest / next_slot、`paths.timetable`。「最可能那门」只剩一个口径 `last_course_of` | `check.py`：除 3 个本 worktree 缺文件的测试外全过；`test_panel` 补 glossary 副本后 127/127 |
 | 7bf9d53 | 分段控件 3 份 → `lib/ui/Segmented.svelte`（上课页字幕模式 radiogroup、侧栏两页 tablist、课后页笔记/字幕 tablist）：角色、只有选中那段可 Tab、左右键循环 + 焦点跟随、滑块都在一处；皮肤是调用方 `:global(.seg)` 上的一组 `--seg-*` 变量。快照补了课后页 5 个状态 + 两个键盘用例 | 快照：除改名（类名 / `data-value`）和上课页三段按钮 block→flex 外 0 差异；27 张截图逐像素一样（只有计时数字不同）。上课页三段多了悬停变亮，同另外两处 |
 | e4240ee | 日期：`addDays` 3 份 → `time.addDays`；「哪一天」4 种写法 → `time.todayIso(Date \| ms)`（修了字幕下载文件名用 UTC 日期、北京早 8 点前的课落到前一天）。课后页 1038 → 976：笔记状态机 → `after/note-watch`、补译接线 → `after/backfill-session`、下载笔记 → `export.downloadNoteHtml / noteTitle`（删掉和 `saveFile` 重复的 `saveBlob`） | `tests/after/note-watch.test.ts`（9 种状态）、`export.test.ts`；快照 27 状态 0 差异 |
+| 13d5895 | 笔记库「归到某门课」两份 → `after/rename.fileSession`（只在服务器那支补上课名规整）；术语本课名键 → 一个 `termsKey` | `rename.test.ts` +1 |
+| （本批） | 笔记库「按课 / 按时间」→ `Segmented`（Owen 定） | 宽 / 窄截图对照 |
 | fcc918d | 上课页标记序号换算 → `class/marks`（priorMarks / mergeMarks）、同步提示 → `status.syncTrouble` | `tests/class/marks.test.ts`、`status.test.ts`；快照 0 差异 |
-| （本批） | 「唯一出口」规则表：`tests/misc/canon-contract.test.ts` 一行一条（localStorage / UTC 取日期 / sv-SE 取日期 / 未命名 / 本机会话号正则），并查出口没过期 | 本身就是判据 |
+| f112797 | 「唯一出口」规则表：`tests/misc/canon-contract.test.ts` 一行一条（localStorage / UTC 取日期 / sv-SE 取日期 / 未命名 / 本机会话号正则），并查出口没过期 | 本身就是判据 |
 | 05c4758 | 占位课名「未命名」4 份 → `course/naming.UNNAMED_COURSE / realCourse`；本机会话号造（connect）和认（resume 的正则）→ `store/session-id` | `naming.test.ts`、`session-id.test.ts` |
 
 ## 决策记录
@@ -32,7 +34,7 @@
 - **D2 本机存储唯一出口**（12-12）：`import * as storage from '#lib/store/local'`。读不到 / 写不进一律退回默认值，不抛。按业务分的键（课名、术语、标记、会话号）放在 `env.ts` 的具名函数里，页面不拼键名。
 - **D3 能用全局假存储就不注入 Storage**（12-12）：测试统一用 `useFakeStorage()`。`live/resume` 和 `region-probe` 原来的 Storage 参数已删。
 - **D5 页面不按行数拆**（12-12）：四个大页的脚本现在是 227 / 248 / 344 / 519 行，其余是样式（290–564 行）。只把**有自己规则的那块**（状态机、接线、文件格式）搬进 `lib/`，配判据；剩下的模板 + 样式留在页里，不为了行数造组件。
-- **D6 桌面 PyObjC 只删不重构**（12-12）：桌面壳要换 Tauri + 同一份 Svelte（`RESEARCH-desktop-shell-20261211.md`），`entry_panel.py` 这类 AppKit 界面代码不做结构重构（没有可复用的去处，也没法快照对照）；只做删功能（如 D4）和修 bug。链路逻辑（翻译 / 断句 / 笔记）走 `core-py` 共用，那部分按网页的同一套规矩治理。
+- **D6 桌面 PyObjC 只删不重构**（12-12，Owen 同意：前提是不影响网页端 —— 成立，网页端接 Tauri 只需在 `env.ts` 旁加一层平台判定，不跟着旧桌面改）：桌面壳要换 Tauri + 同一份 Svelte（`RESEARCH-desktop-shell-20261211.md`），`entry_panel.py` 这类 AppKit 界面代码不做结构重构（没有可复用的去处，也没法快照对照）；只做删功能（如 D4）和修 bug。链路逻辑（翻译 / 断句 / 笔记）走 `core-py` 共用，那部分按网页的同一套规矩治理。
 - **D4 ICS 课表不再要**（Owen 12-12）：后面改成研究「用学校邮箱登录拿课表」。网页端本来就没有课表导入；`.ics` 只用在「一些事儿 → 加进日历」，与课表无关，保留。
 
 ## 任务池（价值高的在前）
@@ -42,6 +44,5 @@
 
 ## 待 Owen 确认
 - 桌面首页看一眼：课表删掉后顶部「现在该上」块不会再出现，上次那门只在原格亮一档；全新用户引导第二句改成「上过一节之后，下次打开会先选中上次那门。」。用户的 `~/.classlive/timetable.json` 没动（不再被读）。
-- 笔记库的「按课 / 按时间」也是单选，可以换成 `Segmented`，但样子会变（等宽 + 滑块，现在是底色切换）—— 要不要统一？
 - 以后研究：用学校邮箱登录拿课表（D4），先查 UCD 有没有可用的接口再定。
 - 合并前要真开一节课：上课页拆分后，横幅、「更多」里麦克风 / 说话人 / 课件三行、拖课件、小窗、接回这几处快照都覆盖不到。

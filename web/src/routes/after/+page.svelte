@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mmss } from '#lib/time.ts';
 	// 课后页：这节课的双语字幕（从本机 IndexedDB 读）+ 下载 + 起名。`?session=` 指定一节；不给就列出本机存着的课。
 	// 默认深色（和上课页同一个面，Owen 2026-11-19），可切亮色。课名可以下课再起：起名时把这节用过的术语并进那门课。
 	// 课后 AI 笔记由服务端 runner 跑：下课后轮询会话状态，出了就在「笔记」页里读（sandbox iframe）；
@@ -51,7 +52,6 @@
 		storage.set('cl.afterTheme', theme);
 	}
 
-	const fmt = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 	const day = (ms: number) =>
 		new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 	const minutes = (m: SessionMeta) => (m.ended_at ? Math.max(1, Math.round((m.ended_at - m.started_at) / 60000)) : null);
@@ -580,7 +580,7 @@
 						<h2>没听懂的地方 · {markedLines.length}</h2>
 						<ol>
 							{#each markedLines as l (l.seq)}
-								<li><a href={`#l${l.seq}`}><span class="t">{fmt(l.t_s)}</span><span>{l.zh || l.en}</span></a></li>
+								<li><a href={`#l${l.seq}`}><span class="t">{mmss(l.t_s)}</span><span>{l.zh || l.en}</span></a></li>
 							{/each}
 						</ol>
 					</aside>
@@ -592,7 +592,7 @@
 					<ol class="lines">
 						{#each lines as l (l.seq)}
 							<li id={`l${l.seq}`} class:flag={marked.has(l.seq)}>
-								<span class="t">{fmt(l.t_s)}</span>
+								<span class="t">{mmss(l.t_s)}</span>
 								<div>
 									<p class="en">{l.en}</p>
 									<p class="zh">{l.zh || (filling ? '（正在补译…）' : '（这句没译出）')}</p>

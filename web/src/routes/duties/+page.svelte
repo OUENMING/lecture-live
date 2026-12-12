@@ -6,7 +6,8 @@
 	import { pageTracker } from '#lib/telemetry/page-track.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
 	import { listDuties, putDutyDecision, type DutyAction, type DutyRow } from '#lib/api/web-duties.ts';
-	import { dayLabel, groupDuties, monthGrid, todayIso, weekdayName } from '#lib/duties/duties.ts';
+	import { dayLabel, groupDuties, monthGrid, weekdayName } from '#lib/duties/duties.ts';
+	import { todayIso } from '#lib/time.ts';
 	import { icsFor } from '#lib/duties/ics.ts';
 	import { saveFile } from '#lib/after/export.ts';
 

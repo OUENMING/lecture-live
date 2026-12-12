@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mmss } from '#lib/time.ts';
 	// 上课界面：整屏都是字幕。桌面版同款深色 + 白字，可切亮色。
 	// 整个房间就是门面那扇窗放大来的（view-transition-name: stage）。
 	// 工具条鼠标不动 2.5 秒就隐去，动一下 / 键盘聚焦就回来——屏幕留给字幕。
@@ -157,8 +158,7 @@
 		// 时刻按整节课算（接回的课加上之前那页），和刷新前那页读回来的句子同一把尺
 		for (const r of src.rows) if (!arrived.has(r.id)) arrived.set(r.id, live ? r.t + live.t_base : elapsed);
 	});
-	const fmt = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-	const rowTime = (seq: number) => (arrived.has(seq) ? fmt(arrived.get(seq) ?? 0) : null);
+	const rowTime = (seq: number) => (arrived.has(seq) ? mmss(arrived.get(seq) ?? 0) : null);
 	const rowOnScreen = (seq: number) => rows.some((r) => r.id === seq);
 
 	/** 接回后把刷新前那页的字幕和标记放回屏幕（读不到就算了：课后页照样有全部） */
@@ -284,7 +284,7 @@
 		}
 	});
 
-	const clock = $derived(fmt(classS()));
+	const clock = $derived(mmss(classS()));
 
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 	function wake() {
@@ -746,7 +746,7 @@
 				{sumLoaded}
 				{sumAge}
 				{marks}
-				markTime={(id) => fmt(arrived.get(id) ?? 0)}
+				markTime={(id) => mmss(arrived.get(id) ?? 0)}
 				{rowTime}
 				canJump={rowOnScreen}
 				onjump={jump}

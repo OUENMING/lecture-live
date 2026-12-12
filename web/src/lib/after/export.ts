@@ -1,8 +1,8 @@
 // lib/after/export.ts —— 把一节课的字幕做成文件交给用户：课后页「下载字幕和翻译」（Markdown）走这里。❓ = 上课时标过「没听懂」的句子。
 import type { Line, SessionMeta } from '../store';
 import { courseLabel } from '../env';
+import { mmss } from '../time';
 
-const fmt = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
 /** 文件名主干：「ECON10770-2026-11-19」；没起名用 ClassLive */
 export function fileBase(meta: SessionMeta | null): string {
@@ -13,7 +13,7 @@ export function fileBase(meta: SessionMeta | null): string {
 export function toMarkdown(meta: SessionMeta | null, lines: Line[], marked: ReadonlySet<number>): string {
 	const head = `# ${meta ? courseLabel(meta.course) : ''} 课堂字幕\n\n${meta ? new Date(meta.started_at).toLocaleString('zh-CN') : ''} · ${lines.length} 句\n\n`;
 	const body = lines
-		.map((l) => `${marked.has(l.seq) ? '❓ ' : ''}**[${fmt(l.t_s)}]** ${l.en}\n\n${l.zh || '（这句没译出）'}\n`)
+		.map((l) => `${marked.has(l.seq) ? '❓ ' : ''}**[${mmss(l.t_s)}]** ${l.en}\n\n${l.zh || '（这句没译出）'}\n`)
 		.join('\n');
 	return head + body;
 }

@@ -75,8 +75,3 @@ export function monthGrid(today: string): { title: string; weeks: MonthCell[][] 
 	return { title: `${Number(today.slice(5, 7))} 月`, weeks };
 }
 
-/** 本地时区的今天，"YYYY-MM-DD" */
-export function todayIso(now: Date = new Date()): string {
-	const p = (n: number) => String(n).padStart(2, '0');
-	return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
-}

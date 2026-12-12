@@ -5,6 +5,8 @@
 //   没时间 = 全天事件；有时间 = 浮动本地时间（不写 TZID —— 用户导入到哪个日历就按那个时区显示），
 //   默认持续 1 小时；UID 固定 `<id>@class.bldcam.page`（同一件事重复导入会覆盖，不堆重复）。
 
+import { addDays } from './duties';
+
 /** summary.json duties 的一条（契约 §5，2026-12-08） */
 export interface DutyItem {
 	id: string;
@@ -61,13 +63,6 @@ export function foldLine(line: string): string {
 
 const ymd = (d: string): string => d.replace(/-/g, '');
 
-/** `2026-12-09` + `1` 天 → `2026-12-10`（UTC 算术，纯日期加减） */
-const datePlus = (d: string, n: number): string => {
-	const t = new Date(`${d}T00:00:00Z`);
-	t.setUTCDate(t.getUTCDate() + n);
-	return t.toISOString().slice(0, 10);
-};
-
 /** `18:00` → `180000`；形状不对 → null（当全天处理） */
 const hms = (time: string): string | null => {
 	const m = /^(\d{1,2}):(\d{2})$/.exec(String(time ?? '').trim());
@@ -77,21 +72,28 @@ const hms = (time: string): string | null => {
 	return `${String(h).padStart(2, '0')}${m[2]}00`;
 };
 
+/**
+ * 一件事占的时间段（.ics 与 Google 日历共用，紧凑格式）：没日期 / 日期不合法 → null。
+ * 没时间 = 全天，`start`/`end` 是 `YYYYMMDD`、`end` 为次日（RFC 排他）；
+ * 有时间 = 浮动本地时间 `YYYYMMDDTHHMMSS`，默认 1 小时（23:30 进位到次日）。
+ */
+export function eventSpan(item: Pick<DutyItem, 'date' | 'time'>): { timed: boolean; start: string; end: string } | null {
+	const date = String(item?.date ?? '');
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(new Date(`${date}T00:00:00Z`).getTime())) return null;
+	const t = hms(item?.time);
+	if (!t) return { timed: false, start: ymd(date), end: ymd(addDays(date, 1)) };
+	const h = Number(t.slice(0, 2)) + 1;
+	const end = h > 23 ? `${ymd(addDays(date, 1))}T00${t.slice(2)}` : `${ymd(date)}T${String(h).padStart(2, '0')}${t.slice(2)}`;
+	return { timed: true, start: `${ymd(date)}T${t}`, end };
+}
+
 /** 「一些事儿」一条 → 整份 .ics 文件内容；**没日期不生成**（返回 null）。 */
 export function icsFor(item: DutyItem, opts: IcsOptions = {}): string | null {
-	const date = String(item?.date ?? '');
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(new Date(`${date}T00:00:00Z`).getTime())) {
-		return null;
-	}
+	const span = eventSpan(item);
+	if (!span) return null;
 	const title = String(item?.title ?? '').trim();
 	const quote = String(item?.quote ?? '').trim();
 	const course = String(opts.course ?? '').trim();
-	const t = hms(item?.time);
-	const start = t ? `${ymd(date)}T${t}` : ymd(date);
-	const plus = t ? hoursLater(date, t) : null;
-	const end = plus
-		? `${ymd(plus.date)}T${plus.hms}`             // 默认 1 小时（23:30 会进位到次日）
-		: ymd(datePlus(date, 1));                     // 全天：DTEND 不含当天（RFC 排他）
 	const description = [course, quote].filter(Boolean).join('\n');
 	const lines = [
 		'BEGIN:VCALENDAR',
@@ -101,8 +103,8 @@ export function icsFor(item: DutyItem, opts: IcsOptions = {}): string | null {
 		'BEGIN:VEVENT',
 		`UID:${item.id}@class.bldcam.page`,
 		`DTSTAMP:${stampOf(opts.now ?? new Date())}`,
-		t ? `DTSTART:${start}` : `DTSTART;VALUE=DATE:${start}`,
-		t ? `DTEND:${end}` : `DTEND;VALUE=DATE:${end}`,
+		span.timed ? `DTSTART:${span.start}` : `DTSTART;VALUE=DATE:${span.start}`,
+		span.timed ? `DTEND:${span.end}` : `DTEND;VALUE=DATE:${span.end}`,
 		`SUMMARY:${escapeText(title || quote || '课堂事项')}`,
 		...(description ? [`DESCRIPTION:${escapeText(description)}`] : []),
 		'END:VEVENT',
@@ -111,10 +113,3 @@ export function icsFor(item: DutyItem, opts: IcsOptions = {}): string | null {
 	return lines.map(foldLine).join(CRLF) + CRLF;
 }
 
-/** `("2026-12-09", "230000")` → `{date:"2026-12-10", hms:"000000"}`：默认 1 小时，跨天进位 */
-const hoursLater = (date: string, t: string): { date: string; hms: string } => {
-	const h = Number(t.slice(0, 2)) + 1;
-	return h > 23
-		? { date: datePlus(date, 1), hms: `00${t.slice(2)}` }
-		: { date, hms: `${String(h).padStart(2, '0')}${t.slice(2)}` };
-};

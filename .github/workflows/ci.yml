@@ -1,6 +1,7 @@
 # CI：每次推送 / PR 在 GitHub 的 Linux 机器上跑一遍（公开仓库，Actions 分钟不收费）。
-# 管什么：网页测试 + 类型检查 + 构建、两个 Worker 的测试、Python 代码的 ruff、新提交里有没有密钥。
-# 不管什么：桌面 Python 测试（要 macOS + PyObjC + 本机才有的 glossary/ 等，跑 scripts/check.py，在本机做）。
+# 管什么：网页测试 + 类型检查 + 构建、两个 Worker 的测试、桌面 Python 测试、新提交里有没有密钥。
+# 桌面 Python：macOS（M1）上跑 scripts/check.py（全部测试 + 写端核对 + ruff + pyright）；
+#   缺本机样本（glossary/、sessions/、猫图）的那几条自己跳过。花钱 / 要真跑一节的量具不在这里。
 # 只读：不部署、不用任何密钥（gitleaks 只用自带的 GITHUB_TOKEN 读提交）。
 name: ci
 
@@ -54,14 +55,16 @@ jobs:
       - run: npm run test:workerd
         working-directory: server/asr-worker
 
-  python-lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # check.py 的 ruff / pyright 走 uvx（版本钉在 check.py 里）
       - uses: astral-sh/setup-uv@v6
-      # 版本与 scripts/check.py 的 RUFF 钉在一起
-      - run: uvx ruff@0.17.0 check --no-cache .
+      - run: uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+      # check.py 自己把 HOME 指到临时目录、关上传 / 自动更新，跑前跑后核对写端
+      - run: .venv/bin/python scripts/check.py
 
   secrets:
     runs-on: ubuntu-latest

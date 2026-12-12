@@ -12,6 +12,7 @@
 	import Stream from '#lib/ui/Stream.svelte';
 	import PipCaptions from '#lib/ui/PipCaptions.svelte';
 	import EndDialog, { defaultNote } from '#lib/ui/EndDialog.svelte';
+	import Segmented from '#lib/ui/Segmented.svelte';
 	import MicMenu from '#lib/ui/MicMenu.svelte';
 	import LevelBars from '#lib/ui/LevelBars.svelte';
 	import { demo, startDemo, type CapRow } from '#lib/demo/player.svelte.ts';
@@ -136,14 +137,7 @@
 	let full = $state(false);
 	/** 「更多」面板开着（麦克风 / 说话人 / 课件 / 字号 / 底色 / 全屏 / 侧栏） */
 	let more = $state(false);
-	function segKey(e: KeyboardEvent) {
-		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-		e.preventDefault();
-		const i = MODES.findIndex((m) => m.id === prefs.mode);
-		const next = MODES[(i + (e.key === 'ArrowRight' ? 1 : MODES.length - 1)) % MODES.length];
-		prefs.setMode(next.id);
-		(e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-mode="${next.id}"]`)?.focus();
-	}
+	const modeItems = MODES.map((m) => ({ value: m.id, label: m.label }));
 	let following = $state(true);
 	let stream = $state<ReturnType<typeof Stream>>();
 
@@ -588,26 +582,13 @@
 					<span class="sr" role="status">{status.text}</span>
 				</span>
 				<span class="sep" aria-hidden="true"></span>
-				<div
-					class="seg"
+				<Segmented
 					role="radiogroup"
-					aria-label="显示哪种字幕"
-					tabindex="-1"
-					style:--i={MODES.findIndex((m) => m.id === prefs.mode)}
-					onkeydown={segKey}
-				>
-					<span class="seg-thumb" aria-hidden="true"></span>
-					{#each MODES as m (m.id)}
-						<button
-							type="button"
-							role="radio"
-							data-mode={m.id}
-							aria-checked={prefs.mode === m.id}
-							tabindex={prefs.mode === m.id ? 0 : -1}
-							onclick={() => prefs.setMode(m.id)}>{m.label}</button
-						>
-					{/each}
-				</div>
+					label="显示哪种字幕"
+					items={modeItems}
+					value={prefs.mode}
+					onchange={(v) => prefs.setMode(v)}
+				/>
 				<span class="sep" aria-hidden="true"></span>
 				{#if pipSupported}
 					<Btn variant="tool" class="wide" onclick={() => void pip.toggle()} aria-pressed={!!pip.win} title="置顶小窗（P）">
@@ -877,46 +858,15 @@
 		background: var(--glass-line);
 	}
 
-	/* 模式切换：三段，底下一块滑块跟着走 */
-	.seg {
-		position: relative;
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
-		padding: 3px;
-		border-radius: var(--radius-pill);
-		box-shadow: inset 0 0 0 1px var(--glass-line);
-	}
-	.seg button {
-		position: relative;
-		z-index: 1;
-		height: 34px;
-		padding: 0 14px;
-		border: 0;
-		background: none;
-		color: var(--on-glass-2);
-		font-size: var(--fs-s);
-		cursor: pointer;
-		transition: color var(--fast) var(--ease);
-	}
-	.seg button[aria-checked='true'] {
-		color: var(--on-glass);
-	}
-	.seg button:focus-visible {
-		outline: 2px solid var(--on-glass);
-		outline-offset: -2px;
-		border-radius: var(--radius-pill);
-	}
-	.seg-thumb {
-		position: absolute;
-		top: 3px;
-		bottom: 3px;
-		left: 3px;
-		width: calc((100% - 6px) / 3);
-		border-radius: var(--radius-pill);
-		background: var(--glass-hover);
-		box-shadow: inset 0 0 0 1px var(--glass-line);
-		transform: translateX(calc(var(--i) * 100%));
-		transition: transform var(--move) var(--ease);
+	/* 模式切换：三段，底下一块滑块跟着走（控件本身在 lib/ui/Segmented） */
+	.bar :global(.seg) {
+		--seg-line: var(--glass-line);
+		--seg-thumb: var(--glass-hover);
+		--seg-fg: var(--on-glass-2);
+		--seg-fg-on: var(--on-glass);
+		--seg-h: 34px;
+		--seg-px: 14px;
+		--seg-fs: var(--fs-s);
 	}
 
 	.slide-drop {
@@ -1065,8 +1015,8 @@
 		.sep {
 			display: none;
 		}
-		.seg button {
-			padding: 0 9px;
+		.bar :global(.seg) {
+			--seg-px: 9px;
 		}
 	}
 	/* 375 宽的窄窗口：「下课」不能被挤出去 —— 动词先让位（「小窗」照样认得出），按钮再收紧一点 */
@@ -1075,8 +1025,8 @@
 		.meter .status {
 			display: none; /* 状态字让位：电平条照样变色，出错时正文区那段大字已经说清楚了 */
 		}
-		.seg button {
-			padding: 0 7px;
+		.bar :global(.seg) {
+			--seg-px: 7px;
 		}
 	}
 </style>

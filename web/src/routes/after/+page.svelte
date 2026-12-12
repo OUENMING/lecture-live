@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { mmss } from '#lib/time.ts';
+	import Segmented, { type SegItem } from '#lib/ui/Segmented.svelte';
 	// 课后页：这节课的双语字幕（从本机 IndexedDB 读）+ 下载 + 起名。`?session=` 指定一节；不给就列出本机存着的课。
 	// 默认深色（和上课页同一个面，Owen 2026-11-19），可切亮色。课名可以下课再起：起名时把这节用过的术语并进那门课。
 	// 课后 AI 笔记由服务端 runner 跑：下课后轮询会话状态，出了就在「笔记」页里读（sandbox iframe）；
@@ -305,13 +306,10 @@
 		view = v;
 		viewPicked = true;
 	}
-	function viewKey(e: KeyboardEvent) {
-		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-		e.preventDefault();
-		const next = view === 'note' ? 'lines' : 'note';
-		pickView(next);
-		(e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-view="${next}"]`)?.focus();
-	}
+	const viewItems: SegItem<'note' | 'lines'>[] = [
+		{ value: 'note', id: 'tab-note', controls: 'panel-note' },
+		{ value: 'lines', id: 'tab-lines', controls: 'panel-lines' }
+	];
 
 	interface NotePoll {
 		status: NoteStatus;
@@ -487,37 +485,12 @@
 			</header>
 
 			<div class="viewbar">
-				<div
-					class="views"
-					role="tablist"
-					aria-label="看哪一样"
-					tabindex="-1"
-					style:--i={view === 'note' ? 0 : 1}
-					onkeydown={viewKey}
-				>
-					<span class="thumb" aria-hidden="true"></span>
-					<button
-						type="button"
-						role="tab"
-						id="tab-note"
-						data-view="note"
-						aria-controls="panel-note"
-						aria-selected={view === 'note'}
-						tabindex={view === 'note' ? 0 : -1}
-						onclick={() => pickView('note')}
-						>笔记{#if noteWorking && serverId}<span class="busy" aria-label="正在写"></span>{/if}</button
-					>
-					<button
-						type="button"
-						role="tab"
-						id="tab-lines"
-						data-view="lines"
-						aria-controls="panel-lines"
-						aria-selected={view === 'lines'}
-						tabindex={view === 'lines' ? 0 : -1}
-						onclick={() => pickView('lines')}>字幕<span class="n">{lines.length}</span></button
-					>
-				</div>
+				<Segmented role="tablist" label="看哪一样" items={viewItems} value={view} onchange={pickView}>
+					{#snippet item(it)}
+						{#if it.value === 'note'}笔记{#if noteWorking && serverId}<span class="busy" aria-label="正在写"></span>{/if}
+						{:else}字幕<span class="n">{lines.length}</span>{/if}
+					{/snippet}
+				</Segmented>
 				<div class="actions">
 					<button class="btn" type="button" onclick={downloadLines} disabled={lines.length === 0}>下载字幕和翻译</button>
 					<button class="btn" type="button" onclick={downloadNoteHtml} disabled={noteStatus !== 'done' || !noteHtml}>下载笔记</button>
@@ -701,56 +674,22 @@
 			backdrop-filter: none;
 		}
 	}
-	.views {
-		position: relative;
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		padding: 3px;
-		border-radius: var(--radius-pill);
-		box-shadow: inset 0 0 0 1px var(--field-line);
+	/* 笔记 / 字幕：滑块分段（控件在 lib/ui/Segmented） */
+	.viewbar > :global(.seg) {
+		--seg-line: var(--field-line);
+		--seg-thumb: var(--paper-2);
+		--seg-fg: var(--ink-2);
+		--seg-fg-on: var(--ink);
+		--seg-h: 32px;
+		--seg-px: 16px;
+		--seg-gap: 7px;
+		--seg-min-w: 88px;
+		--seg-fs: var(--fs-s);
+		--seg-weight: 500;
+		--seg-weight-on: 600;
+		--seg-lh: 1;
 	}
-	.views .thumb {
-		position: absolute;
-		top: 3px;
-		bottom: 3px;
-		left: 3px;
-		width: calc((100% - 6px) / 2);
-		border-radius: var(--radius-pill);
-		background: var(--paper-2);
-		box-shadow: inset 0 0 0 1px var(--field-line);
-		transform: translateX(calc(var(--i) * 100%));
-		transition: transform var(--move) var(--ease);
-	}
-	.views button {
-		position: relative;
-		z-index: 1;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 7px;
-		height: 32px;
-		min-width: 88px;
-		padding: 0 16px;
-		border: 0;
-		background: none;
-		color: var(--ink-2);
-		font: 500 var(--fs-s) / 1 var(--cl-font);
-		cursor: pointer;
-		transition: color var(--fast) var(--ease);
-	}
-	.views button[aria-selected='true'] {
-		color: var(--ink);
-		font-weight: 600;
-	}
-	.views button:hover {
-		color: var(--ink);
-	}
-	.views button:focus-visible {
-		outline: 2px solid var(--ink);
-		outline-offset: -2px;
-		border-radius: var(--radius-pill);
-	}
-	.views .n {
+	.n {
 		font-size: var(--fs-xs);
 		font-weight: 400;
 		color: var(--ink-3);

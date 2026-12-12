@@ -9,6 +9,7 @@
 	import type { SummaryChapter } from '#lib/api/index.ts';
 	import type { CapRow } from '#lib/demo/player.svelte.ts';
 	import RecapCard from './RecapCard.svelte';
+	import Segmented, { type SegItem } from '#lib/ui/Segmented.svelte';
 	import type { Recap } from './recap.svelte.ts';
 
 	type Props = {
@@ -54,13 +55,10 @@
 		pipSupported
 	}: Props = $props();
 
-	function tabKey(e: KeyboardEvent) {
-		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-		e.preventDefault();
-		const next: RailTab = tab === 'sum' ? 'marks' : 'sum';
-		tab = next;
-		(e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
-	}
+	const tabItems: SegItem<RailTab>[] = [
+		{ value: 'sum', id: 'tab-sum', controls: 'rail-sum' },
+		{ value: 'marks', id: 'tab-marks', controls: 'rail-marks' }
+	];
 
 	// 新的一章进来：用户本来就停在底部就跟到底，往上翻着看就不拽他
 	let sumBox = $state<HTMLElement>();
@@ -76,29 +74,12 @@
 </script>
 
 <aside class="rail" aria-label="这节课">
-	<div class="tabs" role="tablist" aria-label="侧栏内容" tabindex="-1" style:--i={tab === 'sum' ? 0 : 1} onkeydown={tabKey}>
-		<span class="seg-thumb" aria-hidden="true"></span>
-		<button
-			type="button"
-			role="tab"
-			id="tab-sum"
-			data-tab="sum"
-			aria-controls="rail-sum"
-			aria-selected={tab === 'sum'}
-			tabindex={tab === 'sum' ? 0 : -1}
-			onclick={() => (tab = 'sum')}>实时总结{#if chapters.length}<span class="n">{chapters.length}</span>{/if}</button
-		>
-		<button
-			type="button"
-			role="tab"
-			id="tab-marks"
-			data-tab="marks"
-			aria-controls="rail-marks"
-			aria-selected={tab === 'marks'}
-			tabindex={tab === 'marks' ? 0 : -1}
-			onclick={() => (tab = 'marks')}>没听懂{#if marks.length}<span class="n">{marks.length}</span>{/if}</button
-		>
-	</div>
+	<Segmented role="tablist" label="侧栏内容" items={tabItems} value={tab} onchange={(v) => (tab = v)}>
+		{#snippet item(it)}
+			{#if it.value === 'sum'}实时总结{#if chapters.length}<span class="n">{chapters.length}</span>{/if}
+			{:else}没听懂{#if marks.length}<span class="n">{marks.length}</span>{/if}{/if}
+		{/snippet}
+	</Segmented>
 
 	<div class="summary" id="rail-sum" role="tabpanel" aria-labelledby="tab-sum" hidden={tab !== 'sum'}>
 		{#if showRecap}
@@ -203,57 +184,21 @@
 	:global(.idle) .rail {
 		opacity: 0.8;
 	}
-	/* 上下两页：实时总结 / 没听懂，同工具条那种滑块分段 */
-	.tabs {
-		position: relative;
+	/* 上下两页：实时总结 / 没听懂，同工具条那种滑块分段（控件在 lib/ui/Segmented） */
+	.rail > :global(.seg) {
 		flex: none;
-		display: grid;
-		grid-template-columns: 1fr 1fr;
 		margin-bottom: -12px;
-		padding: 3px;
-		border-radius: var(--radius-pill);
-		box-shadow: inset 0 0 0 1px var(--glass-line);
+		--seg-line: var(--glass-line);
+		--seg-thumb: var(--glass-hover);
+		--seg-fg: var(--on-glass-2);
+		--seg-fg-on: var(--on-glass);
+		--seg-h: 28px;
+		--seg-px: 10px;
+		--seg-fs: var(--fs-xs);
+		--seg-weight: 500;
+		--seg-lh: 1;
 	}
-	.seg-thumb {
-		position: absolute;
-		top: 3px;
-		bottom: 3px;
-		left: 3px;
-		width: calc((100% - 6px) / 2);
-		border-radius: var(--radius-pill);
-		background: var(--glass-hover);
-		box-shadow: inset 0 0 0 1px var(--glass-line);
-		transform: translateX(calc(var(--i) * 100%));
-		transition: transform var(--move) var(--ease);
-	}
-	.tabs button {
-		position: relative;
-		z-index: 1;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 6px;
-		height: 28px;
-		padding: 0 10px;
-		border: 0;
-		background: none;
-		color: var(--on-glass-2);
-		font: 500 var(--fs-xs) / 1 var(--cl-font);
-		cursor: pointer;
-		transition: color var(--fast) var(--ease);
-	}
-	.tabs button[aria-selected='true'] {
-		color: var(--on-glass);
-	}
-	.tabs button:hover {
-		color: var(--on-glass);
-	}
-	.tabs button:focus-visible {
-		outline: 2px solid var(--on-glass);
-		outline-offset: -2px;
-		border-radius: var(--radius-pill);
-	}
-	.tabs .n {
+	.n {
 		min-width: 16px;
 		padding: 0 4px;
 		border-radius: var(--radius-pill);

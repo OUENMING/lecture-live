@@ -1,5 +1,6 @@
 import json,re,sys
 def norm(line):
+    if line.startswith('FOCUS '): return line
     if line.lstrip().startswith('<script') or not line.lstrip().startswith(('<','::')): return line.split('>')[0] if line.lstrip().startswith('<script') else ''
     line=re.sub(r'svelte-[a-z0-9]+-','svelte-H-',line)
     line=re.sub(r'\b\d\d:\d\d\b','MM:SS',line)

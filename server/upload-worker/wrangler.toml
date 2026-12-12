@@ -22,9 +22,8 @@ routes = [
 ]
 
 # R2 桶（私有；无公开读 / 无 R2.dev 域）。
-# ⚠️ 180 天生命周期**不在这个文件里配**（wrangler.toml 不支持 lifecycle 规则），
-#    但 **`wrangler r2 bucket lifecycle add` 可以**，不必去 Dashboard：
-#    `wrangler r2 bucket lifecycle add classlive-ingest expire-180 --expire-days 180 --force`
+# 保留期：不设过期（同网页桶，Owen 12-09 定留到测试期结束）。桶上只有 R2 默认的「7 天清未完成分片」一条
+#   （`wrangler r2 bucket lifecycle list classlive-ingest`，12-12 核过）。生命周期规则不在本文件里配，要用 `wrangler r2 bucket lifecycle`。
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "classlive-ingest"

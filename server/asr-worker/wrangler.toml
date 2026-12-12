@@ -151,10 +151,9 @@ crons = ["17 * * * *"]
 
 # 网页版逐句文本（W12）：单独一个桶，**不复用上传桶**（上传桶里有真课的 report / transcript）。
 # 键：`web/<码hash16>/sessions/<session_id>/lines-<起始seq>.json`；桶里不出现完整码、不出现名字段。
-# ⚠️ **待 Owen 确认**：分桶 vs 与 `classlive-ingest` 同桶（契约 §6.1 留的两选）。
-# ⚠️ 30 天生命周期在桶上配（Dashboard 不支持，要 CLI）：
-#      `wrangler r2 bucket lifecycle add classlive-web web-expire-30 --expire-days 30 --prefix web/`
-#      —— **未部署**，代码里不删任何对象（只靠 DELETE /v1/web/data 与桶规则）。
+# 分桶（已按此上线；契约 §6.1 当时留的两选之一）。
+# 保留期：**测试期结束前全部留着，不设过期**（Owen 12-09 定）。桶上只有 R2 默认的「7 天清未完成分片」一条
+#   （`wrangler r2 bucket lifecycle list classlive-web`，12-12 核过）。代码里不删任何对象，只有用户自己点的 DELETE /v1/web/data。
 [[r2_buckets]]
 binding = "WEB_DATA"
 bucket_name = "classlive-web"

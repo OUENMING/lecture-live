@@ -44,6 +44,9 @@ SKIP_RC = 77
 #: 单个测试文件的超时。CI 的 macOS 虚拟机只有 3 核、比作者的 M1 Pro 慢得多（test_entry_panel 12-12 在 CI 上
 #: 300 s 超时，同一提交上一轮在 CI 是过的），CI 里放宽一倍。
 PER_TEST_TIMEOUT_S = 600 if os.environ.get("CI") == "true" else 300
+#: 并行跑几个测试文件。CI 只开 2 个：3 核虚拟机上并行一满，十几条量「醒得够不够快」的毫秒级判据
+#: 每轮随机抖红一条（12-12 三轮红在三个不同文件：test_testmode / test_entry_panel / test_pump_idle）。
+WORKERS = 2 if os.environ.get("CI") == "true" else min(8, os.cpu_count() or 4)
 RUFF = "ruff@0.17.0"   # 钉版本：新版加规则会让同一份代码突然变红
 PYRIGHT = "pyright@1.1.414"
 PYRIGHT_RULES = {"reportUndefinedVariable", "reportCallIssue"}
@@ -357,7 +360,7 @@ def main() -> int:
     before = snapshot()
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="cl_check_home_") as home, \
-            ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as ex:
+            ThreadPoolExecutor(max_workers=WORKERS) as ex:
         # 只读样本：`test_extract` 读真课件 `~/UCD`（写全在 tempfile）。隔离 HOME 里给它一个软链，
         # 不然它在这里永远「缺样本跳过」，等于没跑。
         if (ucd := pathlib.Path.home() / "UCD").is_dir():

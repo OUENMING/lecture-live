@@ -448,7 +448,11 @@ def compare_slice(desktop: Path, core: Path, sl: Slice) -> list[Drift]:
 def find_desktop(arg: str | None) -> Path:
     if arg:
         return Path(arg).expanduser().resolve()
-    root = Path(__file__).resolve().parent.parent.parent  # web/scripts/ → worktree 根
+    # 先认同一份 checkout 的仓库根（同一个提交里的桌面代码）；不是 monorepo 布局时退回旁边的 ../lecture-live。
+    # 规则同 web/tests/helpers/desktop.ts。
+    root = Path(__file__).resolve().parent.parent.parent  # web/scripts/ → 仓库根
+    if (root / "stream_asr.py").exists():
+        return root
     return (root.parent / "lecture-live").resolve()
 
 
@@ -480,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="只检查：有漂移就非零退出")
     mode.add_argument("--write", action="store_true", help="刷成桌面版（整文件拷贝 + 切片）")
-    ap.add_argument("--desktop", help="桌面仓库路径（默认 worktree 旁的 ../lecture-live）")
+    ap.add_argument("--desktop", help="桌面仓库路径（默认同一份 checkout 的仓库根，没有再找旁边的 ../lecture-live）")
     ap.add_argument("--core", help="core-py 目录（默认 web/static/core-py）")
     args = ap.parse_args(argv)
 

@@ -9,11 +9,12 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { desktopRoot } from '../helpers/desktop.ts';
 
 const webRoot = path.resolve(import.meta.dirname, '../..');
 const script = path.join(webRoot, 'scripts/sync-core.py');
 const corePy = path.join(webRoot, 'static/core-py');
-const desktop = process.env.CL_DESKTOP ?? path.resolve(webRoot, '../../lecture-live');
+const desktop = desktopRoot(webRoot);
 
 /** 运行时靠这些名字干活（`prep_rt.py` 调的就是这批）——缺一个就是线上 ImportError / NameError。 */
 const REQUIRED: Record<string, string[]> = {

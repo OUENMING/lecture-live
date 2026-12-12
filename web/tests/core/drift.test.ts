@@ -9,11 +9,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { desktopRoot } from '../helpers/desktop.ts';
 
 const webRoot = path.resolve(import.meta.dirname, '../..');
 const script = path.join(webRoot, 'scripts/sync-core.py');
-// 默认与脚本一致：桌面仓库 = worktree 根旁边的 ../lecture-live。
-const desktop = process.env.CL_DESKTOP ?? path.resolve(webRoot, '../../lecture-live');
+const desktop = desktopRoot(webRoot);
 
 test('core-py 与桌面版一致（整文件拷贝 + stream_core.py 切片；桌面仓库不在本机则跳过）', (t) => {
 	if (!fs.existsSync(path.join(desktop, 'stream_asr.py'))) {

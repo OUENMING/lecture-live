@@ -28,15 +28,23 @@
 	{#if live}
 		<div class="mp-row">
 			<span>麦克风</span>
-			<MicMenu onpick={onpickmic} current={mic} compact={false} />
+			<MicMenu onpick={onpickmic} current={mic} />
 		</div>
 		<div class="mp-row">
-			<span>区分说话人<small>换人说话时标出 A / B。偶尔会多出几个词，平时建议关；切换时识别重连约 1 秒。</small></span>
-			<Btn variant="pill" role="switch" aria-checked={diarize} onclick={ontogglediarize}>{diarize ? '开着' : '关着'}</Btn>
+			<span id="mp-diarize">区分说话人<small>换人时标出 A / B。不总准，平时建议关</small></span>
+			<Btn variant="switch" aria-checked={diarize} aria-labelledby="mp-diarize" onclick={ontogglediarize} />
 		</div>
 		<div class="mp-row slides">
 			<span>课件<small>{slides.note || '挑出里面的术语，这节翻译马上用上。也可以直接拖进这页。'}</small></span>
-			<Btn variant="pill" disabled={slides.busy} onclick={() => slideInput?.click()}>{slides.busy ? '在读…' : '传课件'}</Btn>
+			<Btn
+				variant="tool"
+				disabled={slides.busy}
+				onclick={() => slideInput?.click()}
+				aria-label={slides.busy ? '正在读课件' : '传课件'}
+				title={slides.busy ? '正在读课件…' : '传课件（PDF / PPTX / DOCX）'}
+			>
+				<svg viewBox="0 0 16 16" aria-hidden="true" class={['ic', { busy: slides.busy }]}><path d="M8 10.5V2.5M4.8 5.7 8 2.5l3.2 3.2M2.5 10v2.2c0 .7.6 1.3 1.3 1.3h8.4c.7 0 1.3-.6 1.3-1.3V10" /></svg>
+			</Btn>
 			<input bind:this={slideInput} type="file" accept=".pdf,.pptx,.docx" multiple hidden onchange={slides.pick} />
 		</div>
 	{/if}
@@ -59,15 +67,28 @@
 	</div>
 	<div class="mp-row">
 		<span>字幕底色</span>
-		<Btn variant="pill" onclick={() => prefs.setTheme(prefs.theme === 'dark' ? 'light' : 'dark')}>{prefs.theme === 'dark' ? '深色' : '亮色'}</Btn>
+		<Btn
+			variant="tool"
+			onclick={() => prefs.setTheme(prefs.theme === 'dark' ? 'light' : 'dark')}
+			aria-label={prefs.theme === 'dark' ? '现在是深色，换成亮色' : '现在是亮色，换成深色'}
+			title={prefs.theme === 'dark' ? '深色（点一下换亮色）' : '亮色（点一下换深色）'}
+		>
+			{#if prefs.theme === 'dark'}
+				<svg viewBox="0 0 16 16" aria-hidden="true" class="ic"><path d="M13.2 9.6A5.5 5.5 0 0 1 6.4 2.8a5.5 5.5 0 1 0 6.8 6.8Z" /></svg>
+			{:else}
+				<svg viewBox="0 0 16 16" aria-hidden="true" class="ic"
+					><circle cx="8" cy="8" r="2.8" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" /></svg
+				>
+			{/if}
+		</Btn>
 	</div>
 	<div class="mp-row">
-		<span>全屏<small>快捷键 F</small></span>
-		<Btn variant="pill" role="switch" aria-checked={full} onclick={ontogglefull}>{full ? '开着' : '关着'}</Btn>
+		<span id="mp-full">全屏<small>快捷键 F</small></span>
+		<Btn variant="switch" aria-checked={full} aria-labelledby="mp-full" onclick={ontogglefull} />
 	</div>
 	<div class="mp-row rail-row">
-		<span>侧栏<small>实时总结和没听懂</small></span>
-		<Btn variant="pill" role="switch" aria-checked={prefs.rail} onclick={() => prefs.toggleRail()}>{prefs.rail ? '开着' : '关着'}</Btn>
+		<span id="mp-rail">侧栏<small>实时总结和没听懂</small></span>
+		<Btn variant="switch" aria-checked={prefs.rail} aria-labelledby="mp-rail" onclick={() => prefs.toggleRail()} />
 	</div>
 </DockPanel>
 
@@ -91,17 +112,40 @@
 		font-size: var(--fs-xs);
 		line-height: 1.5;
 	}
-	/* 「更多」里的换麦克风：按钮缩到一行高，菜单靠右往上开（默认靠左会伸出面板） */
-	.mp-row :global(.mic .soft) {
-		height: 32px;
-		font-size: var(--fs-xs);
-	}
-	.mp-row :global(.mic:has(.soft) .menu) {
+	/* 「更多」里的换麦克风：菜单靠右往上开（默认靠左会伸出面板） */
+	.mp-row :global(.mic .menu) {
 		left: auto;
 		right: 0;
 	}
 	.group {
 		display: flex;
+	}
+	/* 图标钮和开关同宽（44）：图标中心对齐开关中心，右边一列是一条竖线 */
+	.mp-row :global(.tool) {
+		min-width: 44px;
+	}
+	/* 与仓库里其余图标同一套：16 px、描边 1.4（MicMenu / Rail / PipCaptions） */
+	.ic {
+		width: 16px;
+		height: 16px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.4;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.ic.busy {
+		animation: mp-pulse 1.2s var(--ease) infinite alternate;
+	}
+	@keyframes mp-pulse {
+		to {
+			opacity: 0.35;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.ic.busy {
+			animation: none;
+		}
 	}
 	.a {
 		font: 600 var(--fs-m) / 1 var(--cl-font);

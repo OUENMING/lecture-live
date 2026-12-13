@@ -4,19 +4,22 @@
 	//   tool —— 控制条上的透明钮（`wide` 加宽：置顶小窗 / 更多；字号 A−/A+ 不加）
 	//   soft —— 带边框的次要动作（回开课页、横幅里的「知道了」）
 	//   end  —— 实心主动作（下课、横幅里的「下课了」「用本机翻译」）
+	//   switch —— 胶囊开关（「更多」里的说话人 / 全屏 / 侧栏）：圆点左关右开，没有字；
+	//             要 `aria-checked` + `aria-label`（或 aria-labelledby），读屏才知道开的是什么
 	// 只认 class 名、不套 `button` 元素选择器：别的组件（MicMenu 也有 .tool / .soft）不受影响。
 	import type { Snippet } from 'svelte';
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 
 	type Props = HTMLButtonAttributes & {
-		variant: 'pill' | 'tool' | 'soft' | 'end';
-		children: Snippet;
+		variant: 'pill' | 'tool' | 'soft' | 'end' | 'switch';
+		/** 开关没有字，可不给 */
+		children?: Snippet;
 	};
 	let { variant, class: cls, type = 'button', children, ...rest }: Props = $props();
-	const base = { pill: 'pill-btn', tool: 'tool', soft: 'soft', end: 'end' };
+	const base = { pill: 'pill-btn', tool: 'tool', soft: 'soft', end: 'end', switch: 'switch' };
 </script>
 
-<button class={[base[variant], cls]} {type} {...rest}>{@render children()}</button>
+<button class={[base[variant], cls]} {type} role={variant === 'switch' ? 'switch' : undefined} {...rest}>{@render children?.()}</button>
 
 <style>
 	button {
@@ -59,6 +62,51 @@
 	.pill-btn.keep:hover {
 		background: var(--on-glass-2);
 		color: var(--glass-ground);
+	}
+
+	/* 胶囊开关：关 = 浅底圆点靠左；开 = 实心底圆点靠右 */
+	.switch {
+		flex: none;
+		position: relative;
+		width: 44px;
+		height: 26px;
+		padding: 0;
+		border: 1px solid var(--glass-line);
+		border-radius: var(--radius-pill);
+		background: var(--glass-hover);
+		cursor: pointer;
+		transition:
+			background-color var(--fast) var(--ease),
+			border-color var(--fast) var(--ease);
+	}
+	.switch::after {
+		content: '';
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 20px;
+		height: 20px;
+		border-radius: 50%;
+		background: var(--on-glass-2);
+		transition:
+			transform var(--fast) var(--ease),
+			background-color var(--fast) var(--ease);
+	}
+	.switch[aria-checked='true'] {
+		border-color: transparent;
+		background: var(--on-glass);
+	}
+	.switch[aria-checked='true']::after {
+		transform: translateX(18px);
+		background: var(--glass-ground);
+	}
+	.switch:focus-visible {
+		outline: 2px solid var(--on-glass);
+		outline-offset: 2px;
+	}
+	.switch:disabled {
+		cursor: default;
+		opacity: 0.5;
 	}
 
 	.tool {

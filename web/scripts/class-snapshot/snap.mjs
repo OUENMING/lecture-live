@@ -27,7 +27,7 @@ const CASES = [
   { name: 'listening-narrow', url: '/class?state=listening', w: 700 },
   { name: 'demo', url: '/class?demo=1', demo: true },
   { name: 'demo-more', url: '/class?demo=1', demo: true, act: async (p) => { await clickText(p, '更多'); } },
-  { name: 'demo-more-light', url: '/class?demo=1', demo: true, act: async (p) => { await clickText(p, '更多'); await clickText(p, '深色'); } },
+  { name: 'demo-more-light', url: '/class?demo=1', demo: true, act: async (p) => { await clickText(p, '更多'); await p.click('[aria-label^="现在是深色"]'); await new Promise((r) => setTimeout(r, 600)); } },
   { name: 'demo-marks', url: '/class?demo=1', demo: true, act: async (p) => { await clickText(p, '没听懂'); } },
   { name: 'demo-norail', url: '/class?demo=1', demo: true, act: async (p) => { await p.keyboard.press('s'); } },
   { name: 'demo-zh', url: '/class?demo=1', demo: true, act: async (p) => { await clickText(p, '中文'); } },

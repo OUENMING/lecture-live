@@ -76,6 +76,11 @@
 - 发给模型的请求体与桌面同形（含 `thinking:{type:'disabled'}`），改了提示词要重生成 Worker 白名单并过校验：`python3 server/asr-worker/scripts/gen-prompt-allow.py --check`（白名单不一致 = 线上 Worker 拒收）。
 - 界面件：按钮 → `class/Btn`（pill / tool / soft / end / switch）；分段 → `ui/Segmented`（皮肤用 `--seg-*`）；数值 → `ui/tokens.css`；图标 → `DESIGN.md`「图标」两档。
 
+**为课后 AI 中心预留**（`docs/PLAN-ai-hub-20261213.md` §1，动到下面这几处必须照做）
+- 新产出的内容（总结要点、回顾、生成的笔记、检索命中）都要挂 `Ref`，能跳回 `(session_id, seq)` 或 `(doc_id, page, block)`。
+- 搜索只扩展 `library.searchLibrary`，不另写第二套；AI 写操作只能「提议 → 用户确认」。
+- 额度的数据结构用通用钱包 `monthly_ai_fen` / `aim:<月>:<码>`，不起产品专用的名字。
+
 **写法**
 - 只用 runes；逻辑时钟挂音频帧 / WebSocket 消息，不用 `setInterval`。
 - 新状态类放 `lib/<域>/*.svelte.ts`，依赖由构造参数注入；纯规则写成纯函数配测试。页面只接线（D5）。

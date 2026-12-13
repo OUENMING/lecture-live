@@ -632,32 +632,46 @@
 				/>
 				<span class="sep" aria-hidden="true"></span>
 				{#if pipSupported}
-					<Btn variant="tool" class="wide" onclick={() => void pip.toggle()} aria-pressed={!!pip.win} title="置顶小窗（P）">
-						<span><span class="pip-verb">{pip.win ? '收回' : '置顶'}</span>小窗</span>
+					<Btn
+						variant="tool"
+						class="wide ico"
+						onclick={() => void pip.toggle()}
+						aria-pressed={!!pip.win}
+						aria-label={pip.win ? '收回小窗' : '置顶小窗'}
+						title={pip.win ? '收回小窗（P）' : '置顶小窗：切到别的窗口也看得到字幕（P）'}
+					>
+						<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><rect class="fill" x="8" y="8" width="4.5" height="3.5" rx="0.8" /></svg>
 					</Btn>
 				{/if}
 				<Btn
 					variant="tool"
-					class="wide"
+					class="wide ico"
 					onclick={() => {
 						more = !more;
 						duties.open = false;
 					}}
 					aria-expanded={more}
 					aria-controls="more-panel"
+					aria-label="更多"
+					title="更多：麦克风、说话人、课件、字号、底色"
 				>
-					<span>更多</span>
+					<svg viewBox="0 0 16 16" aria-hidden="true"><circle class="fill" cx="3.5" cy="8" r="1.4" /><circle class="fill" cx="8" cy="8" r="1.4" /><circle class="fill" cx="12.5" cy="8" r="1.4" /></svg>
 				</Btn>
 				{#if phase === 'live'}
 					<Btn
 						variant="tool"
-						class="wide"
+						class={['wide', 'ico', 'pause', { busy: pauseBusy }]}
 						onclick={() => void togglePause()}
 						disabled={!sess || pauseBusy || ending || (sess.status !== 'listening' && sess.status !== 'silent' && sess.status !== 'paused')}
 						aria-pressed={paused}
+						aria-label={pauseBusy ? (paused ? '正在暂停' : '正在继续') : paused ? '继续' : '暂停'}
 						title={paused ? '继续上课：重新开麦克风，字幕接着往下' : '暂停：先关麦克风、停止识别，不计时不计费；再点继续'}
 					>
-						<span>{pauseBusy ? (paused ? '正在暂停…' : '正在继续…') : paused ? '继续' : '暂停'}</span>
+						{#if paused}
+							<svg viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M5 3.6v8.8c0 .5.5.8.9.5l6.6-4.4a.6.6 0 0 0 0-1L5.9 3.1c-.4-.3-.9 0-.9.5Z" /></svg>
+						{:else}
+							<svg viewBox="0 0 16 16" aria-hidden="true"><rect class="fill" x="4.2" y="3" width="2.6" height="10" rx="1" /><rect class="fill" x="9.2" y="3" width="2.6" height="10" rx="1" /></svg>
+						{/if}
 					</Btn>
 				{/if}
 				<Btn variant="end" onclick={() => void endClass()}>
@@ -1061,6 +1075,36 @@
 			display: none;
 		}
 	}
+	/* 控制条上的图标钮（小窗 / 更多 / 暂停）：方形 42，图标 20 px（描边 1.2 → 屏上约 1.5 px，和旁边 14 px 字的笔画一样粗） */
+	.dock :global(.ico) {
+		width: 42px;
+		padding: 0;
+	}
+	.dock :global(.ico svg) {
+		width: 20px;
+		height: 20px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.2;
+		stroke-linejoin: round;
+	}
+	.dock :global(.ico svg .fill) {
+		fill: currentColor;
+		stroke: none;
+	}
+	.dock :global(.ico.busy svg) {
+		animation: dock-pulse 0.9s var(--ease) infinite alternate;
+	}
+	@keyframes dock-pulse {
+		to {
+			opacity: 0.35;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.dock :global(.ico.busy svg) {
+			animation: none;
+		}
+	}
 	/* 窄窗口（和课件并排时）：控制条铺满底部，计时和分隔线让位 */
 	@media (max-width: 620px) {
 		.dock-wrap {
@@ -1079,7 +1123,6 @@
 	}
 	/* 375 宽的窄窗口：「下课」不能被挤出去 —— 动词先让位（「小窗」照样认得出），按钮再收紧一点 */
 	@media (max-width: 440px) {
-		.pip-verb,
 		.meter .status {
 			display: none; /* 状态字让位：电平条照样变色，出错时正文区那段大字已经说清楚了 */
 		}

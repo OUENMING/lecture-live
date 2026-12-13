@@ -38,7 +38,7 @@ await page.goto(`${base}/class?course=E2E-PAUSE`, { waitUntil: 'domcontentloaded
 const snap = () => page.evaluate(() => {
 	const s = globalThis.__clLive?.session;
 	const tracks = globalThis.__clLive?.audio?.stream?.getAudioTracks?.() ?? [];
-	return { status: s?.status, paused: s?.paused, rows: s?.rows?.length ?? 0, lastT: s?.rows?.at(-1)?.t ?? null, lastEn: (s?.rows?.at(-1)?.en ?? '').slice(0, 50), draft: (s?.draftEn ?? '').slice(0, 30), mic: tracks.map((t) => t.readyState).join(','), clock: document.querySelector('.clock')?.textContent, btn: document.querySelector('button.pause')?.textContent?.trim(), ws: (window.__ws || []).map((w) => ({ ...w, binAt: undefined, afterFz: w.afterFz })) };
+	return { status: s?.status, paused: s?.paused, rows: s?.rows?.length ?? 0, lastT: s?.rows?.at(-1)?.t ?? null, lastEn: (s?.rows?.at(-1)?.en ?? '').slice(0, 50), draft: (s?.draftEn ?? '').slice(0, 30), mic: tracks.map((t) => t.readyState).join(','), clock: document.querySelector('.clock')?.textContent, btn: document.querySelector('button.pause')?.getAttribute('aria-label'), ws: (window.__ws || []).map((w) => ({ ...w, binAt: undefined, afterFz: w.afterFz })) };
 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (tag, s) => console.log(tag, JSON.stringify({ ...s, ws: s.ws.map((w) => `${w.url.slice(6, 20)} open=${!!w.opened} closed=${w.closed?.code ?? '-'} call=${w.closeCall ?? '-'} bin=${w.bin} fz=${w.finalize} fin=${w.fin}`) }));

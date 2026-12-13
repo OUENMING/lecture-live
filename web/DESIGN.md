@@ -22,7 +22,7 @@
 
 ## 字
 
-- 字体只有 `--cl-font` 一个栈：拉丁字母走 **Allo**（OFL，仓库里是 66 KB 的拉丁子集 `static/fonts/allo/`：圆度 50、光学尺寸锁 Text、字重 400–700；Owen 2026-12-13 定），中文 Mac 走苹方，没有苹方的电脑才下 Noto Sans SC 切片。Allo 的 `unicode-range` 不含中文常用的 — ‘’ “” …，这些仍走中文字体。不再引入别的网页字体，不用等宽字；数字对齐用 `font-variant-numeric: tabular-nums`（`.num`）。
+- 字体只有 `--cl-font` 一个栈：拉丁字母走 **Allo**（OFL，仓库里是 66 KB 的拉丁子集 `static/fonts/allo/v1/`，换字体文件就升版本目录 v2（线上缓存一年、不会自己更新）：圆度 50、光学尺寸锁 Text、字重 400–700；Owen 2026-12-13 定），中文 Mac 走苹方，没有苹方的电脑才下 Noto Sans SC 切片。Allo 的 `unicode-range` 不含中文常用的 — ‘’ “” …，这些仍走中文字体。不再引入别的网页字体，不用等宽字；数字对齐用 `font-variant-numeric: tabular-nums`（`.num`）。
 - **课后笔记例外**：笔记 iframe 和下载的单文件笔记（`portableNote`）要能离线看，不带字体文件，走 `--cl-font-system`（系统字）。
 - 字幕英文行另开 `ss02`（I / l / 1 / 0 可区分）、关 `clig`（ASR 原文的 -> 不变箭头），只用一个字重。理由：`docs/RESEARCH-caption-attention-20261213.md` §9。
 - 字号只用 tokens 里的档。层级靠字号和字色，字重只用 400 / 500 / 700。

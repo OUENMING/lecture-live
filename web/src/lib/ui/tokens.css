@@ -98,7 +98,7 @@
    不然中文段落里的弯引号、省略号、破折号会变成窄的拉丁字形 */
 @font-face {
 	font-family: 'Allo';
-	src: url('/fonts/allo/allo-latin.woff2') format('woff2');
+	src: url('/fonts/allo/v1/allo-latin.woff2') format('woff2');
 	font-weight: 400 700;
 	font-style: normal;
 	font-display: swap;

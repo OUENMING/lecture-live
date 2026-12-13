@@ -118,6 +118,7 @@ import { UPSTREAMS, defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from
 import { adminTail } from "./admin-tail.js";
 import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, coursePoolRoute, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
+import { docRoute } from "./doc-routes.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
 import { RECAP_KINDS, attachSessionTitles, matchRecapPath, webRecapRoute } from "./web-recap.js";
 import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, webLinesGetRoute, withTimeout } from "./runner-routes.js";
@@ -1428,6 +1429,8 @@ async function route(request, env, ctx, ev, path, t0) {
   if (path === "/v1/web/" || path.startsWith("/v1/web/")) return webRoute(request, env, ctx, ev, path);
   // runner 接口（W22，契约 CONTRACT-runner-20261120.md §3）：只认 RUNNER_TOKEN，不吃通行码、不进 passGate。
   if (path.startsWith("/v1/runner/")) return runnerRoute(request, env, path);
+  // BLDdoc 服务接口（2026-12-13）：只认 DOC_SERVICE_TOKEN，不吃通行码头、不进 passGate。见 doc-routes.js。
+  if (path.startsWith("/v1/doc/")) return docRoute(request, env, path);
   if (request.method !== "POST"
       || !(path === "/v1/transcribe" || path === "/v1/chat/completions" || path === "/v1/jev"
            || path === "/v1/soniox/key")) {

@@ -9,7 +9,7 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: "./wrangler.toml" },
       // 测试专用的假管理令牌；线上的是 wrangler secret，不在这里
-      miniflare: { bindings: { ADMIN_TOKEN: "test-admin-token" } },
+      miniflare: { bindings: { ADMIN_TOKEN: "test-admin-token", DOC_SERVICE_TOKEN: "test-doc-service-token" } },
     }),
   ],
   test: { include: ["test-workerd/**/*.spec.js"] },

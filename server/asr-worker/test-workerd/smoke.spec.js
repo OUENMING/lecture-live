@@ -52,4 +52,20 @@ describe("asr-worker 在 workerd 里", () => {
     expect((await web(code, "/v1/web/sessions", { method: "GET", headers: { origin: "https://evil.example" } })).status).toBe(403);
     expect((await call("/v1/web/sessions")).status).toBe(401);
   });
+
+  it("BLDdoc：AI 钱包查 / 记账走真 Passes DO 存储，遥测落真 R2", async () => {
+    const doc = (path, body) =>
+      call(path, { method: "POST", headers: { authorization: "Bearer test-doc-service-token", "content-type": "application/json" }, body: JSON.stringify(body) });
+    const { code } = await (await admin("/v1/admin/add", { name: "docsmoke" })).json();
+    expect((await doc("/v1/doc/check", { code })).status).toBe(200);
+    expect(await (await doc("/v1/doc/check", { code })).json()).toEqual({ ok: true, name: "docsmoke", fen_left: 1000, month_fen: 1000 });
+    expect(await (await doc("/v1/doc/usage", { code, fen: 7, pages: 2 })).json()).toEqual({ ok: true, fen_left: 993 });
+    const row = (await (await admin("/v1/admin/list", {})).json()).codes.find((c) => c.code === code);
+    expect(row.ai_used_fen).toBe(7);
+    expect(row.ai_by.doc.pages).toBe(2);
+    const t = await doc("/v1/doc/telemetry", { name: "docsmoke", session_id: "doc-20261213-120000-abcdef", events: [{ t: 1, type: "doc_open" }] });
+    expect(t.status).toBe(204);
+    const r = await call("/v1/doc/check", { method: "POST", headers: { authorization: `Bearer ${code}` }, body: JSON.stringify({ code }) });
+    expect(r.status).toBe(401);
+  });
 });

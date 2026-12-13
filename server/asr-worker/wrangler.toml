@@ -28,6 +28,10 @@
 #   CHAT_ROUTES                           # 可选：不带 DO 表时的上游路由（`chapter=deepseek,note=cc,*=deepseek`）。
 #                                         #   **只在没写 DO 表时才看得出**：`cl_admin.py route …` 写进 DO 的那张表优先级更高。
 #   ROUTE_OVERRIDE_PASSES（可选，默认 "test1"）：哪些码名能用 X-ClassLive-Route 单请求指定上游（A/B 用；逗号分隔）
+#   wrangler secret put DOC_SERVICE_TOKEN # BLDdoc 服务器调 /v1/doc/{check,usage,telemetry} 用（2026-12-13，src/doc-routes.js）。
+#                                         #   新生成、≥16 字符，同一个值写进 VPS 的 /etc/blddoc/blddoc.env。**不配 = 三条路由全 401**（fail-closed）。
+#   AI_DEFAULT_FEN（可选，普通变量，默认 "1000" = ¥10）：AI 钱包每码每月默认多少分；单码用 `cl_admin.py limit <名> --ai-yuan` 覆盖。
+#                                         #   没有「不限」：配错 / 写 none 一律回 1000（passes-core.aiDefaultFen）。
 #   wrangler deploy
 #
 # 实时转写的会话上限默认 3 h。要改就加一段 [vars]（可选，不写就用默认）：

@@ -13,7 +13,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, copyFileSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, copyFileSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,10 @@ const T0 = Date.UTC(2026, 10, 17, 9);
 
 // ---- prompt_core 真源（只读，不复制）----
 // 默认路径是 worktree 的兄弟目录；`PROMPT_CORE` 可指别处。文件不在 -> 整组 skip（不假装通过）。
-const CORE = process.env.PROMPT_CORE || "/Users/owen/lecture-live-prompt/prompt_core.py";
+// 作者本机的桌面工作区不在（CI）就用网页打包的那份拷贝（与真源逐字节相同由 web/scripts/sync-core.py --check 钉着）。
+const AUTHOR_CORE = "/Users/owen/lecture-live-prompt/prompt_core.py";
+const WEB_CORE = join(HERE, "..", "..", "web", "static", "core-py", "prompt_core.py");
+const CORE = process.env.PROMPT_CORE || (existsSync(AUTHOR_CORE) ? AUTHOR_CORE : WEB_CORE);
 const GEN = join(HERE, "scripts", "gen-prompt-allow.py");
 // prep.py 切片（网页版跑的那份）；`PREP_CORE` 可指别处（指桌面 prep.py 也能跑，但要它同目录有 extract.py）。
 const PREP_CORE = process.env.PREP_CORE || join(HERE, "..", "..", "web", "static", "core-py", "prep.py");

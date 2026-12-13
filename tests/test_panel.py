@@ -752,10 +752,20 @@ def main() -> int:
 
     iso = pathlib.Path(_tf.mkdtemp(prefix="cl-test-del-"))
     real = HERE / "glossary" / "ECON10740.txt"
-    real_before = real.read_bytes()
+    # 干净检出（CI / 新 worktree）没有 `glossary/`（个人数据，.gitignore 着）：隔离副本改用一份合成词表，
+    # 「真 glossary 没被碰」那几条照判 —— 不存在就一直不存在（`_real()` = b""），一样能抓到误写。
+    had_real = real.exists()
+    _real = lambda: real.read_bytes() if real.exists() else b""  # noqa: E731
+    real_before = _real()
     try:
         (iso / "courses").mkdir()
-        _sh.copytree(HERE / "glossary", iso / "glossary")
+        if (HERE / "glossary").is_dir():
+            _sh.copytree(HERE / "glossary", iso / "glossary")
+        else:
+            (iso / "glossary").mkdir()
+        if not (iso / "glossary" / "ECON10740.txt").exists():
+            (iso / "glossary" / "ECON10740.txt").write_text(
+                "# 合成词表（测试用）\nmarginal cost\nelasticity\n", encoding="utf-8")
         (iso / "glossary.txt").write_text("", encoding="utf-8")
         gpath = iso / "glossary" / "ECON10740.txt"
         before = gpath.read_text(encoding="utf-8")
@@ -817,7 +827,7 @@ def main() -> int:
             #     因为「撤销」已经把它逐字放回去了（末尾再比当然相同）。
             #     → **判据要在事情发生的那一刻成立，不是等一切回滚之后再判。**
             check("⚠️ 点「删」的那一刻真 glossary 就没被碰（隔离是真的）",
-                  real.read_bytes() == real_before)
+                  _real() == real_before)
 
             # ⭐⭐ **重建必须是推迟的。** 作者 2026-09-26 报「删到最后一个会卡顿 →
             #     删/撤销都点不动 → 第二次又正常」：在按钮 action 里同步拆掉
@@ -852,7 +862,7 @@ def main() -> int:
                 check("⭐⭐ 点「撤销」-> 副本**逐字回到原样**",
                       gpath.read_text(encoding="utf-8") == before)
         check("⚠️ 真 glossary 逐字节未变（隔离真的成立）",
-              real.read_bytes() == real_before)
+              _real() == real_before)
 
         # ⚠️⚠️ `setTarget_` 是**弱引用** —— target 一被 GC，`target()` 变 None，
         #     症状是「点了完全没反应，也不报错」（2026-09-26 作者实测「关闭无反应」）。
@@ -920,7 +930,12 @@ def main() -> int:
                     _stack.extend(v.subviews())
                 except Exception:                                 # noqa: BLE001
                     pass
-            check("有卡片可以落", len(_cards) > 0, f"{len(_cards)} 张")
+            # 生产那支读安装目录旁的 glossary/：干净检出（CI / 新 worktree）没有它 → 没有卡片可落，
+            # 这一组只能跳过（作者本机的主仓库照跑）。这里只读，不替它造课。
+            if not _cards and not any((HERE / "glossary").glob("*.txt")):
+                print("  ⚪ 跳过：没有 glossary/（干净检出），生产那支没有课可落卡")
+            else:
+                check("有卡片可以落", len(_cards) > 0, f"{len(_cards)} 张")
             if _cards:
                 _fake = ["/tmp/（桩不会读它）不存在的文件.pdf"]
                 check("⭐ 落点返回 True（没在 busy 之前抛异常）",
@@ -950,13 +965,15 @@ def main() -> int:
         #    （上面那几条 `real_before` 断言正是为这种情况写的，但它们**不会修**）。
         #    这里做逐字节兜底还原：没变就什么都不做。
         try:
-            if real.exists() and real.read_bytes() != real_before:
+            if had_real and real.exists() and real.read_bytes() != real_before:
                 real.write_bytes(real_before)
                 print("  ⚠️ 真 glossary 被动过 —— 已按内存备份**逐字节还原**"
                       "（说明隔离失效了，去查 `glossary_of`）")
         except OSError as e:
             print(f"  ❗ 真 glossary 被改过，而还原失败：{e}")
             print(f"     ⚠️ 备份只有内存这一份（{len(real_before)} 字节），别关这个终端")
+        if not had_real and real.exists():
+            print("  ❗ 本来没有的真 glossary 被建出来了（隔离失效，去查 `glossary_of`；没删，留给人看）")
         _sh.rmtree(iso, ignore_errors=True)
 
     print("\n--- ⑧ 开/关不许漏面板（闭包成环）---")

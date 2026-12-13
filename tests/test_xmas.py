@@ -60,8 +60,12 @@ def main() -> int:
     page = xmas.HERE / "page"
     check("player.py 在", (xmas.HERE / "player.py").is_file())
     check("page/index.html 在", (page / "index.html").is_file())
-    check("五张猫图都在", all((page / "assets" / f"cat_{k}.png").is_file()
-                            for k in ("body", "tail", "ear", "lidL", "lidR")))
+    # 猫图不进 git（作者本机 .git/info/exclude 排除了 assets/）：干净检出里没有这个目录就跳过，有目录就要五张齐
+    if (page / "assets").is_dir():
+        check("五张猫图都在", all((page / "assets" / f"cat_{k}.png").is_file()
+                                for k in ("body", "tail", "ear", "lidL", "lidR")))
+    else:
+        print("  ⚪ 跳过：page/assets/ 不在（猫图不进仓库）")
     html = (page / "index.html").read_text(encoding="utf-8")
     check("页面会通知软件 start / fadeout / end",
           all(f'notify("{m}")' in html for m in ("start", "fadeout", "end")))

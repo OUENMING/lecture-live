@@ -396,6 +396,10 @@ def render_slice(src: str, sl: Slice) -> str:
 # ── 比较 / 同步
 
 
+#: 这一轮因为临时来源不在本机而没比的文件（`--check` 的输出里列出来）
+SKIPPED: list[str] = []
+
+
 def source_of(desktop: Path, name: str) -> Path:
     """一个整文件拷贝的来源仓库：`TEMPORARY_FROM` 有就按它，否则就是 `--desktop`。"""
     tmp = TEMPORARY_FROM.get(name)
@@ -407,6 +411,11 @@ def compare_whole_files(desktop: Path, core: Path) -> list[Drift]:
     out: list[Drift] = []
     for name in WHOLE_FILES:
         a, b = source_of(desktop, name) / name, core / name
+        if name in TEMPORARY_FROM and not a.parent.is_dir():
+            # 临时来源是作者本机的另一个工作区（还没进仓库）：CI / 别的机器上没有，只能不比，
+            # 在输出里说出来（不是「一致」）。真源进了仓库就删 TEMPORARY_FROM 那一行。
+            SKIPPED.append(f"{name}（来源 {a.parent} 不在本机）")
+            continue
         if not a.exists():
             out.append(Drift(name, "桌面仓库里没有这个文件"))
             continue
@@ -510,7 +519,8 @@ def main(argv: list[str] | None = None) -> int:
     bad_slices = {d.where for d in slice_drift}
 
     print(
-        f"整文件拷贝 {len(WHOLE_FILES) - len({d.where for d in drift})}/{len(WHOLE_FILES)} 一致；"
+        f"整文件拷贝 {len(WHOLE_FILES) - len({d.where for d in drift}) - len(SKIPPED)}/{len(WHOLE_FILES)} 一致"
+        + (f"（没比：{'、'.join(SKIPPED)}）" if SKIPPED else "") + "；"
         + "；".join(f"{sl.web}（{len(sl.names)} 个名字）{'一致' if sl.web not in bad_slices else '不一致'}"
                    for sl in SLICES)
         + f"。桌面：{desktop}"

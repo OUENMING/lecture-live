@@ -1,0 +1,24 @@
+# gitleaks 已核过的历史命中（2026-12-12，gitleaks 8.30.1 扫全部 1168 个提交，11 条，全是测试假值或误报）。
+# 一行一条指纹；新命中不要往这里加，先确认是不是真密钥（真的要先作废那把 key）。
+# 测试里的假 token（ghp_SECRET123）
+e01865e4101aee7c0bd194a95c6cf8ea92de6b28:tests/test_update.py:generic-api-key:2202
+# Chromium 开关名，误报
+94b6eeb59825cbe574e08768a63067daa1f9c3f5:docs/RESEARCH-web-cloud-20261114.md:sourcegraph-access-token:61
+# 测试里的假 key
+f3ba1ac1057bf52470aaf33fc6a68251d4567e63:tests/test_client_events.py:generic-api-key:30
+# 测试里的假 key（验打码）
+810d9c41dcf665bdf8473633a7f4c2ed49365632:tests/test_diag_upload.py:generic-api-key:47
+# 模型名 whisper-large-v3，误报
+103a71eed30d9299b18322a42bb8ecf4644b6084:tests/test_cl_admin_ui.py:generic-api-key:521
+# 模型名 whisper-large-v3，误报
+103a71eed30d9299b18322a42bb8ecf4644b6084:tests/test_cl_admin_ui.py:generic-api-key:522
+# 模型名 whisper-large-v3，误报
+103a71eed30d9299b18322a42bb8ecf4644b6084:tests/test_cl_admin_ui.py:generic-api-key:523
+# 假通行码（尾段 0123456789abcdef）
+c0a0ac91674ee63abe3b6d4a144bd4802dc2002b:tests/test_keypoints.py:generic-api-key:369
+# 公开令牌，文件头写明不是密钥
+a7a2691e2d637cd61fda10f4f0f31869c23f4071:asr_endpoint.py:generic-api-key:19
+# 模型文件 sha256，误报
+07f7386905ccee8212023db3fb77089e62b0fd09:fetch_model.py:generic-api-key:57
+# 模型文件 sha256，误报
+07f7386905ccee8212023db3fb77089e62b0fd09:fetch_model.py:generic-api-key:61

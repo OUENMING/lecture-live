@@ -785,7 +785,9 @@ def main() -> int:
         _t20.note_view(5, 2, 800.0)
         time.sleep(0.15)
         _t20.on_vis(False)                          # 不可见 → 收口（不记进任何档位）
-        time.sleep(0.15)
+        # 不可见段睡得比可见段（0.15 s）长得多：算进去就是 ≥ 0.75 s，没算进去 ≈ 0.15 s；
+        # 判据线放在中间（0.45），慢机器 sleep 超时几百毫秒也分得开（CI 虚拟机 12-12 在 0.22 那条线上抖红过）
+        time.sleep(0.6)
         _rep20 = json.loads(pathlib.Path(_t20.finish(bundle=False)).read_text(encoding="utf-8"))
         _v = _rep20["blocks"]["ui"]["view"]
         check("⭐⭐ 各档行数都记了秒数（4 行档 ≈ 0.06 s）",
@@ -796,7 +798,7 @@ def main() -> int:
         check("⭐⭐ 面板宽 p50 = median(720, 800) = 760（两次采样都在）",
               _v["width_p50"] == 760.0 and _v["samples"] == 2, str(_v))
         check("⭐⭐ 不可见那一段**没有**算进任何档位（收口之后不再累加）",
-              _v["rows_s"]["5"] < 0.22, str(_v["rows_s"]))
+              _v["rows_s"]["5"] < 0.45, str(_v["rows_s"]))
     finally:
         shutil.rmtree(_d10, ignore_errors=True)
 

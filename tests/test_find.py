@@ -169,7 +169,8 @@ def main() -> int:
         print("\n--- ⑨ 真语料：耗时（只读）---")
         real = HERE / "sessions"
         if not real.is_dir():
-            check("真语料耗时", False, "sessions/ 不在")
+            # 干净检出（CI / 新 worktree）没有 sessions/（个人数据）：缺样本就跳过这一条，不算红
+            print("  ⚪ 跳过：sessions/ 不在（没有真语料可量）")
         else:
             t = time.perf_counter()
             rr = find.search("demand", roots=[(real, "session")], limit=20)

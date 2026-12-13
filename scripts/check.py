@@ -41,6 +41,12 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PY = ROOT / "ClassLive.app/Contents/MacOS/python"
 PY = PY if PY.exists() else pathlib.Path(sys.executable)
 SKIP_RC = 77
+#: 单个测试文件的超时。CI 的 macOS 虚拟机只有 3 核、比作者的 M1 Pro 慢得多（test_entry_panel 12-12 在 CI 上
+#: 300 s 超时，同一提交上一轮在 CI 是过的），CI 里放宽一倍。
+PER_TEST_TIMEOUT_S = 600 if os.environ.get("CI") == "true" else 300
+#: 并行跑几个测试文件。CI 只开 2 个：3 核虚拟机上并行一满，十几条量「醒得够不够快」的毫秒级判据
+#: 每轮随机抖红一条（12-12 三轮红在三个不同文件：test_testmode / test_entry_panel / test_pump_idle）。
+WORKERS = 2 if os.environ.get("CI") == "true" else min(8, os.cpu_count() or 4)
 RUFF = "ruff@0.17.0"   # 钉版本：新版加规则会让同一份代码突然变红
 PYRIGHT = "pyright@1.1.414"
 PYRIGHT_RULES = {"reportUndefinedVariable", "reportCallIssue"}
@@ -52,6 +58,17 @@ SLOW_FOR = {
     "test_live_summary.py": ["live_summary.py", "chapter.py", "main.py"],
     "test_wrapup.py": ["wrapup.py", "polish.py", "obsidian_writer.py", "note_render.py", "keypoints.py", "main.py"],
     "test_fetch_model.py": ["fetch_model.py", "models.py"],
+}
+
+# 只在作者本机算数的：量的是**真机渲染**（字体度量、CoreAnimation 动画、能耗计数）。GitHub 的 macOS
+# 虚拟机字体 / 动画 / 能耗计数都和真机不同（12-12 第一次 CI 跑红在这里，本机全绿），所以 CI（环境变量
+# `CI=true`）里跳过、列出来；本机照跑。test_audit_regressions 里量字宽的那一条同理，在文件里自己跳。
+CI_LOCAL_ONLY = {
+    "test_duty_card_ui.py": "量输入框文字与胶囊左缘（字体度量）",
+    "test_ear_dot.py": "量呼吸点亮灭时长（动画时钟）",
+    "test_energy.py": "读进程能耗计数（虚拟机恒 0）",
+    "test_motion_cds.py": "按下 / 进行态动画挂层（CoreAnimation）",
+    "test_text_stability.py": "淡换动画的起跑时刻（CoreAnimation）",
 }
 
 # 要人去跑的：花钱 / 要真跑一节 / 要人手 / 本身会翻转。只列出来，不自动跑。
@@ -221,7 +238,7 @@ def run_test(path: pathlib.Path, home: pathlib.Path) -> tuple:
                 p.kill()
                 out, _ = p.communicate()
                 rc = f"内存超限（{gb:.1f} GB > {TEST_MAX_GB} GB，已杀）"
-            elif time.monotonic() - t > 300:
+            elif time.monotonic() - t > PER_TEST_TIMEOUT_S:
                 p.kill()
                 out, _ = p.communicate()
                 rc = "超时"
@@ -328,6 +345,10 @@ def main() -> int:
     changed = changed_files(a.changed) if a.changed else set()
     slow = {n for n, pats in SLOW_FOR.items() if a.all or _hit(changed, pats)}
     tests = [t for t in tests if t.name not in SLOW_FOR or t.name in slow]
+    ci_skipped = []
+    if os.environ.get("CI") == "true":
+        ci_skipped = [t.name for t in tests if t.name in CI_LOCAL_ONLY]
+        tests = [t for t in tests if t.name not in CI_LOCAL_ONLY]
 
     # ⚠️⚠️ **`--update-pyright-baseline` 会故意重写一个 tracked 文件**
     #    （`scripts/pyright_baseline.json`），而下面的写端快照含 `git status --porcelain`
@@ -339,7 +360,7 @@ def main() -> int:
     before = snapshot()
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="cl_check_home_") as home, \
-            ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as ex:
+            ThreadPoolExecutor(max_workers=WORKERS) as ex:
         # 只读样本：`test_extract` 读真课件 `~/UCD`（写全在 tempfile）。隔离 HOME 里给它一个软链，
         # 不然它在这里永远「缺样本跳过」，等于没跑。
         if (ucd := pathlib.Path.home() / "UCD").is_dir():
@@ -361,6 +382,8 @@ def main() -> int:
             tail = "\n".join(out.strip().splitlines()[-8:])
             print(f"  {mark} {name}  rc={rc}  {dt:.1f}s\n" + "\n".join("      " + ln for ln in tail.splitlines()))
     print(f"  ✅ 其余 {sum(r[1] == 0 for r in results)} 个通过")
+    for n in ci_skipped:
+        print(f"  ⚪ {n}  CI 里不跑（{CI_LOCAL_ONLY[n]}，只在真机算数）")
 
     for label, (st, msg) in (("ruff", ruff), ("pyright（两条规则）", pyright)):
         mark = {"ok": "✅", "skip": "⚪", "fail": "❌"}[st]

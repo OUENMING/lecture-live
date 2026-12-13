@@ -56,9 +56,12 @@ async function telemetry(request, env, name) {
   if (!Array.isArray(body?.events)) return json({ error: "bad_body", detail: "events" }, 400);
   if (body.events.length > EVENTS_MAX) return json({ error: "too_large", detail: "events" }, 413);
 
+  // BLDdoc 的浏览器也走这条（同源 class.bldcam.page/doc/，通行码鉴权同网页）：带 app:"blddoc"、会话号 doc- 前缀。
+  // 只认这一个值，别的一律不写 app（网页老数据形状不变）。
   await writeTelemetry(env, {
     name, session_id: body?.session_id, events: body.events,
     country: request.cf?.country, colo: request.cf?.colo,
+    app: body?.app === "blddoc" ? "blddoc" : undefined,
   });
   return done();
 }

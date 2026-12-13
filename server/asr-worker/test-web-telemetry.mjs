@@ -115,6 +115,22 @@ function streamOf(bytes) {
 const KEY_TELEMETRY = /^telemetry\/\d{4}-\d{2}-\d{2}\/amy\/(s_[0-9a-f]{12}|nosession)\/\d{13}-[0-9a-f]{4}\.ndjson$/;
 
 // ---------- 1. 正常路径 ----------
+test("T1b BLDdoc 浏览器走同一条：doc- 会话号进键、行里带 app:blddoc；别的 app 值不写", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const sid = "doc-20261213-201500-a1b2c3";
+  assert.equal((await h.send(h.telemetry(code, { session_id: sid, app: "blddoc", events: [{ t: "page_view", page: 3 }] }))).status, 204);
+  assert.equal((await h.send(h.telemetry(code, { session_id: SID, app: "evil", events: [{ t: "x" }] }))).status, 204);
+  const rows = [];
+  for (const [k, v] of h.r2.map) rows.push([k, JSON.parse((await v.body.text()).trim())]);
+  const doc = rows.find(([k]) => k.includes(`/${sid}/`));
+  assert.ok(doc, "doc- 会话号进键");
+  assert.equal(doc[1].app, "blddoc");
+  assert.equal(doc[1].page, 3);
+  const web = rows.find(([k]) => k.includes(`/${SID}/`));
+  assert.equal("app" in web[1], false, "网页老形状不变");
+});
+
 test("T1 遥测：204 + 键形状 + 每行都带服务端字段（含 cf 的 country/colo）", async () => {
   const h = harness();
   const code = await h.addCode();

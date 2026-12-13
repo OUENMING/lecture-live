@@ -8,11 +8,12 @@
 //   3. usage 只加不减、取整、记进 aim:<月>:<码>.by.doc；fen_left 是整个钱包（含别的产品）剩多少
 //   4. 吊销 / 过期 / 不认识的码：check 拒；跨月重新算
 //   5. limit 写 monthly_ai_fen（整数 / null=跟随默认），拒「不限」和小数；list 带本月用量；delete 连 aim: 一起删
+//   7. 按天的闸（aid:）：当天上限随月剩与剩余天数实时算；fen_left = min(月, 日)；limit 标谁先卡住
 //   6. telemetry：写 R2 同网页的键形状，行里带 app:"blddoc"、name 是码名；开关 off 不写
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "./src/handler.js";
-import { PassCore, aiDefaultFen } from "./src/passes-core.js";
+import { PassCore, aiDayCap, aiDayFactor, aiDefaultFen } from "./src/passes-core.js";
 
 const TOKEN = "doc-service-token-0123456789";
 const T0 = Date.UTC(2026, 11, 13, 12);
@@ -22,7 +23,10 @@ function memStorage() {
   return {
     m,
     get: async (k) => (m.has(k) ? structuredClone(m.get(k)) : undefined),
-    put: async (k, v) => { m.set(k, structuredClone(v)); },
+    put: async (k, v) => {                     // DO 的两种写法：put(k, v) 和 put({k: v, …})
+      if (typeof k === "object") for (const [kk, vv] of Object.entries(k)) m.set(kk, structuredClone(vv));
+      else m.set(k, structuredClone(v));
+    },
     delete: async (k) => { for (const kk of [].concat(k)) m.delete(kk); },
     list: async ({ prefix = "" } = {}) => new Map([...m].filter(([k]) => k.startsWith(prefix)).sort()),
   };
@@ -35,7 +39,8 @@ function memR2() {
 function harness(envExtra = {}) {
   let now = T0;
   const storage = memStorage();
-  const env = { DOC_SERVICE_TOKEN: TOKEN, WEB_DATA: memR2(), ...envExtra };
+  // 月度那几条用例不想被「按天」卡住：默认把日系数放大（按天的闸单独一条用例，用真默认值）
+  const env = { DOC_SERVICE_TOKEN: TOKEN, WEB_DATA: memR2(), AI_DAY_FACTOR: "40", ...envExtra };
   const core = new PassCore(storage, () => now, env);
   env.PASSES = { idFromName: (n) => n, get: () => ({ fetch: async (u, init) => core.handle(new Request(u, init)) }) };
   const call = async (path, body, auth = `Bearer ${TOKEN}`) => {
@@ -68,7 +73,8 @@ test("老码没有 monthly_ai_fen：回默认 1000，不是不限；env 可改�
   const rec = h.storage.m.get(`code:${code}`);
   assert.equal("monthly_ai_fen" in rec, false);   // 新发的码也不写这格 = 跟随默认
   const r = await h.call("/v1/doc/check", { code });
-  assert.deepEqual(r.body, { ok: true, name: "old", fen_left: 1000, month_fen: 1000 });
+  assert.deepEqual(r.body, { ok: true, name: "old", fen_left: 1000, limit: "month", month_fen: 1000, used_fen: 0,
+                             day_fen: 2105, day_used_fen: 0 });   // 40 × 1000 ÷ 19 天（12-13 到月底含当天）
   const h2 = harness({ AI_DEFAULT_FEN: "500" });
   const { code: c2 } = await h2.admin("/admin/add", { name: "x" });
   assert.equal((await h2.call("/v1/doc/check", { code: c2 })).body.month_fen, 500);
@@ -79,7 +85,7 @@ test("usage 只加不减、按产品分格、fen_left 是整个钱包", async ()
   const h = harness();
   const { code } = await h.admin("/admin/add", { name: "bob" });
   let r = await h.call("/v1/doc/usage", { code, fen: 12, pages: 3, ocr_pages: 1, refine_pages: 2, tokens_in: 900, tokens_out: 1100 });
-  assert.deepEqual(r.body, { ok: true, fen_left: 988 });
+  assert.deepEqual(r.body, { ok: true, fen_left: 988, limit: "month" });
   r = await h.call("/v1/doc/usage", { code, fen: -50, pages: 2.7, tokens_in: "x", product: "ask", evil: 9 });
   assert.equal(r.body.fen_left, 988);              // 负数不退钱；product 由路由定成 doc，改不了
   const a = h.storage.m.get(`aim:2026-12:${code}`);
@@ -129,7 +135,35 @@ test("limit / list / delete：monthly_ai_fen 整数或 null；list 带本月用�
   assert.equal(h.storage.m.get(`code:${code}`).monthly_ai_fen, 700);
   const del = await h.admin("/admin/delete", { code, yes: true });
   assert.equal(del.ok, true);
-  assert.equal([...h.storage.m.keys()].some((k) => k.startsWith("aim:")), false);
+  assert.equal([...h.storage.m.keys()].some((k) => k.startsWith("aim:") || k.startsWith("aid:")), false);
+});
+
+test("按天的闸：今天上限 = 2 × 今天开始时月剩 ÷ 剩余天数；fen_left 取小的、limit 说是谁；昨天多用今天就少", async () => {
+  const h = harness({ AI_DAY_FACTOR: undefined });            // 用真默认 2
+  const { code } = await h.admin("/admin/add", { name: "erin" });
+  let r = (await h.call("/v1/doc/check", { code })).body;
+  assert.equal(r.day_fen, 105);                               // floor(2 × 1000 ÷ 19)
+  assert.equal(r.fen_left, 105);
+  assert.equal(r.limit, "day");
+  r = (await h.call("/v1/doc/usage", { code, fen: 100, pages: 30 })).body;
+  assert.deepEqual(r, { ok: true, fen_left: 5, limit: "day" });
+  r = (await h.call("/v1/doc/usage", { code, fen: 20 })).body;  // 预留估少了照记：日剩 0，不是负数
+  assert.equal(r.fen_left, 0);
+  assert.deepEqual(h.storage.m.get(`aid:2026-12-13:${code}`).by.doc.pages, 30);
+  assert.equal(h.storage.m.get(`aim:2026-12:${code}`).fen, 120);
+  h.tick(86400000);                                           // 第二天：月剩 880、剩 18 天 → floor(2×880/18)=97
+  r = (await h.call("/v1/doc/check", { code })).body;
+  assert.equal(r.day_fen, 97);
+  assert.equal(r.day_used_fen, 0);
+  assert.equal(r.fen_left, 97);
+  // 月底最后一天：日上限 = 2 × 月剩，但月剩更少 → 月先卡住
+  await h.admin("/admin/limit", { code, monthly_ai_fen: 150 });
+  h.tick(17 * 86400000);                                      // 12-31
+  r = (await h.call("/v1/doc/check", { code })).body;
+  assert.equal(r.fen_left, 30);
+  assert.equal(r.limit, "month");
+  for (const bad of ["0.5", "abc", "-1"]) assert.equal(aiDayFactor({ AI_DAY_FACTOR: bad }), 2);
+  assert.equal(aiDayCap(1000, 0, Date.UTC(2026, 1, 1), 1), 35);  // 二月 28 天：floor(1000/28)
 });
 
 test("telemetry：同网页的 R2 键形状 + app:blddoc；名字不合法记 unknown；开关 off 不写", async () => {

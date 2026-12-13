@@ -31,6 +31,7 @@
 #   wrangler secret put DOC_SERVICE_TOKEN # BLDdoc 服务器调 /v1/doc/{check,usage,telemetry} 用（2026-12-13，src/doc-routes.js）。
 #                                         #   新生成、≥16 字符，同一个值写进 VPS 的 /etc/blddoc/blddoc.env。**不配 = 三条路由全 401**（fail-closed）。
 #   AI_DEFAULT_FEN（可选，普通变量，默认 "1000" = ¥10）：AI 钱包每码每月默认多少分；单码用 `cl_admin.py limit <名> --ai-yuan` 覆盖。
+#   AI_DAY_FACTOR（可选，普通变量，默认 "2"，<1 当配错）：按天的闸，当天上限 = 系数 × 今天开始时月剩 ÷ 本月剩余天数（含当天）。
 #                                         #   没有「不限」：配错 / 写 none 一律回 1000（passes-core.aiDefaultFen）。
 #   wrangler deploy
 #

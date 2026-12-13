@@ -1,12 +1,15 @@
 // BLDdoc（双语文档阅读，独立私有仓库 blddoc）用的三条服务接口（2026-12-13）。
 // 通行码与 ClassLive 共用：码表 / AI 钱包都在 Passes DO（passes-core.js 的 aiCheck / aiUsage，键 aim:）。
-//   POST /v1/doc/check      {code, turnstile?}                                  -> {ok, name, fen_left, month_fen, reason?}
-//   POST /v1/doc/usage      {code, fen, pages, ocr_pages, refine_pages, tokens_in, tokens_out}（只加不减） -> {ok, fen_left}
+//   POST /v1/doc/check      {code, turnstile?}
+//        -> {ok, name, fen_left, limit, month_fen, used_fen, day_fen, day_used_fen, reason?}
+//   POST /v1/doc/usage      {code, fen, pages, ocr_pages, refine_pages, tokens_in, tokens_out}（只加不减）
+//        -> {ok, fen_left, limit}
 //   POST /v1/doc/telemetry  {name, session_id, app:"blddoc", events}            -> 204（开关 WEB_TELEMETRY，同网页）
 // 鉴权：只认 `Bearer <DOC_SERVICE_TOKEN>`（BLDdoc 服务器拿着，浏览器拿不到）。**fail-closed**：secret 没配 = 谁都不认。
 // 为什么码不让浏览器直连：BLDdoc 的服务器才知道每页实际花了多少钱；浏览器报的用量不可信。
-// fen_left 是**整个钱包**剩多少（以后课后问答也从这里扣），不是 doc 单项。
-// turnstile 字段现在只是透传占位：校验由总筹那边接（见 docs/PLAN-ai-hub-20261213.md），这里不读。
+// fen_left 是**整个钱包**剩多少（以后课后问答也从这里扣），不是 doc 单项；= min(本月剩, 今天剩)，
+// limit 说哪个先卡住（month / day），BLDdoc 据此提示「本月用完」还是「今天用完、明天恢复」。按天的口径见 passes-core 的 aid:。
+// turnstile 字段现在只是透传占位：Turnstile 由总筹在 turnstile-20261213 分支接，这里不读。
 
 import { TELEMETRY_LIMITS, dataOff, readCapped, writeTelemetry } from "./web-telemetry.js";
 
@@ -16,9 +19,20 @@ const json = (obj, status = 200) =>
 
 export const DOC_PATHS = Object.freeze(["/v1/doc/check", "/v1/doc/usage", "/v1/doc/telemetry"]);
 
-function authed(request, env) {
+// 定长时间比较：两边先各算 SHA-256（长度恒为 32 字节，不泄露令牌长度），再逐字节异或累加，不提前返回。
+// 不用 crypto.subtle.timingSafeEqual：workerd 有、node 没有（test-doc.mjs 在 node 下跑），这样两边同一份代码。
+async function authed(request, env) {
   const tok = env?.DOC_SERVICE_TOKEN;
-  return typeof tok === "string" && tok.length >= 16 && request.headers.get("authorization") === `Bearer ${tok}`;
+  if (typeof tok !== "string" || tok.length < 16) return false;
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(request.headers.get("authorization") || "")),
+    crypto.subtle.digest("SHA-256", enc.encode(`Bearer ${tok}`)),
+  ]);
+  const x = new Uint8Array(a), y = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
 }
 
 async function passes(env, path, payload) {
@@ -28,7 +42,7 @@ async function passes(env, path, payload) {
 
 export async function docRoute(request, env, path) {
   if (request.method !== "POST" || !DOC_PATHS.includes(path)) return json({ error: "not_found" }, 404);
-  if (!authed(request, env)) return json({ ok: false, reason: "service" }, 401);
+  if (!(await authed(request, env))) return json({ ok: false, reason: "service" }, 401);
   if (path === "/v1/doc/telemetry") return telemetry(request, env);
   let body;
   try { body = await request.json(); } catch { return json({ ok: false, reason: "bad_body" }, 400); }
@@ -48,10 +62,11 @@ export async function docRoute(request, env, path) {
   if (path === "/v1/doc/check") {
     if (!out.ok) return json({ ok: false, reason: out.reason || "unknown" }, out.reason === "unknown" ? 404 : 403);
     // 只回 BLDdoc 要的字段：按产品的明细给管理面板看，不出这个口
-    return json({ ok: true, name: out.name, fen_left: out.fen_left, month_fen: out.month_fen });
+    const { name, fen_left, limit, month_fen, used_fen, day_fen, day_used_fen } = out;
+    return json({ ok: true, name, fen_left, limit, month_fen, used_fen, day_fen, day_used_fen });
   }
   if (!out.ok) return json({ ok: false, reason: out.reason || "unknown" }, out.reason === "unknown" ? 404 : 400);
-  return json({ ok: true, fen_left: out.fen_left });
+  return json({ ok: true, fen_left: out.fen_left, limit: out.limit });
 }
 
 async function telemetry(request, env) {

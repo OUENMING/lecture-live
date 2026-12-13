@@ -58,8 +58,12 @@ describe("asr-worker 在 workerd 里", () => {
       call(path, { method: "POST", headers: { authorization: "Bearer test-doc-service-token", "content-type": "application/json" }, body: JSON.stringify(body) });
     const { code } = await (await admin("/v1/admin/add", { name: "docsmoke" })).json();
     expect((await doc("/v1/doc/check", { code })).status).toBe(200);
-    expect(await (await doc("/v1/doc/check", { code })).json()).toEqual({ ok: true, name: "docsmoke", fen_left: 1000, month_fen: 1000 });
-    expect(await (await doc("/v1/doc/usage", { code, fen: 7, pages: 2 })).json()).toEqual({ ok: true, fen_left: 993 });
+    // 按天的闸跟真实日期走（今天几号决定 day_fen），所以只钉关系：fen_left = min(月剩, 日剩)，记 7 分少 7 分
+    const c0 = await (await doc("/v1/doc/check", { code })).json();
+    expect(c0).toMatchObject({ ok: true, name: "docsmoke", month_fen: 1000, used_fen: 0, day_used_fen: 0 });
+    expect(c0.fen_left).toBe(Math.min(1000, c0.day_fen));
+    const u = await (await doc("/v1/doc/usage", { code, fen: 7, pages: 2 })).json();
+    expect(u).toEqual({ ok: true, fen_left: c0.fen_left - 7, limit: c0.limit });
     const row = (await (await admin("/v1/admin/list", {})).json()).codes.find((c) => c.code === code);
     expect(row.ai_used_fen).toBe(7);
     expect(row.ai_by.doc.pages).toBe(2);

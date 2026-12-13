@@ -181,9 +181,13 @@ head_sampling_rate = 1
 invocation_logs = false
 persist = true
 
+# ⚠️ 追踪采样 0.1（2026-12-13 Owen 定）：span 占了日志量的绝大部分 —— 12-07 / 12-08 两天各约 22.6 万条、
+#    按每条约 1.77 KB 估约 400 MB/天，已是免费档 0.5 GB/天上限的八成（实测从没触顶，但余量太小）。
+#    降采样只影响「单个请求的逐段耗时」；console.log 那几行（走哪家上游 / 毫秒数 / 拒绝原因）仍是 100%，
+#    AE 记账（classlive_events）也不受影响。要查某一次请求的耗时细节时临时调回 1。
 [observability.traces]
 enabled = true
-head_sampling_rate = 1
+head_sampling_rate = 0.1
 persist = true
 
 [observability.issues]

@@ -414,6 +414,11 @@
 		line-height: 1.45;
 		letter-spacing: 0.003em;
 		color: var(--on-glass-2);
+		/* 字幕英文（Allo，全站同栈）另开两个特性：ss02 = I / l / 1 / 0 可区分；关 clig = ASR 原文里的 -> 不许变成箭头。
+		   理由见 docs/RESEARCH-caption-attention-20261213.md §9 */
+		font-feature-settings:
+			'ss02' 1,
+			'clig' 0;
 	}
 	.zh {
 		margin-top: 0.18em;

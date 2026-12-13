@@ -41,9 +41,11 @@
 	import { TimedNote } from '#lib/class/timed-note.svelte.ts';
 
 	// 课名可以不填（Owen 2026-11-19）：空串照样开课，界面上显示「未命名的课」，下课在课后页起名
-	// 字幕焦点试验（12-11）：`?cap=focus` 打开；`?bridge=0` 关掉草稿空档桥接（对照用）；
+	// 字幕焦点试验（12-11）：`?cap=focus` 打开（`?cap=final` 见下）；`?bridge=0` 关掉草稿空档桥接（对照用）；
 	// `?demo=1&lag=900` 让示例回放照真课那样定稿译文晚到（0–5000 ms）
 	const capFocus = $derived(page.url.searchParams.get('cap') === 'focus');
+	// 字幕层次定稿版（12-13 Owen 定）：`?cap=final`；验过再改成默认（docs/RESEARCH-caption-attention-20261213.md）
+	const capFinal = $derived(page.url.searchParams.get('cap') === 'final');
 	const capBridge = $derived(page.url.searchParams.get('bridge') !== '0');
 	const courseRaw = $derived((page.url.searchParams.get('course') ?? '').trim());
 	const course = $derived(courseLabel(courseRaw));
@@ -749,6 +751,7 @@
 				reviewable
 				announce={phase === 'live'}
 				focus={capFocus}
+				final={capFinal}
 				bridge={capBridge}
 			/>
 		{:else}

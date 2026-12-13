@@ -4,8 +4,11 @@
 
 :root {
 	color-scheme: dark;
-	/* 拉丁字母走系统字；中文 Mac 苹方，没有苹方的电脑（Windows 等）落到 Noto Sans SC（+layout 引入，按 unicode-range 只下用到的切片） */
-	--cl-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC Variable',
+	/* 拉丁字母走 Allo（2026-12-13 Owen 定，全站）；Allo 没有中文 → 中文 Mac 苹方，没有苹方的电脑（Windows 等）落到 Noto Sans SC
+	   （+layout 引入，按 unicode-range 只下用到的切片）。Allo 没加载出来时退回系统字 */
+	--cl-font: 'Allo', var(--cl-font-system);
+	/* 不带 Allo 的系统栈：课后笔记 iframe / 下载的单文件笔记用它（那里没有 @font-face，见 DESIGN.md「课后笔记例外」） */
+	--cl-font-system: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC Variable',
 		sans-serif;
 	--cl-serif: var(--cl-font); /* 旧名：不再用衬线 */
 	--cl-mono: var(--cl-font); /* 旧名：不再用等宽字，数字对齐用 .num（tabular-nums） */
@@ -86,6 +89,20 @@
 	--cap-scale: 1;
 	--cap-zh: calc(18px * var(--cap-scale));
 	--cap-en: calc(12px * var(--cap-scale));
+}
+
+/* Allo by Josh Puckett（https://allo.joshpuckett.me ，SIL OFL 1.1，许可证在 static/fonts/allo/OFL.txt）。
+   本仓库里的是改过的子集（2026-12-13，fontTools）：只留拉丁 + 常用标点；圆度 50、光学尺寸锁 Text（opsz 14）、字重 400–700。
+   66 KB。为什么锁这些、转录场景怎么调：docs/RESEARCH-caption-attention-20261213.md §9
+   unicode-range 故意不含中文里常用的 — ‘ ’ “ ” …（U+2014、U+2018–201F、U+2026）：留给苹方 / Noto 的全角字形，
+   不然中文段落里的弯引号、省略号、破折号会变成窄的拉丁字形 */
+@font-face {
+	font-family: 'Allo';
+	src: url('/fonts/allo/allo-latin.woff2') format('woff2');
+	font-weight: 400 700;
+	font-style: normal;
+	font-display: swap;
+	unicode-range: U+0000-017F, U+0192, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-2013, U+2015-2017, U+2020-2025, U+2027-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+2215;
 }
 
 /* 字幕可切亮色（用户设置）：同一套结构，换成浅底深字 */

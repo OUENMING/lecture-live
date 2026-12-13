@@ -15,7 +15,7 @@
 `wrangler r2 bucket lifecycle list` 两个桶（`classlive-web`、`classlive-ingest`）都只有 R2 默认的「7 天清未完成分片」，
 **没有任何过期删除规则**，与 Owen 12-09「测试期结束前全留着」一致。两个 `wrangler.toml` 里写着 30 天 / 180 天的旧注释已改成现状。
 
-## 3. 进度（Owen 12-12 勾了 CI、Worker 本地测试、日志量核对；分支 `infra-ci-20261212`，已推，CI 第 4 轮全绿）
+## 3. 进度（Owen 12-12 勾了 CI、Worker 本地测试、日志量核对；12-13 已合进 main 并推，main 上 CI 四组全绿）
 
 1. **CI 已写好**（`.github/workflows/ci.yml`）：网页（npm test / svelte-check / build）、两个 Worker（含下面的 workerd 冒烟）、ruff、gitleaks。
    历史上 gitleaks 的 11 条命中逐条看过，全是测试假值 / sha256 / 公开令牌 / 误报，收进 `.gitleaksignore`。
@@ -31,7 +31,8 @@
    官方：免费档 0.5 GB/天（developers.cloudflare.com/observability/pricing，12-12 抓），到线当天停收、00:00 UTC 恢复。
    每条事件多大量不到（Dashboard 的 Billable Usage 要登录，wrangler 的 token 没有 observability 权限，查询接口回 403），
    按每次请求日志 + 追踪约 5–10 KB 估：峰值约 0.1–0.25 GB/天，**在线内，但离上限只差 2–5 倍**，用户再多就会在高峰日下午停收日志。
-   建议：追踪（traces）采样 1 → 0.1、日志保持 1（排查用户问题靠它）。要改 wrangler.toml 并部署 → 待 Owen。
+   12-13 用 `cf o11y telemetry query` 实测：12-07/12-08 约 22.6 万 span/天、每条约 1.77 KB ≈ 0.4 GB/天，离线只剩两成。
+   Owen 12-13 同意：追踪采样 1 → 0.1、日志保持 1（6cbc477，已部署 asr-worker c12a3484；部署后 span 约 11/分 → 3/分，AE 照常）。
 ## 4. 不在这一阶段做
 
 交接 §2 的大部分（Queues / Workflows 替 RunnerHub、R2 预签名直传、Turnstile、Tunnel + Access、Sentry、Langfuse、各家 ASR 免费额度、Workers AI …）
@@ -40,6 +41,5 @@
 
 ## 5. 待 Owen 拍板
 
-- 推 `infra-ci-20261212`（CI 生效）。
-- 追踪采样降到 0.1 并部署 asr-worker。
-- 想看精确日志量：在浏览器登录 Cloudflare 后台，我去 Billable Usage 读。
+- 想看精确日志量：在浏览器登录 Cloudflare 后台，我去 Billable Usage 读（可选）。
+- 以后要「CI 不绿不许合并」再开分支保护。

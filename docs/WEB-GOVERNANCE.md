@@ -1,6 +1,6 @@
 # 架构治理（进度 · 决策 · 任务池）
 
-第一阶段（分支 `web-split-20261211`）12-12 真课验收后已进本机 main，电平条 / 暂停 / 字幕焦点三分支随后接上（Owen 试暂停 OK）；main 未推。
+第一阶段（`web-split-20261211`）12-12 真课验收后进 main，电平条 / 暂停 / 字幕焦点三分支随后接上，CI 12-13 合入；main 已推到 origin（线上网页未部署，部署另问 Owen）。现查进度：`git log --oneline origin/main..main`。
 目标：同一语义只留一份实现、业务键只有一个出口、规矩能被测试钉住。每批一个提交，提交说明写判据。
 
 ## 判据（每批都跑）
@@ -35,6 +35,12 @@
 | fcc918d | 上课页标记序号换算 → `class/marks`（priorMarks / mergeMarks）、同步提示 → `status.syncTrouble` | `tests/class/marks.test.ts`、`status.test.ts`；快照 0 差异 |
 | f112797 | 「唯一出口」规则表：`tests/misc/canon-contract.test.ts` 一行一条（localStorage / UTC 取日期 / sv-SE 取日期 / 未命名 / 本机会话号正则），并查出口没过期 | 本身就是判据 |
 | 05c4758 | 占位课名「未命名」4 份 → `course/naming.UNNAMED_COURSE / realCourse`；本机会话号造（connect）和认（resume 的正则）→ `store/session-id` | `naming.test.ts`、`session-id.test.ts` |
+| 65b81e4 · 1a8c8ab · 106c033 · 8dcb02c…099421c | 三条功能分支接进 main：电平条（中线条）/ 暂停 · 继续（整条链路停）/ 字幕焦点（`?cap=focus`，默认不开） | `scripts/pause-e2e/`、字幕逐帧判据脚本；交接 `HANDOFF-20261211-*` |
+| 4cf050d | CI：GitHub Actions 四组（网页 / Worker / Mac 桌面 / 密钥扫描）+ Worker workerd 本地测试 | CI 四组全绿 |
+| b542b08 | 课件抽词请求带 `thinking:{type:'disabled'}`（DeepSeek 兜底把 4000 token 全花在思考上 →「不是 JSON」） | `tests/prep/prepare.test.ts` 断言请求体（删掉那行即红） |
+| 2030a9a · 2e5c075 | `Btn` 加 `switch`（自带 `role=switch`）；「更多」开关 → 胶囊开关、按钮 → 图标；上课控制条小窗 / 更多 / 暂停 → 图标 | 快照：只有控制条与一些事儿胶囊位置有意变化，课后页 0 差异 |
+| 6cbc477 | asr-worker 追踪采样 1 → 0.1（免费档 0.5 GB/天，原来约 400 MB/天）；已部署 c12a3484 | 部署前后 bindings / secrets 对比一致；AE 照常记 |
+| b5e731c | 删零引用的 `state/viewstate.svelte.ts`；上课页课名 → `env.courseLabel` | canon-contract 加「未命名的课」→ 只许 `lib/env.ts` |
 
 ## 决策记录
 - **D1 不换框架**（12-11）：Svelte 5 + SvelteKit 已是最新一档，要做的是结构治理。见 `RESEARCH-desktop-shell-20261211.md` §14。
@@ -46,10 +52,46 @@
 - **D4 ICS 课表不再要**（Owen 12-12）：后面改成研究「用学校邮箱登录拿课表」。网页端本来就没有课表导入；`.ics` 只用在「一些事儿 → 加进日历」，与课表无关，保留。
 
 ## 任务池（价值高的在前）
-0. ~~先合并再继续~~（12-12 已合）。下一阶段：治理网页与桌面共用的 Python 链路（`core-py`：翻译 / 断句 / 笔记），并按 `docs/PLAN-free-tier-20261212.md` 补 CI / Worker 本地测试。合并前本分支不再加重构提交。
-1. 上课页「离开回来」那块（可见性 → 小窗 / 提示 / 回来问还在不在）：规则已在 `back-ask.ts`，剩下是接线，暂不搬。
-2. 课后页「起名 / 认课」那块（约 65 行，和读数据的 `load` 交织）：等认课规则稳定再搬。
-3. `env.ts` 150 行（浏览器判定 + 课名 + 术语 + 标记 + 会话链接）：现在不拆（D5），按业务键再长就拆成 `lib/local-records/`。
+顺序（Owen 定）：字幕层次设计（另一会话在做，交接 `docs/HANDOFF-20261212-caption-hierarchy.md`，推荐 V18，未定）→ 实时总结重构 → core-py（网页与桌面共用的翻译 / 断句 / 笔记）。
+1. 图标描边收口到两档（见 `web/DESIGN.md`「图标」）：Stream、ReleaseNotes、UpdateBar、SiteHeader、ChapterList、WhatsNew 里的 1.5 / 1.6。快照对照，像素差只许在图标。
+2. shadcn / Tailwind 去留：`components.json`、`lib/utils.ts`、`layout.css` 的 tailwind / tw-animate / typography 引入，代码里没用到工具类。删之前量 build 体积、截图对照；删依赖属于改 `package.json`，先问 Owen。
+3. 上课页「离开回来」那块（可见性 → 小窗 / 提示 / 回来问还在不在）：规则已在 `back-ask.ts`，剩下是接线，暂不搬。
+4. 课后页「起名 / 认课」那块（约 65 行，和读数据的 `load` 交织）：等认课规则稳定再搬。
+5. `env.ts`（浏览器判定 + 课名 + 术语 + 标记 + 会话链接）：现在不拆（D5），按业务键再长就拆成 `lib/local-records/`。
+
+## 多会话接活（总筹 = main 所在的 `~/lecture-live-integrate`）
+别的会话做网页的活，按这一节来；做完按「交回格式」汇报，总筹验收后才进 main。
+
+**开工**
+1. 从本机 main 开自己的 worktree + 分支（`git worktree add ~/lecture-live-<名> -b <名>-YYYYMMDD main`）。`~/lecture-live-integrate` 只给总筹，别在里面写文件。
+2. 先读：`web/README.md`（模块与对外接口）、本文件（判据 / 规矩 / 决策）、改看得见的东西再读 `web/DESIGN.md`。
+
+**接口：用现成的出口，不另写**（canon-contract 钉着的会直接红）
+- 本机存储 → `import * as storage from '#lib/store/local'`；按业务的键 → `env.ts` 具名函数。
+- 时间 → `lib/time`（`mmss` / `todayIso` / `addDays`）。
+- 课名：占位 → `course/naming`（`UNNAMED_COURSE` / `realCourse`）；显示 → `env.courseLabel`；判等 → `env.courseKey`。
+- 会话号：服务端 → `api/http`（`isServerSessionId` / `sessionPath`）；本机 → `store/session-id`。
+- 网络 → `api/http` 的 `request`（错误统一成 `ApiError`）；Worker 接口加在 `lib/api/` 里，页面不直接 `fetch`。
+- Pyodide → `stageCorePy` + `browserCoreDeps`。`static/core-py/` 是桌面源的同步副本：改桌面那份，再 `npm run sync:core`。
+- 发给模型的请求体与桌面同形（含 `thinking:{type:'disabled'}`），改了提示词要重生成 Worker 白名单并过校验：`python3 server/asr-worker/scripts/gen-prompt-allow.py --check`（白名单不一致 = 线上 Worker 拒收）。
+- 界面件：按钮 → `class/Btn`（pill / tool / soft / end / switch）；分段 → `ui/Segmented`（皮肤用 `--seg-*`）；数值 → `ui/tokens.css`；图标 → `DESIGN.md`「图标」两档。
+
+**写法**
+- 只用 runes；逻辑时钟挂音频帧 / WebSocket 消息，不用 `setInterval`。
+- 新状态类放 `lib/<域>/*.svelte.ts`，依赖由构造参数注入；纯规则写成纯函数配测试。页面只接线（D5）。
+- 同一语义第二次出现就收进一个出口，并在 canon-contract 加一行规则。
+- 一批一个提交，提交说明写判据；不 push、不部署、不改 `package.json` 依赖（要改先问总筹 → Owen）。
+
+**交回格式**
+```
+分支 / 基于 main 的哪个提交 / 提交列表
+改了哪些文件；对外接口变化（新增 / 改签名，写出签名）
+判据输出：npm test 组数 · check · build · autofixer · 快照（有意差异逐条）
+截图自查：375 / 1280 宽，亮色字幕，Tab 焦点
+行为变化（用户能看到的）；要 Owen 拍板的问题
+```
+
+**总筹验收**：rebase 到最新 main 干净 → 对照本节逐条看 diff → 自己重跑全部判据 → grep 有没有新的重复实现 → 风险区（`Stream` 的 reflow / FLIP、`LiveSession` 暂停续上、`live/sync`）逐行读。过了才合；要拍板的先停下问 Owen。
 
 ## 待 Owen 确认
 - 桌面首页看一眼：课表删掉后顶部「现在该上」块不会再出现，上次那门只在原格亮一档；全新用户引导第二句改成「上过一节之后，下次打开会先选中上次那门。」。用户的 `~/.classlive/timetable.json` 没动（不再被读）。

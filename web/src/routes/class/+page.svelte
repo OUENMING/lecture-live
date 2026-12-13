@@ -18,7 +18,7 @@
 	import { demo, startDemo, type CapRow } from '#lib/demo/player.svelte.ts';
 	import { connectLive, type EndReason, type LiveHandle } from '#lib/live/connect.ts';
 	import { ApiError, api, type LiveSummary } from '#lib/api/index.ts';
-	import { marksOf, saveMarks } from '#lib/env.ts';
+	import { courseLabel, marksOf, saveMarks } from '#lib/env.ts';
 	import { holdWakeLock, watchHidden, type WakeLockHandle } from '#lib/live/wake.ts';
 	import { createAutoEnd, type AutoEnd } from '#lib/live/autoend.ts';
 	import { createBackAsk } from '#lib/live/back-ask.ts';
@@ -46,7 +46,7 @@
 	const capFocus = $derived(page.url.searchParams.get('cap') === 'focus');
 	const capBridge = $derived(page.url.searchParams.get('bridge') !== '0');
 	const courseRaw = $derived((page.url.searchParams.get('course') ?? '').trim());
-	const course = $derived(courseRaw || '未命名的课');
+	const course = $derived(courseLabel(courseRaw));
 	const phase = $derived<Phase>(
 		page.url.searchParams.get('demo') === '1' ? 'demo' : ((page.url.searchParams.get('state') as Phase) || 'live')
 	);

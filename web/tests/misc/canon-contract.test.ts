@@ -43,6 +43,12 @@ const RULES: Rule[] = [
 		use: '`UNNAMED_COURSE` / `realCourse()`（`#lib/course/naming`）'
 	},
 	{
+		name: '显示用课名「未命名的课」',
+		pattern: /['"`]未命名的课['"`]/,
+		owners: ['lib/env.ts'],
+		use: '`courseLabel()`（`#lib/env`）'
+	},
+	{
 		name: '认本机会话号的正则',
 		pattern: /\^web-\\d/,
 		owners: ['lib/store/session-id.ts'],

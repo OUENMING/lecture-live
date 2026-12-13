@@ -50,7 +50,7 @@
 
 **P5 课上入口**（Owen：再说）；**P6 BLDdoc 文档进检索**（BLDdoc 公开以后）
 
-## 4. AI 系统的边界与模型分工（Owen 12-13 追加）
+## 3. AI 系统的边界与模型分工（Owen 12-13 追加）
 
 **并进来的**：实时总结、搜索框以后都算 AI 系统的一部分。所以排在下一步的「实时总结重构」，产出直接按 R1（要点挂 Ref）+ R3（parts 格式）来做，以后并进来不用再改一遍。
 **重点**：交互组件要多、要实用、要贴合用户的问题。组件目录按 R9 注册，一个 `kind` 对应一个组件，加组件只加一行注册，不改主流程。
@@ -70,7 +70,43 @@
 - 跨用户共享缓存先不开。
 - 盯 `false_render_rate`（不该出图却出了）和「这图不对」的反馈率；golden 集每次改 prompt 都跑。
 
-## 3. 待 Owen 定（开 P1 前要定）
+## 4. 入口与接口：一个引擎，多个入口（Owen 12-13：只做规划，眼光放长）
+
+**原则**：AI 系统做成**一个不带界面的引擎**（以后放在 `web/src/lib/ai/`）。每个入口只是一块界面，用不同的 `scope` 调同一个引擎。加入口不改引擎，加能力不改入口。实时总结、课前回顾这类「系统主动产出」，和「用户提问」走同一个引擎、产出同一种 parts，区别只是谁触发。
+
+**入口位置（预留，现在不写代码）**
+
+| 入口 | 在哪 | 默认 scope | 状态 |
+|---|---|---|---|
+| 课内搜索框 | 上课页侧栏（`Rail` 现在有「总结 / 标记」两页，以后加「搜 / 问」；Owen：课内如果有搜索框，就在这里接 AI） | `live`：本节课到当前这一句 | P5 |
+| 课后笔记库 | `/library` 的搜索框升级成「搜 / 问」 | `all` 或某一门课 | P1 |
+| 课后页 | 单节课的笔记 / 字幕页 | `session` | P1–P2 |
+| 首页开课台 | 待定（Owen：课外入口在网页哪里再说） | `all` | 待定 |
+| BLDdoc | 文档阅读器里 | `doc` | P6 |
+| 桌面 | 换成 Tauri 以后，用同一份 Svelte 界面 | 同网页 | 随桌面换壳 |
+
+**引擎接口（定型，P1 再实现）**
+
+```ts
+type Scope =
+  | { kind: 'live'; session_id: string; upto_seq: number }
+  | { kind: 'session'; session_id: string }
+  | { kind: 'course'; course: string }
+  | { kind: 'all' }
+  | { kind: 'doc'; doc_id: string; pages?: number[] };
+type Surface = 'class' | 'library' | 'after' | 'home' | 'blddoc';
+
+ai.search({ q, scope })              → Hit[]                 // Hit = { ref: Ref, text, score }；先子串 + bigram
+ai.ask({ q, scope, surface, thread? }) → 事件流               // text_delta / part(cite|visual|action) / done / error
+ai.produce({ kind, scope })          → 事件流                 // 系统主动产出：summary / recap / duties / card…
+```
+
+- 事件名照 Vercel AI SDK 的 UI message parts 起（text / tool-* / data-*），以后要换成 SDK，可以一一对应。
+- Worker 这边：新增的 AI 调用都放在 `/v1/ai/*` 前缀下，提示词闸、钱包、遥测统一挂在这一层。老接口（`/v1/chat/completions`、`/v1/doc/*`）不动，新能力不再另开前缀。
+- 对话线程按 `(surface, scope)` 存；同一个 scope 从不同入口进来，看到的是同一条线程，不会各存一份。
+- 现在就要遵守的（写在 R1–R9 里）：产出挂 Ref、parts 格式、检索只有一个入口、写操作要用户确认、通用钱包。其余等 P1。
+
+## 5. 待 Owen 定（开 P1 前要定）
 1. 对话线程和学习记录只存本机，还是同步到服务器？
 2. 问答和 BLDdoc 共用一个 AI 钱包上限，还是各设各的？（数据结构两种都支持）
 3. 组件规格和校验写在 TS 里，不放进 core-py（偏离「两端共用的进 core-py」）——同意吗？

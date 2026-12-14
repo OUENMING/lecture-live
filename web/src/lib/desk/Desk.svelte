@@ -92,8 +92,9 @@
 	const when = $derived(got ? dayLabel(dayMs(String(got.date || got.data.date || ''))) : '');
 	const duties = $derived(got ? deskDuties(got.data.duties, today) : []);
 	const notes = $derived(recentNotes(sessions ?? []));
-	// 顶上那句问候：规则全在 greet.ts；回顾还在拿的时候先不算截止（免得先说一句、回顾到了又换一句）
-	const g = $derived(greet({ now, sessions: loading ? null : sessions, guess, duties, pageLimit: PAGE }));
+	// 顶上那句问候：规则全在 greet.ts；回顾还在拿的时候先不算截止（免得先说一句、回顾到了又换一句）。
+	// 列表没拿到（listErr）也当「还没有」：只说「晚上好」，不能把空列表当成「第一次来」
+	const g = $derived(greet({ now, sessions: loading || listErr ? null : sessions, guess, duties, pageLimit: PAGE }));
 	// 键带课名：换一门课时同位置的要点不继承上一门的「已展开」
 	let shown = $state<Record<string, boolean>>({});
 </script>

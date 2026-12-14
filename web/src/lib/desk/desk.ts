@@ -67,8 +67,10 @@ export function guessCourse(sessions: readonly DeskSession[], now: number, zone?
 	return { course, why: `你${p.wd} ${clock(p.h, p.min)}的课` };
 }
 
-const started = (s: DeskSession): number => Date.parse(s.created_at);
-const real = (s: DeskSession): boolean => !!s && s.lines_confirmed > 0 && Number.isFinite(started(s));
+/** 一节课的开课时刻（ms） */
+export const started = (s: DeskSession): number => Date.parse(s.created_at);
+/** 算数的一节：有确认过的字幕、开课时刻读得出来（空节、坏行不算）。问候语和回顾共用这一份口径 */
+export const real = (s: DeskSession): boolean => !!s && s.lines_confirmed > 0 && Number.isFinite(started(s));
 
 /** 回顾看哪门课：选中的 > 猜到的 > 最近一节有课名的；都没有 → null（开课台左边就只放开课） */
 export function recapCourse(chosen: string, guess: Guess | null, sessions: readonly DeskSession[]): string | null {
@@ -113,6 +115,7 @@ export interface DeskDuty {
 	num: string;
 	/** 大数字下面那行（`周五`）；没日期写 recap 里原来的说法 */
 	sub: string;
+	/** 服务端原样的中文：考试 / 作业截止 / 调课 / 其他（duty.py TYPES） */
 	type: string;
 	/** "YYYY-MM-DD"；没日期 = ''（问候语判「今天 / 明天截止」用） */
 	date: string;

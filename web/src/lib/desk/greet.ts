@@ -5,7 +5,7 @@
 // 已经在开课台别处显示的（上节要点、没听懂几处）不在这里重复。
 
 import { addDays } from '../time.ts';
-import { parts, type DeskDuty, type DeskSession, type Guess } from './desk.ts';
+import { parts, real, started, type DeskDuty, type DeskSession, type Guess } from './desk.ts';
 
 export interface GreetInput {
 	now: number;
@@ -42,16 +42,14 @@ function hello(h: number): string {
 	return slots.find(([from]) => h >= from)?.[1] ?? '夜深了';
 }
 
-const started = (s: DeskSession): number => Date.parse(s.created_at);
-const real = (s: DeskSession): boolean => s.lines_confirmed > 0 && Number.isFinite(started(s));
-
 export function greet(o: GreetInput): Greeting {
 	const p = parts(o.now, o.zone);
 	const hi = hello(p.h);
 	if (!o.sessions) return { hello: hi, line: '', why: 'loading' };
 
 	const all = o.sessions.filter(real).sort((a, b) => started(b) - started(a));
-	const complete = all.length < (o.pageLimit ?? 50);
+	// 拿没拿全看服务端回了几条（过滤前）：拿满一页说明可能还有更早的，空节被滤掉也不能当成「没拿满」
+	const complete = o.sessions.length < (o.pageLimit ?? 50);
 	const today = dayNo(o.now, o.zone);
 	// 周一开头的一周（Date.UTC 天号 0 = 1970-01-01 周四）
 	const weekStart = today - ((today + 3) % 7);
@@ -60,9 +58,11 @@ export function greet(o: GreetInput): Greeting {
 	const nWeek = days.filter((d) => d >= weekStart && d <= today).length;
 	const nLast = days.filter((d) => d >= weekStart - 7 && d < weekStart).length;
 
-	// ① 这个时段像是哪门课：直接说「该上了」；列表是全的就说这是第几节
-	if (o.guess) {
-		const n = all.filter((s) => s.course.trim() === o.guess!.course).length;
+	// ① 这个时段像是哪门课：直接说「该上了」；列表是全的就说这是第几节（只数今天以前的）。
+	//    这门今天已经上过 → 不再催，落到 ④「今天已经上了」
+	const mine = all.map((s, i) => [s, days[i]] as const).filter(([s]) => s.course.trim() === o.guess?.course);
+	if (o.guess && !mine.some(([, d]) => d === today)) {
+		const n = mine.length;
 		return { hello: hi, line: complete ? `该上 ${o.guess.course} 了，这是第 ${n + 1} 节。` : `该上 ${o.guess.course} 了。`, why: 'now' };
 	}
 	// ② 今天 / 明天有截止或考试
@@ -72,7 +72,7 @@ export function greet(o: GreetInput): Greeting {
 		[addDays(isoToday, 1), '明天']
 	] as const) {
 		const hit = o.duties.find((x) => x.date === d);
-		if (hit) return { hello: hi, line: `${word}${hit.type === 'exam' ? '考试' : ''}：${hit.title}。`, why: 'due' };
+		if (hit) return { hello: hi, line: `${word}${hit.type === '考试' ? '考试' : ''}：${hit.title}。`, why: 'due' };
 	}
 	// ③ 第一次来
 	if (!all.length) return { hello: hi, line: '第一节课？在下面填个课名就能开始。', why: 'first' };

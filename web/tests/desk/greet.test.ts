@@ -5,7 +5,7 @@ import type { DeskDuty, DeskSession } from '../../src/lib/desk/desk.ts';
 
 const Z = 'Europe/Dublin';
 const s = (id: string, course: string, iso: string, lines = 10): DeskSession => ({ session_id: id, course, created_at: iso, lines_confirmed: lines });
-const duty = (title: string, date: string, type = 'deadline'): DeskDuty => ({ title, date, type, num: '', sub: '' });
+const duty = (title: string, date: string, type = '作业截止'): DeskDuty => ({ title, date, type, num: '', sub: '' });
 // 2026-12-08 周二（都柏林冬令时 = UTC）
 const at = (iso: string) => Date.parse(iso);
 const base = (o: Partial<GreetInput>): GreetInput => ({ now: at('2026-12-08T20:00:00Z'), zone: Z, sessions: [], guess: null, duties: [], ...o });
@@ -31,12 +31,24 @@ test('① 猜到课：该上了 + 第几节；列表拿满了就不说第几节'
 	const g = { course: 'ECON10770', why: '你周二 10 点的课' };
 	assert.equal(greet(base({ sessions: ss, guess: g })).line, '该上 ECON10770 了，这是第 3 节。');
 	assert.equal(greet(base({ sessions: ss, guess: g, pageLimit: 3 })).line, '该上 ECON10770 了。');
+	// 拿满一页但里面有空节：过滤后不满一页也不算拿全（按服务端回了几条判）
+	assert.equal(greet(base({ sessions: [...ss, s('d', 'SOC', '2026-12-03T10:00:00Z', 0)], guess: g, pageLimit: 4 })).line, '该上 ECON10770 了。');
+});
+
+test('① 这门今天已经上过：不再催、不把今天这节再数一遍，落到「今天已经上了」', () => {
+	const g = { course: 'ECON10770', why: '你周二 10 点的课' };
+	const ss = [s('t', 'ECON10770', '2026-12-08T10:00:00Z'), s('a', 'ECON10770', '2026-12-01T10:00:00Z')];
+	assert.deepEqual(greet(base({ sessions: ss, guess: g })), { hello: '晚上好', line: '今天已经上了 1 节课，笔记在右边。', why: 'today' });
+	// 今天上的是别的课：照常催，第几节只数这门
+	const other = [s('t', 'SOC', '2026-12-08T09:00:00Z'), s('a', 'ECON10770', '2026-12-01T10:00:00Z')];
+	assert.equal(greet(base({ sessions: other, guess: g })).line, '该上 ECON10770 了，这是第 2 节。');
 });
 
 test('② 今天 / 明天截止优先于统计；考试另说；后天不提', () => {
 	const ss = [s('a', 'X', '2026-12-08T09:00:00Z')];
 	assert.equal(greet(base({ sessions: ss, duties: [duty('交 PS3', '2026-12-09')] })).line, '明天：交 PS3。');
-	assert.equal(greet(base({ sessions: ss, duties: [duty('期中', '2026-12-08', 'exam')] })).line, '今天考试：期中。');
+	assert.equal(greet(base({ sessions: ss, duties: [duty('期中', '2026-12-08', '考试')] })).line, '今天考试：期中。');
+	assert.equal(greet(base({ sessions: ss, duties: [duty('换教室', '2026-12-08', '调课')] })).line, '今天：换教室。');
 	assert.equal(greet(base({ sessions: ss, duties: [duty('交 PS3', '2026-12-10')] })).why, 'today');
 });
 

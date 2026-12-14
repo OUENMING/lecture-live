@@ -15,16 +15,19 @@
 	let saving = $state(false);
 	let err = $state('');
 	let input = $state<HTMLInputElement | null>(null);
+	// 这次打开后自己点过名字：服务端那份晚到（慢网下 GET 可能比「改 → 存」还晚回来）就不再拿它盖掉刚改的
+	let touched = false;
 
 	onMount(() => {
 		getNick()
 			.then((n) => {
-				if (!editing && !saving) nick = n;
+				if (!touched) nick = n;
 			})
 			.catch(() => {}); // 拿不到就用缓存那份，不挡开课台
 	});
 
 	async function edit() {
+		touched = true;
 		draft = nick ?? '';
 		err = '';
 		editing = true;

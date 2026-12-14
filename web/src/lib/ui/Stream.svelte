@@ -47,8 +47,10 @@
 		 *   退场的句子同一拍缩到 0.8、暗到 0.5（只动 transform / opacity）；当前句中文预留 2 行、往下长，中文第一行每句同一个位置；
 		 *   长句吃完底部留白才把整列往上推，不截断。草稿行 → 上一句 → 定稿行接手时逐格 FLIP（tail-glide.ts），
 		 *   当前句英文折行时原地按住，都不跳。依据与量数：docs/RESEARCH-caption-attention-20261213.md §6–§9。
+		 * - `compact`（置顶小窗，Owen 12-14 定）：final 的层次和动效（历史句缩小变暗、逐格 FLIP、当前句按住、焦点行为），
+		 *   但当前句贴底、不放大，不预留 2 行、不停 0.8 高 —— 小窗只有几行高，留白会挤掉字。
 		 */
-		layout?: 'classic' | 'focus' | 'final';
+		layout?: 'classic' | 'focus' | 'final' | 'compact';
 		/** 草稿清空到定稿到之间的空档不收草稿行（见 draft-hold.ts）；只给对照页关（`?bridge=0`） */
 		bridge?: boolean;
 		following?: boolean;
@@ -69,7 +71,9 @@
 	let orphan = $state.raw<{ en: string; zh: string } | null>(null);
 	let draftSeq = $state(0);
 	// 下面这几个在草稿状态机第一次跑（初始化时就跑）之前就得有：它会叫 remember()（读 final）
-	const final = $derived(layout === 'final');
+	/** 有层次的两种（final / compact）：缩小变暗、逐格 FLIP、当前句按住都在这里 */
+	const final = $derived(layout === 'final' || layout === 'compact');
+	const compact = $derived(layout === 'compact');
 	/** 焦点模式的行为（草稿不变灰、最新一句原地换字）：定稿版也带着 */
 	const fx = $derived(layout === 'focus' || final);
 	let mounted = false;
@@ -386,7 +390,7 @@
 	}
 </script>
 
-<div class="wrap" data-mode={mode} class:reviewing={!following} class:focus={fx} class:final style:--slide={final ? `${DUR}ms` : undefined}>
+<div class="wrap" data-mode={mode} class:reviewing={!following} class:focus={fx} class:final class:compact style:--slide={final ? `${DUR}ms` : undefined}>
 	<div
 		class="viewport"
 		role="log"
@@ -403,7 +407,7 @@
 		     FLIP 就被抵消成「先错位一帧、再一下跳到位」（2026-11-20 逐帧量：切句 88 次单帧跳 >20px） -->
 		<div class="col" bind:this={col}>
 			<div class="track" bind:this={track}>
-			{#if final}
+			{#if final && !compact}
 				<!-- 量「当前句预留槽」多高（2 行英文 + 2 行中文，跟着字号 / 显示模式变）：不占位、不可见、读屏跳过 -->
 				<div class="row probe" aria-hidden="true" bind:this={probe}><p class="en"></p><p class="zh"></p></div>
 			{/if}
@@ -618,6 +622,10 @@
 		/* 统一按 1.25 倍排版，历史句再缩到 0.8 = 原来的字号；当前句因此大一档 */
 		--z: calc(var(--cap-base, 18px) * var(--cap-scale, 1) * 1.25);
 	}
+	.final.compact {
+		/* 紧凑版（小窗）：当前句按原字号，不放大；历史句照样缩到 0.8 */
+		--z: calc(var(--cap-base, 18px) * var(--cap-scale, 1));
+	}
 	.final .track {
 		/* 历史句缩到 0.8 后布局高度不变，原来的行距看着太空：收到 0.6 */
 		gap: calc(var(--z) * 0.6);
@@ -646,11 +654,11 @@
 	.final .probe .en {
 		min-height: calc(1em * 1.45 * 2);
 	}
-	.final .row:last-child .zh,
+	.final:not(.compact) .row:last-child .zh,
 	.final .probe .zh {
 		min-height: calc(1em * 1.42 * 2);
 	}
-	[data-mode='en'].final .row:last-child .en,
+	[data-mode='en'].final:not(.compact) .row:last-child .en,
 	[data-mode='en'].final .probe .en {
 		min-height: calc(1em * 1.42 * 2);
 	}

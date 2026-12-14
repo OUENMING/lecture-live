@@ -294,6 +294,7 @@
 				props: {
 					player: shown,
 					theme: () => prefs.theme,
+					layout: capLayout === 'final' ? 'compact' : 'classic',
 					// 小窗是学生真正盯着的那块：状态出岔子要在这里也看得见，字号 / 模式跟主页面走
 					view: () => ({ status: status.text, ok: status.ok, scale: prefs.scale, mode: prefs.mode, marked: markedIds, note: pipNote() }),
 					onmark: toggleMark,

@@ -62,9 +62,9 @@ test('接下来的事儿：14 天窗口内按日期排，没日期的排后、�
 		{ type: 'x', title: '', when: '', date: '2026-12-10' }
 	];
 	assert.deepEqual(deskDuties(raw, '2026-12-08'), [
-		{ title: '换教室', type: 'room', num: '9', sub: '周三' },
-		{ title: 'PS4 截止', type: 'deadline', num: '11', sub: '周五' },
-		{ title: '期中', type: 'exam', num: '', sub: '下下周一' }
+		{ title: '换教室', type: 'room', num: '9', sub: '周三', date: '2026-12-09' },
+		{ title: 'PS4 截止', type: 'deadline', num: '11', sub: '周五', date: '2026-12-11' },
+		{ title: '期中', type: 'exam', num: '', sub: '下下周一', date: '' }
 	]);
 	assert.deepEqual(deskDuties('坏', '2026-12-08'), []);
 });

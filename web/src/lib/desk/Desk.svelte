@@ -18,6 +18,8 @@
 		type DeskSession,
 		type Guess
 	} from './desk.ts';
+	import { greet } from './greet.ts';
+	import { cachedNick, getNick } from '#lib/api/web-me.ts';
 	import { courseKey } from '#lib/env.ts';
 	import { todayIso } from '#lib/time.ts';
 
@@ -44,10 +46,17 @@
 	let sessions = $state<DeskSession[] | null>(null);
 	let listErr = $state(false);
 	const today = todayIso();
+	const PAGE = 50;
+	// 问候语里的称呼：先用本机缓存立刻画出来，服务端那份到了再对齐（没设过 = 只问好）
+	let nick = $state(cachedNick());
+	const now = Date.now();
 
 	onMount(() => {
+		getNick()
+			.then((n) => (nick = n))
+			.catch(() => {}); // 拿不到就用缓存那份，不挡开课台
 		api
-			.listSessions({ limit: 50 })
+			.listSessions({ limit: PAGE })
 			.then((r) => {
 				sessions = r.sessions;
 				guess = guessCourse(r.sessions, Date.now());
@@ -88,20 +97,24 @@
 	const when = $derived(got ? dayLabel(dayMs(String(got.date || got.data.date || ''))) : '');
 	const duties = $derived(got ? deskDuties(got.data.duties, today) : []);
 	const notes = $derived(recentNotes(sessions ?? []));
+	// 顶上那句问候：规则全在 greet.ts；回顾还在拿的时候先不算截止（免得先说一句、回顾到了又换一句）
+	const g = $derived(greet({ now, nick, sessions: loading ? null : sessions, guess, duties, pageLimit: PAGE }));
 	// 键带课名：换一门课时同位置的要点不继承上一门的「已展开」
 	let shown = $state<Record<string, boolean>>({});
 </script>
 
 <div class="desk">
 	<section class="main" aria-label="上一节">
+		<h1 class="hi">{g.hello}</h1>
+		<!-- 一句有数据撑着的话；还没算出来时占住一行高度，到了再淡入，不推动下面的东西 -->
+		<p class="say">{#key g.line}<span in:rise={{ y: 0 }}>{g.line}</span>{/key}</p>
 		{#if loading}
 			<div class="sk" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3 s"></i></div>
 		{:else if hit === 'error' || (listErr && !target)}
 			<p class="lab" in:rise={{ y: 0 }}>没拿到上一节的回顾，网络好了刷新一下。笔记都还在，开课不受影响。</p>
-			<h1 class="last" in:rise={{ delay: 40, y: 12 }}>今天上哪门课？</h1>
 		{:else if target && rc && (rc.points.length || rc.open.length || title)}
 			<p class="lab" in:rise={{ y: 0 }}>{recapLabel(title ? target : '', when, sure)}</p>
-			<h1 class="last" in:rise={{ delay: 40, y: 12 }}>{title || target}</h1>
+			<h2 class="last" in:rise={{ delay: 40, y: 12 }}>{title || target}</h2>
 			{#if rc.points.length}
 				<ul class="pts" in:rise={{ delay: 90, y: 8 }}>
 					{#each rc.points.slice(0, 3) as pt, i (i)}
@@ -119,9 +132,7 @@
 				<p class="open" in:rise={{ delay: 140 }}>你标了 {rc.open.length} 处没听懂：{rc.open.join('；')}</p>
 			{/if}
 		{:else}
-			<!-- 和有回顾时同一个结构（小字一行 + 大标题），左栏小字与右栏小标题顶边对齐 -->
 			<p class="lab" in:rise={{ y: 0 }}>下课后，这里会放上一节的要点</p>
-			<h1 class="last" in:rise={{ delay: 40, y: 12 }}>今天上哪门课？</h1>
 		{/if}
 		<div class="go">{@render children()}</div>
 	</section>
@@ -188,6 +199,24 @@
 		flex-direction: column;
 		min-width: 0;
 	}
+	/* 问候（12-14）：开课台最大的一行；下面那句数据话是次级。上节回顾退成第二层（标题从 display 降到 xl） */
+	.hi {
+		margin: 0;
+		font-size: var(--fs-display);
+		font-weight: 700;
+		line-height: var(--lh-tight);
+		letter-spacing: -0.02em;
+		text-wrap: balance;
+	}
+	.say {
+		min-height: calc(var(--fs-l) * 1.5); /* 话还没算出来时先占住，到了不推动下面 */
+		margin: 10px 0 44px; /* 和下面的上节回顾隔开：问候是一组，回顾是另一组 */
+		max-width: 32em;
+		font-size: var(--fs-l);
+		line-height: 1.5;
+		color: var(--t2);
+		text-wrap: pretty;
+	}
 	.lab {
 		margin: 0;
 		font-size: var(--fs-s);
@@ -195,9 +224,9 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.last {
-		margin: 12px 0 0;
-		max-width: 14em;
-		font-size: var(--fs-display);
+		margin: 10px 0 0;
+		max-width: 18em;
+		font-size: var(--fs-xl);
 		font-weight: 700;
 		line-height: var(--lh-tight);
 		letter-spacing: -0.02em;
@@ -370,11 +399,15 @@
 	   骨架、开课胶囊、右栏两个小标题一组一组从下面略糊处浮上来（间隔 30–60ms、越往后越短，整组 ≈ 450ms 内落定），
 	   数据到了再由 rise()（脚本里）接着浮上来，前后是同一种动作。
 	   站内换页进来时（layout 打了 data-nav）整页已经有换页过渡，这里不再放 */
+	.hi,
 	.main > .sk,
 	.go,
 	.side > h2,
 	.side > .sk {
 		animation: enter 360ms var(--ease) both;
+	}
+	.main > .sk {
+		animation-delay: 40ms;
 	}
 	.go {
 		animation-delay: 90ms;
@@ -387,7 +420,7 @@
 	.side > .h-notes + .sk {
 		animation-delay: 110ms;
 	}
-	:global(:root[data-nav]) :is(.main > .sk, .go, .side > h2, .side > .sk) {
+	:global(:root[data-nav]) :is(.hi, .main > .sk, .go, .side > h2, .side > .sk) {
 		animation: none;
 	}
 	@keyframes enter {
@@ -398,7 +431,7 @@
 		}
 	}
 
-	/* 骨架：和成品同形（小字一行、大标题一行、两行要点） */
+	/* 骨架：和成品同形（小字一行、回顾标题一行、两行要点；问候那两行不走骨架，一开始就在） */
 	.sk {
 		display: grid;
 		gap: 14px;
@@ -415,7 +448,7 @@
 	}
 	.sk .l2 {
 		width: min(520px, 80%);
-		height: calc(var(--fs-display) * 1.1);
+		height: calc(var(--fs-xl) * 1.15);
 		margin-bottom: 14px;
 	}
 	.sk .l3 {

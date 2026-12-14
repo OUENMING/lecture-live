@@ -23,8 +23,8 @@ export interface Guess {
 
 const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
-/** 当地的年月日、星期、时分（zone 不传 = 这台电脑的时区） */
-function parts(ms: number, zone?: string) {
+/** 当地的年月日、星期、时分（zone 不传 = 这台电脑的时区）；问候语（greet.ts）也用 */
+export function parts(ms: number, zone?: string) {
 	const f = new Intl.DateTimeFormat('en-US', {
 		timeZone: zone,
 		year: 'numeric',
@@ -114,6 +114,8 @@ export interface DeskDuty {
 	/** 大数字下面那行（`周五`）；没日期写 recap 里原来的说法 */
 	sub: string;
 	type: string;
+	/** "YYYY-MM-DD"；没日期 = ''（问候语判「今天 / 明天截止」用） */
+	date: string;
 }
 
 /** 「接下来的事儿」：照 recap 的 14 天窗口过滤，有日期的按日期排、没日期的排后面，≤max 条 */
@@ -124,6 +126,7 @@ export function deskDuties(raw: unknown, today: string, max = 3): DeskDuty[] {
 			const t = d ? new Date(`${d}T12:00:00Z`) : null;
 			return {
 				key: d ?? '9999',
+				date: d ?? '',
 				title: String(x.title ?? '').trim(),
 				type: String(x.type ?? '').trim(),
 				num: t ? String(t.getUTCDate()) : '',

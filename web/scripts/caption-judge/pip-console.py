@@ -23,24 +23,28 @@ async def one(b, q: str) -> list[str]:
         page.on('console', on_console)
         page.on('pageerror', lambda e: errs.append(f'{who} pageerror: {e}'))
 
-    pg = await ctx.new_page()
-    watch(pg, 'main')
-    await pg.goto(f'{BASE}/class?{q}')
-    await pg.wait_for_selector('.track > .row:not(.probe)', state='attached')
-    await pg.mouse.click(600, 300)  # 拿焦点：P 键是用户手势，小窗只认这个
-    async with ctx.expect_page(timeout=5000) as info:
-        await pg.keyboard.press('p')
-    pip = await info.value
-    watch(pip, 'pip')
-    # 小窗里真挂上了字幕（不是空窗）：等到有字的一行
-    await pip.wait_for_function(
-        "() => [...document.querySelectorAll('.track > .row:not(.probe)')].some(r => r.textContent.trim())", timeout=8000
-    )
-    # 多跑几句：草稿状态机的计时器、交接、改小窗尺寸都走一遍
-    for w, h in [(480, 320), (320, 180)]:
-        await pip.set_viewport_size({'width': w, 'height': h})
-        await pip.wait_for_timeout(3000)
-    await ctx.close()
+    try:
+        pg = await ctx.new_page()
+        watch(pg, 'main')
+        # 小窗里的 Svelte 代码是主页面那个 JS 环境在跑（PipWindow 往小窗 document 里 render），它抛的错报在 main 上
+        # （12-14 红绿：只给 compact 布局抛错 → 报 main pageerror）。小窗自己的错（资源加载等）一建出来就挂上，不等 expect_page 返回
+        ctx.on('page', lambda p: p is not pg and watch(p, 'pip'))
+        await pg.goto(f'{BASE}/class?{q}')
+        await pg.wait_for_selector('.track > .row:not(.probe)', state='attached')
+        await pg.mouse.click(600, 300)  # 拿焦点：P 键是用户手势，小窗只认这个
+        async with ctx.expect_page(timeout=5000) as info:
+            await pg.keyboard.press('p')
+        pip = await info.value
+        # 小窗里真挂上了字幕（不是空窗）：等到有字的一行
+        await pip.wait_for_function(
+            "() => [...document.querySelectorAll('.track > .row:not(.probe)')].some(r => r.textContent.trim())", timeout=8000
+        )
+        # 多跑几句：草稿状态机的计时器、交接、改小窗尺寸都走一遍
+        for w, h in [(480, 320), (320, 180)]:
+            await pip.set_viewport_size({'width': w, 'height': h})
+            await pip.wait_for_timeout(3000)
+    finally:  # 中途超时 / 抛错也要关掉这个 context 和它的小窗，下一个 query 不叠着旧窗口跑
+        await ctx.close()
     return errs
 
 

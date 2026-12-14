@@ -275,8 +275,9 @@
 			track.style.transform = `translate3d(0, ${now + d}px, 0)`;
 		}
 		const tail = snap ? glide.apply(snap) : [];
-		if (final) {
-			const cur = track.lastElementChild as HTMLElement;
+		// 空列（小窗紧凑版不放预留槽：开课还没出字时按 P，列里一行都没有）没有当前句可按
+		const cur = track.lastElementChild as HTMLElement | null;
+		if (final && cur) {
 			const drift = cur === pinEl ? layoutY(cur) - pinY : Infinity;
 			// 当前句自己没挪（offsetTop 是整数，差 1 px 以内算没挪），只是上面的句子被它的英文折行 / 留白变化推走了：
 			// 整列反转了 d，它反着抵掉，整列滑的时候它不动

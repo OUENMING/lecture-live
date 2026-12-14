@@ -23,7 +23,10 @@ REC = '''(secs) => new Promise((res) => {
     const vr = v.getBoundingClientRect(); const fr = [];
     for (const r of v.querySelectorAll('.track > .row:not(.probe)')) {
       const p = r.querySelector('.en'); const z = r.querySelector('.zh');
-      const k = (p.textContent || '').trim().slice(0, 24); if (!k) continue;
+      // 认句用英文本体：去掉说话人标签（.spk）和 Grow 整句重写时留着淡出的旧句（.out），同 tail-glide.ts 的 enOf；
+      // 不去的话交接 / 回改那一帧 key 对不上、被跳过，正好漏掉要抓的那一拍
+      let t = ''; const walk = (n) => { for (const c of n.childNodes) { if (c.nodeType === 3) t += c.textContent; else if (c.nodeType === 1 && !c.matches('.spk, .out')) walk(c); } }; walk(p);
+      const k = t.trim().slice(0, 24); if (!k) continue;
       const sc = r.offsetWidth ? r.getBoundingClientRect().width / r.offsetWidth : 1;
       const kind = r.classList.contains('draft') ? 'd' : r.classList.contains('orphan') ? 'o' : 'r';
       fr.push([k, p.getBoundingClientRect().top - vr.top, z.getBoundingClientRect().top - vr.top, sc, kind]);

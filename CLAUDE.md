@@ -13,7 +13,7 @@ ClassLive —— 作者自用的**实时英译中课堂字幕**工具：采音�
 | 分支（什么时候读） | 读哪个 |
 |---|---|
 | ⭐⭐ **第一次接手 / 新会话** —— 全景手册（现状、硬规矩、事故与教训、开关登记、公开的账 §10） | `docs/HANDBOOK.md` |
-| ⭐⭐⭐ **当前：3.15.0**（说话人分离开关默认关 + Soniox 流续接）—— 改了什么看 `CHANGELOG.md` 的 [3.15.0] 节；这一轮的根因、验法、遗留看交接 | `CHANGELOG.md`、`docs/HANDOFF-20261203-3.15.0-web-1.3.0.md` |
+| ⭐⭐⭐ **当前：桌面 3.16.0（12-10）/ 网页 1.4.0** —— 改了什么看 `CHANGELOG.md` 最上面一节；12-10 那次上线的总账与回滚点看交接 | `CHANGELOG.md`、`docs/HANDOFF-20261203-3.15.0-web-1.3.0.md`（3.15.0 那轮的根因与遗留，仍有效） |
 | ⭐ **课后笔记 v2**：生成 `note_v2.py`（REVIEW/ALIGN/VERIFY/OVERVIEW/REPAIR/SHORTEN 提示词）→ 代码核数 `note_math.py`（program / conserve / deriv，无 LLM）→ 讲没讲过 `note_guards.py`（检索 + Jev）→ 渲染 `note_html.py` / `note_render.py` → 落盘 `obsidian_writer.py`。规矩：**修复必须跨学科通用**（没人二审、自动生成），改完要过冻结判据集 | `tests/fixtures/notes_bench/`、`scripts/notes_bench.py`（联网跑量器，test key） |
 | ⭐⭐ **main 上未推送的一批**（12-03 夜：EN/ZH 倒序、开课补笔记、测试隔离、课件抽取；Worker 种子词 / 网页只读调试通道已上线）—— 下一版发版前先读 | `docs/HANDOFF-20261203-night-unreleased.md` |
 | 上一条线：3.9.4（通行码代付 Jev / 草稿段尾收尾 / 封口句译文锁定） | `docs/HANDOFF-20261012-3.9.4.md` |

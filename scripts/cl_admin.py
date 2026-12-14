@@ -11,6 +11,9 @@
     ClassLive.app/Contents/MacOS/python scripts/cl_admin.py limit liming --tokens 2000000 --asr-s none --devices 3
     ClassLive.app/Contents/MacOS/python scripts/cl_admin.py limit liming --web-rt-s 7200
                                                        # 网页日实时转写秒数（默认 5 h）；none = 不限，default = 跟随全局
+    ClassLive.app/Contents/MacOS/python scripts/cl_admin.py limit liming --ai-yuan 20
+                                                       # AI 钱包每月多少元（BLDdoc 文档翻译 / 以后的课后问答共用）；
+                                                       # default = 跟随全局 AI_DEFAULT_FEN（默认 ¥10）。没有「不限」
     ClassLive.app/Contents/MacOS/python scripts/cl_admin.py delete cl-test-1778295d5eb5c1b0 --yes
                                                        # ⚠️ 不可逆：码 + 设备 + 全部用量一起没了
     ClassLive.app/Contents/MacOS/python scripts/cl_admin.py route                  # 看当前生效的对话上游表
@@ -88,6 +91,31 @@ def _who(x: str) -> dict:
 
 def _date(ms) -> str:
     return dt.datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d") if ms else "—"
+
+
+def _ai_fen_arg(v: str):
+    """--ai-yuan：元 → 整数分；default / null = 跟随全局（发 null）。负数、不限都不收（钱包没有不限）。"""
+    t = v.strip().lower()
+    if t in ("default", "null", "全局", "跟随"):
+        return None
+    try:
+        fen = round(float(t) * 100)
+    except ValueError:
+        sys.exit(f"--ai-yuan 要数字（元）或 default，收到「{v}」")
+    if fen < 0:
+        sys.exit("--ai-yuan 不能是负数")
+    return fen
+
+
+def _ai_yuan(fen) -> str:
+    return "跟随全局" if fen is None else f"¥{fen / 100:g}/月"
+
+
+def _ai_month(c: dict) -> str:
+    """list 那一列：本月用了多少 / 上限（Worker 老版本没这些键 → 「—」）。"""
+    if "monthly_ai_fen" not in c:
+        return "—"
+    return f"¥{c.get('ai_used_fen', 0) / 100:g}/¥{c['monthly_ai_fen'] / 100:g}"
 
 
 def _limit_arg(v: str | None):
@@ -170,6 +198,7 @@ def main(argv=None) -> int:
     lim.add_argument("--tokens"); lim.add_argument("--asr-s"); lim.add_argument("--devices", type=int)
     # 网页实时转写的日额度：数字 = 秒；`none` = 不限；`default` = 跟随全局 WEB_DAILY_RT_S。
     lim.add_argument("--web-rt-s", help="网页日实时转写秒数：数字 / none（不限）/ default（跟随全局）")
+    lim.add_argument("--ai-yuan", help="AI 钱包每月元数（可带两位小数）/ default（跟随全局 AI_DEFAULT_FEN）")
     dl = sub.add_parser("delete"); dl.add_argument("code"); dl.add_argument("--yes", action="store_true")
     rt = sub.add_parser("route")
     rt.add_argument("cls", nargs="?", help="调用类（note / polish / prep / chapter / * …）")
@@ -190,11 +219,11 @@ def main(argv=None) -> int:
         print(f"   到期 {_date(out['expires'])} · 最多 {out['max_devices']} 台设备 · 不限额")
     elif ns.cmd == "list":
         rows = _post("list", {})["codes"]
-        print(f"{'名字':<10} {'状态':<6} {'设备':<6} {'到期':<11} {'最后在线':<11} 码")
+        print(f"{'名字':<10} {'状态':<6} {'设备':<6} {'到期':<11} {'最后在线':<11} {'AI 本月':<14} 码")
         for c in sorted(rows, key=lambda c: c["name"]):
             st = "吊销" if c["revoked"] else "有效"
             print(f"{c['name']:<10} {st:<6} {str(c['devices'] + c.get('web_devices', 0)) + '/' + str(c['max_devices'] if c['max_devices'] is not None else '∞'):<6} {_date(c['expires']):<11} "
-                  f"{_date(c['last_seen']):<11} {c['code']}")
+                  f"{_date(c['last_seen']):<11} {_ai_month(c):<14} {c['code']}")
     elif ns.cmd == "stats":
         # Worker 侧 2026-10-14 起只回一种形状：{days: [{day, rows}], from, to}（单日就是长度 1）。
         out = _post("stats", {"day": ns.day} if ns.day else {"days": ns.days})
@@ -265,11 +294,14 @@ def main(argv=None) -> int:
             v = ns.web_rt_s.strip().lower()
             body["daily_web_rt_s"] = None if v in ("default", "null", "全局", "跟随") else (
                 "none" if v in ("none", "unlimited", "不限") else float(v))
+        if ns.ai_yuan is not None:
+            body["monthly_ai_fen"] = _ai_fen_arg(ns.ai_yuan)
         if ns.devices:
             body["max_devices"] = ns.devices
         out = _post("limit", body)
         print(f"✅ {out['name']}：每天 token {out['daily_tokens'] or '不限'} · 转写秒 {out['daily_asr_s'] or '不限'}"
-              f" · 网页转写 {_web_rt(out.get('daily_web_rt_s'))} · 设备 {out['max_devices']}")
+              f" · 网页转写 {_web_rt(out.get('daily_web_rt_s'))} · 设备 {out['max_devices']}"
+              f" · AI 钱包 {_ai_yuan(out.get('monthly_ai_fen'))}")
     return 0
 
 

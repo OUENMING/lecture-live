@@ -9,6 +9,8 @@
 #                                         #   管道灌入不回显。⚠️ 不写这个写法就会被问「怎么没让我输 key」——2026-10-12）
 #   wrangler secret put ADMIN_TOKEN       # 一人一码：/v1/admin/* 只认它（scripts/cl_admin.py 读 ~/.classlive/asr-admin-token）
 #   wrangler secret put ADMIN_RO_TOKEN    # 只读管理令牌（2026-11-22）：只放行 list/stats/quota/minutes/devices/web/*/runner/state/routes/get，写操作 403；VPS 远程面板用（~/.classlive/asr-admin-token 在 VPS 上放的就是它）
+#   wrangler secret put TURNSTILE_SECRET  # 可选（2026-12-14）：Turnstile 挂件的 secret；不配 = 人机验证关、登录照常（src/turnstile.js）。
+#                                         # 配了就 fail-closed；再配 TURNSTILE_HOSTNAMES（[vars]，逗号分隔，如 class.bldcam.page）核来源域名
 #   wrangler secret put SONIOX_KEY        # 实时转写的临时 key 由它签发（美国区项目）。⚠️ 这把主 key 的权限要有
 #                                         #   **Temporary API keys** + Speech-to-Text；临时 key 才下发，主 key 不出 Worker。
 #   wrangler secret put SONIOX_KEY_JP     # 可选：日本区项目的 key（CN/HK/MO/TW/JP/KR 访客 + 亚洲/大洋洲访客走 api.jp.*）。
@@ -28,6 +30,11 @@
 #   CHAT_ROUTES                           # 可选：不带 DO 表时的上游路由（`chapter=deepseek,note=cc,*=deepseek`）。
 #                                         #   **只在没写 DO 表时才看得出**：`cl_admin.py route …` 写进 DO 的那张表优先级更高。
 #   ROUTE_OVERRIDE_PASSES（可选，默认 "test1"）：哪些码名能用 X-ClassLive-Route 单请求指定上游（A/B 用；逗号分隔）
+#   wrangler secret put DOC_SERVICE_TOKEN # BLDdoc 服务器调 /v1/doc/{check,usage,telemetry} 用（2026-12-13，src/doc-routes.js）。
+#                                         #   新生成、≥16 字符，同一个值写进 VPS 的 /etc/blddoc/blddoc.env。**不配 = 三条路由全 401**（fail-closed）。
+#   AI_DEFAULT_FEN（可选，普通变量，默认 "1000" = ¥10）：AI 钱包每码每月默认多少分；单码用 `cl_admin.py limit <名> --ai-yuan` 覆盖。
+#   AI_DAY_FACTOR（可选，普通变量，默认 "2"，<1 当配错）：按天的闸，当天上限 = 系数 × 今天开始时月剩 ÷ 本月剩余天数（含当天）。
+#                                         #   没有「不限」：配错 / 写 none 一律回 1000（passes-core.aiDefaultFen）。
 #   wrangler deploy
 #
 # 实时转写的会话上限默认 3 h。要改就加一段 [vars]（可选，不写就用默认）：

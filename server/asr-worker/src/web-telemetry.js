@@ -4,6 +4,7 @@
 //   dataRoute(request, env, hit, name) -> Response(204)                              读 body / 校验 / 写 R2
 //   adminWeb(env, path, body) -> Response                                            /v1/admin/web/{list,get}（令牌在 handler）
 //   DATA_KINDS / dataOff(env, kind)                                                  开关与种类
+//   writeTelemetry(env, {name, session_id, events, country, colo, app})              一批事件落 R2（网页与 BLDdoc 共用，2026-12-13）
 // 为什么这样：测试用户都已授权采集，目标是**尽可能多拿到能重建故障的数据**；硬约束是任何一条失败都不能影响上课 ——
 // 所以校验只做「能落盘」的最低限度（体积 / 事件是数组 / 段号 / 会话号形状），事件内容一个字段都不解析；
 // 写 R2 失败只记一行日志、照回 204（客户端本来就是 fire-and-forget，回 5xx 只会让它重试并拖慢上课）。
@@ -12,8 +13,9 @@
 const TELEMETRY_MAX = 64 * 1024;
 const EVENTS_MAX = 500;
 const AUDIO_MAX = 4 * 1024 * 1024;
-// 本机会话号 = `web-<日期>-<时分秒>-<uuid 前 6 位 hex>`（web/src/lib/live/connect.ts newSessionId）
-const SESSION_ID = /^(s_[0-9a-f]{12}|web-\d{8}-\d{6}-[0-9a-f]{6})$/;
+// 本机会话号 = `web-<日期>-<时分秒>-<uuid 前 6 位 hex>`（web/src/lib/live/connect.ts newSessionId）；
+// BLDdoc 同形状换前缀 `doc-`（它自己的阅读会话，2026-12-13）。
+const SESSION_ID = /^(s_[0-9a-f]{12}|(web|doc)-\d{8}-\d{6}-[0-9a-f]{6})$/;
 const NAME_OK = /^[a-z0-9]{1,16}$/;
 const DATA_PREFIX = ["telemetry/", "audio/"];
 const EXT = [["audio/webm", "webm"], ["video/webm", "webm"], ["audio/ogg", "ogg"], ["audio/mp4", "mp4"]];
@@ -54,19 +56,34 @@ async function telemetry(request, env, name) {
   if (!Array.isArray(body?.events)) return json({ error: "bad_body", detail: "events" }, 400);
   if (body.events.length > EVENTS_MAX) return json({ error: "too_large", detail: "events" }, 413);
 
-  const rx_at = Date.now();
-  const country = String(request.cf?.country || "").slice(0, 2);
-  const colo = String(request.cf?.colo || "").slice(0, 4);
-  const sid = sessionOf(body?.session_id);
-  const lines = body.events.map((e) => {
-    const row = e && typeof e === "object" && !Array.isArray(e) ? e : { event: e };
-    // 服务端字段与事件同层，且**覆盖在后**：客户端伪造的 rx_at / name 一律被这里盖掉。
-    return JSON.stringify({ ...row, rx_at, country, colo, name, session_id: sid === "nosession" ? undefined : sid });
+  await writeTelemetry(env, {
+    name, session_id: body?.session_id, events: body.events,
+    country: request.cf?.country, colo: request.cf?.colo,
   });
-  const key = `telemetry/${day(rx_at)}/${name}/${sid}/${rx_at}-${rand4()}.ndjson`;
-  await put(env, key, lines.join("\n") + "\n", "application/x-ndjson");
   return done();
 }
+
+// 一批事件写成一个 ndjson 对象。调用方先验过体积 / events 是数组 / 条数（≤ EVENTS_MAX）。
+// 服务端字段与事件同层，且**覆盖在后**：客户端伪造的 rx_at / name / app 一律被这里盖掉。
+// `app` 只有 BLDdoc 传（"blddoc"）；网页不传 → 行里没有这一键（老数据形状逐字不变）。
+// 键 `telemetry/<UTC 日>/<码名>/<session_id 或 nosession>/<rx_at>-<4hex>.ndjson`：tail / 汇总脚本 / 删除我的数据都按这个前缀走。
+export async function writeTelemetry(env, { name, session_id, events, country, colo, app }) {
+  const rx_at = Date.now();
+  const safe = NAME_OK.test(String(name || "")) ? name : "unknown";
+  const cc = String(country || "").slice(0, 2);
+  const co = String(colo || "").slice(0, 4);
+  const sid = sessionOf(session_id);
+  const extra = app ? { app } : {};
+  const lines = events.map((e) => {
+    const row = e && typeof e === "object" && !Array.isArray(e) ? e : { event: e };
+    return JSON.stringify({ ...row, rx_at, country: cc, colo: co, name: safe, ...extra, session_id: sid === "nosession" ? undefined : sid });
+  });
+  const key = `telemetry/${day(rx_at)}/${safe}/${sid}/${rx_at}-${rand4()}.ndjson`;
+  return put(env, key, lines.join("\n") + "\n", "application/x-ndjson");
+}
+
+export const TELEMETRY_LIMITS = Object.freeze({ bytes: TELEMETRY_MAX, events: EVENTS_MAX });
+export { readCapped };
 
 async function audio(request, env, hit, name) {
   if (!SESSION_ID.test(hit.id)) return json({ error: "not_found", detail: "session_id" }, 404);

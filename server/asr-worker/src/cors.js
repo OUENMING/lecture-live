@@ -8,7 +8,8 @@
 // GET / PUT / DELETE（只这一族；Soniox key 与翻译两条代付路径仍只放 POST）。
 // W18 加 `PATCH …/session/:id`（改课名）—— PATCH 也只在这一族放行。
 
-const PATHS = new Set(["/v1/soniox/key", "/v1/chat/completions"]);
+// /v1/doc/client-telemetry：BLDdoc 读者浏览器（class.bldcam.page/doc/，同 WEB_ORIGIN）直发阅读遥测，见 doc-routes.js
+const PATHS = new Set(["/v1/soniox/key", "/v1/chat/completions", "/v1/doc/client-telemetry"]);
 const WEB_PREFIX = "/v1/web/";
 const ALLOW_METHODS = "POST, OPTIONS";
 const WEB_ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
@@ -56,7 +57,8 @@ export function preflight(request, env) {
 // 名单里其他路径（老路由）的 GET 原地不动。POST / PUT / DELETE 一律补。
 export function withCors(request, env, res) {
   const isGet = request.method === "GET" || request.method === "HEAD";
-  const web = new URL(request.url).pathname.startsWith(WEB_PREFIX);
+  const p = new URL(request.url).pathname;
+  const web = p.startsWith(WEB_PREFIX) || p === "/v1/doc/client-telemetry";   // 这两处会回 x-cl-telemetry: off
   if (isGet && !web) return res;
   const origin = allowOrigin(request, env);
   if (!origin) return res;

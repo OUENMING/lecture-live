@@ -21,7 +21,18 @@
 //                          ⚠️ mins 是 2026-10-14 晚加的（作者：「面板能不能精确到分钟」）。键是当天分钟号，
 //                             **天然封顶 1440 个**（最坏约 45 KB，DO 单值上限 128 KiB）；`stats` 不回它（太大），
 //                             要看走 `/admin/minutes`。老记录没有这键。
-// ⚠️ `/admin/delete` 把上面三种键一起删掉；它只认完整码 + `yes:true`（见 #remove）。
+//   aim:<YYYY-MM>:<码>     {fen, by:{doc:{fen, pages, ocr_pages, refine_pages, tokens_in, tokens_out}, ask?:{…}}}
+//                          AI 钱包（2026-12-13，总筹 R6，docs/PLAN-ai-hub-20261213.md）：**一个码一个月一个钱包**，
+//                          by 下按产品分账（doc = BLDdoc 文档翻译；以后课后问答加 ask）—— by 的键不写死，
+//                          新产品来了直接多一格。fen 是整数分（BLDdoc 只报整分，零头自己结转）。上限看
+//                          code:<码>.monthly_ai_fen；**老码没有这字段 → env AI_DEFAULT_FEN（默认 1000 = ¥10）**，
+//                          绝不当「不限」（钱是 Owen 付的）。月份按 UTC。
+//   aid:<YYYY-MM-DD>:<码>  形状同 aim:（UTC 日）。**按天的闸**（Owen 2026-12-13：「根据当天的额度分配或实时更新」）：
+//                          当天上限 = floor(AI_DAY_FACTOR × 今天开始时本月还剩的钱 ÷ 本月还剩几天（含今天）)，
+//                          AI_DAY_FACTOR 默认 2（读书是一阵一阵的，允许某天用到平均的两倍）；今天多用了，
+//                          后面每天的份额自动变少，少用了自动变多 —— 不设单码的 daily 字段，月额度是唯一的旋钮。
+//                          ai/check 的 fen_left = min(月剩, 今天剩)，limit 说是哪个先卡住（month / day）。
+// ⚠️ `/admin/delete` 把上面几种键一起删掉；它只认完整码 + `yes:true`（见 #remove）。
 // ⚠️ 只记数字 + **客户端自报的版本号**（`vers`，形状受限、个数封顶，见 VER_RE / VER_MAX_KEYS）：
 //    不记文本、音频、IP。日志里也只出现码的「名字段」。
 //
@@ -58,6 +69,31 @@ export function webRtS(env) {
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_WEB_RT_S;          // 写错就回默认，别把整条路打死
 }
+// AI 钱包每月默认多少分（Owen 2026-12-13：¥10）。env `AI_DEFAULT_FEN` 改全局；单码 `monthly_ai_fen` 覆盖。
+// ⚠️ 没有「不限」这一档：配错 / 没配一律回默认，别把老码静默放成无底洞。
+export const DEFAULT_AI_FEN = 1000;
+export const TEL_PER_MIN = 6;   // BLDdoc 浏览器遥测：每码每分钟最多几批（前端 60 s 一批 + 藏页面时补一批，6 很宽）
+export function aiDefaultFen(env) {
+  const n = Number(String(env?.AI_DEFAULT_FEN ?? "").trim() || NaN);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_AI_FEN;
+}
+const AI_PRODUCT_RE = /^[a-z]{2,12}$/;
+// 每个产品那一格只收这几个计数（形状由这里管，调用方多给的字段丢掉）
+const AI_FIELDS = { doc: ["fen", "pages", "ocr_pages", "refine_pages", "tokens_in", "tokens_out"] };
+const month = (now) => new Date(now).toISOString().slice(0, 7);
+const day = (now) => new Date(now).toISOString().slice(0, 10);
+export const DEFAULT_AI_DAY_FACTOR = 2;
+export function aiDayFactor(env) {
+  const n = Number(String(env?.AI_DAY_FACTOR ?? "").trim() || NaN);
+  return Number.isFinite(n) && n >= 1 ? n : DEFAULT_AI_DAY_FACTOR;    // <1 会让月额度花不完，当配错
+}
+// 当天上限（分）。monthCap 月上限，usedBeforeToday 今天之前本月已用，now 现在（UTC）。纯函数，单测直接打。
+export function aiDayCap(monthCap, usedBeforeToday, now, factor = DEFAULT_AI_DAY_FACTOR) {
+  const d = new Date(now);
+  const daysInMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  const daysLeft = daysInMonth - d.getUTCDate() + 1;
+  return Math.floor(factor * Math.max(0, monthCap - usedBeforeToday) / daysLeft);
+}
 export const CODE_RE = /^cl-[a-z0-9]{1,16}-[0-9a-f]{16}$/;
 const NAME_RE = /^[a-z0-9]{1,16}$/;
 const INSTALL_RE = /^[0-9a-f]{32}$/;
@@ -65,7 +101,6 @@ const INSTALL_RE = /^[0-9a-f]{32}$/;
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
 
-const day = (now) => new Date(now).toISOString().slice(0, 10);
 const num = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
 const limitOrNull = (v) => (v === null || v === undefined ? null : Number.isFinite(v) && v >= 0 ? v : undefined);
 // 网页实时转写的日额度多一个状态（2026-11-17）：
@@ -144,6 +179,10 @@ export class PassCore {
     switch (path) {
       case "/check": return json(await this.check(body));
       case "/usage": await this.usage(body); return json({ ok: true });
+      // AI 钱包（BLDdoc 先用，见文件头 aim:）。鉴权在 handler（DOC_SERVICE_TOKEN），这里只管账。
+      case "/ai/check": return json(await this.aiCheck(body));
+      case "/ai/usage": return json(await this.aiUsage(body));
+      case "/ai/tel-gate": return json(await this.aiTelGate(body));
       case "/admin/add": return json(await this.add(body));
       case "/admin/list": return json(await this.list());
       case "/admin/revoke": return json(await this.#edit(body, (c) => { c.revoked = true; }));
@@ -266,6 +305,77 @@ export class PassCore {
     await this.storage.put(k, u);
   }
 
+  // 钱包剩多少：{ok, name, fen_left, limit, month_fen, used_fen, day_fen, day_used_fen, by}
+  // 或 {ok:false, reason: unknown|revoked|expired}。fen_left = min(月剩, 今天剩)；limit = 先卡住的那个（month / day）。
+  // 钱用完了仍回 ok:true + fen_left:0（码本身是好的；「这月没钱了」由调用方告诉用户哪天恢复）。不登记设备。
+  async aiCheck({ code }) {
+    if (!CODE_RE.test(code || "")) return { ok: false, reason: "unknown" };
+    const c = await this.storage.get(`code:${code}`);
+    if (!c) return { ok: false, reason: "unknown" };
+    const now = this.now();
+    if (c.revoked) return { ok: false, reason: "revoked", name: c.name };
+    if (now >= c.expires) return { ok: false, reason: "expired", name: c.name };
+    const a = (await this.storage.get(`aim:${month(now)}:${code}`)) || {};
+    const t = (await this.storage.get(`aid:${day(now)}:${code}`)) || {};
+    return { ok: true, name: c.name, ...this.#aiLeft(c, num(a.fen), num(t.fen), now), by: a.by || {} };
+  }
+
+  #aiLeft(c, used, today, now) {
+    const cap = this.#aiCap(c);
+    const dayCap = aiDayCap(cap, used - today, now, aiDayFactor(this.env));
+    const m = Math.max(0, cap - used), d = Math.max(0, dayCap - today);
+    return { fen_left: Math.min(m, d), limit: m <= d ? "month" : "day", month_fen: cap, used_fen: used, day_fen: dayCap, day_used_fen: today };
+  }
+
+  // BLDdoc 浏览器发阅读遥测前过的闸（/v1/doc/client-telemetry）：只看码在不在、吊没吊销、过没过期；
+  // **不登记设备、不看转写 / AI 额度**（遥测不该受上课那几道闸限制，总筹 12-14）。
+  // 限流：每码每分钟 ≤ TEL_PER_MIN 批。计数只放内存（这个 DO 只有一个实例；被驱逐就清零，最多多放几批，可接受），
+  // 不写 storage：一批遥测本来就要过这一次 DO，不再多花一次写。
+  async aiTelGate({ code }) {
+    if (!CODE_RE.test(code || "")) return { ok: false, reason: "unknown" };
+    const c = await this.storage.get(`code:${code}`);
+    if (!c) return { ok: false, reason: "unknown" };
+    const now = this.now();
+    if (c.revoked) return { ok: false, reason: "revoked" };
+    if (now >= c.expires) return { ok: false, reason: "expired" };
+    const minute = Math.floor(now / 60000);
+    if (this.telMinute !== minute) { this.telMinute = minute; this.telCount = new Map(); }
+    const n = (this.telCount.get(code) || 0) + 1;
+    this.telCount.set(code, n);
+    if (n > TEL_PER_MIN) return { ok: false, reason: "rate" };
+    return { ok: true, name: c.name };
+  }
+
+  #aiCap(c) {
+    const v = c.monthly_ai_fen;
+    return Number.isFinite(v) && v >= 0 ? v : aiDefaultFen(this.env);
+  }
+
+  // 记一笔：只加不减（负数 / 非数当 0），计数取整。product 缺省 doc。码不能用照样拒（别给吊销的码记账也别报错吞掉）。
+  async aiUsage(body) {
+    const { code } = body || {};
+    const product = body?.product ?? "doc";
+    if (!AI_PRODUCT_RE.test(product) || !AI_FIELDS[product]) return { ok: false, reason: "product" };
+    if (!CODE_RE.test(code || "")) return { ok: false, reason: "unknown" };
+    const c = await this.storage.get(`code:${code}`);
+    if (!c) return { ok: false, reason: "unknown" };
+    const now = this.now();
+    const add = (rec) => {                                // 月账和日账同一个形状、同一笔加法
+      const by = rec.by && typeof rec.by === "object" ? rec.by : {};
+      const cell = by[product] && typeof by[product] === "object" ? by[product] : {};
+      for (const f of AI_FIELDS[product]) cell[f] = num(cell[f]) + Math.floor(num(Number(body[f])));
+      by[product] = cell;
+      rec.by = by;
+      rec.fen = num(rec.fen) + Math.floor(num(Number(body.fen)));
+      return rec;
+    };
+    const km = `aim:${month(now)}:${code}`, kd = `aid:${day(now)}:${code}`;
+    const a = add((await this.storage.get(km)) || {});
+    const t = add((await this.storage.get(kd)) || {});
+    await this.storage.put({ [km]: a, [kd]: t });
+    return { ok: true, ...this.#aiLeft(c, a.fen, t.fen, now) };
+  }
+
   async add({ name, days, max_devices }) {
     const n = String(name || "").toLowerCase();
     if (!NAME_RE.test(n)) return { error: "name: 1–16 位小写字母或数字" };
@@ -292,11 +402,15 @@ export class PassCore {
       // 网页设备另算（2026-11-20：只在网页上课的码，面板曾显示「0 台 · 从没用过」）。
       // `devices` / `last_seen` 仍只数桌面 —— cl_admin list 与老面板按这个口径读，别改它的含义。
       const webDevs = (await this.storage.get(`${WEB_DEVICE_PREFIX}${code}`)) || {};
+      const aim = (await this.storage.get(`aim:${month(this.now())}:${code}`)) || {};
       out.push({ code, ...c, devices: Object.keys(devs).length,
                  last_seen: Math.max(0, ...Object.values(devs).map((d) => d.last)),
                  web_devices: Object.keys(webDevs).length,
                  web_last_seen: Math.max(0, ...Object.values(webDevs).map((d) => d.last)),
-                 rt_web_s: num(u.rt_web_s), rt_s: num(u.rt_s) });
+                 rt_web_s: num(u.rt_web_s), rt_s: num(u.rt_s),
+                 // AI 钱包（本月）：上限是生效值（老码 = 全局默认），ai_fen_own 才是这个码自己写的（null = 跟随默认）
+                 monthly_ai_fen: this.#aiCap(c), ai_fen_own: Number.isFinite(c.monthly_ai_fen) ? c.monthly_ai_fen : null,
+                 ai_used_fen: num(aim.fen), ai_by: aim.by || {} });
     }
     return { codes: out };
   }
@@ -392,6 +506,11 @@ export class PassCore {
     if (!c) return { error: "unknown code" };
     const keys = [`code:${code}`, `dev:${code}`, `${WEB_DEVICE_PREFIX}${code}`];
     let days = 0;
+    for (const prefix of ["aim:", "aid:"]) {
+      for (const [k] of await this.storage.list({ prefix })) {
+        if (k.endsWith(`:${code}`)) keys.push(k);        // AI 钱包按月 / 按天的账一起删（同 use: 的理由）
+      }
+    }
     for (const [k] of await this.storage.list({ prefix: "use:" })) {
       // 冒号是分隔符。⚠️ 实测过：这里换成 `k.includes(code)` 在**当前**的键形状下是等价的
       //   （码必是 `cl-名字-16hex`，名字不含 `-`，所以任何别的键都不可能把另一个码当子串包住）——
@@ -405,6 +524,10 @@ export class PassCore {
   async #limit(body) {
     const a = limitOrNull(body.daily_asr_s), t = limitOrNull(body.daily_tokens), r = limitOrNull(body.daily_rt_s);
     const w = webRtLimit(body.daily_web_rt_s);
+    // AI 钱包：非负整数分，或 null = 跟随全局 AI_DEFAULT_FEN。**没有「不限」**（见 aiDefaultFen）。
+    const ai = !("monthly_ai_fen" in body) || body.monthly_ai_fen === null ? null
+      : Number.isInteger(body.monthly_ai_fen) && body.monthly_ai_fen >= 0 ? body.monthly_ai_fen : undefined;
+    if (ai === undefined) return { error: "monthly_ai_fen 要么是非负整数（分），要么是 null（跟随全局 AI_DEFAULT_FEN）" };
     if (a === undefined || t === undefined || r === undefined || w === undefined) {
       return { error: "限额要么是非负数，要么是 null（网页日额度 null = 跟随全局 WEB_DAILY_RT_S，\"none\" = 不限）" };
     }
@@ -413,6 +536,7 @@ export class PassCore {
       if ("daily_tokens" in body) c.daily_tokens = t;
       if ("daily_rt_s" in body) c.daily_rt_s = r;
       if ("daily_web_rt_s" in body) c.daily_web_rt_s = w;
+      if ("monthly_ai_fen" in body) c.monthly_ai_fen = ai;
       if (Number.isInteger(body.max_devices) && body.max_devices > 0) c.max_devices = body.max_devices;
     });
   }

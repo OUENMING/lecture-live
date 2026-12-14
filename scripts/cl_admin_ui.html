@@ -1565,6 +1565,18 @@ function whereOf(name){ var ae = D("ae"); if(!ae) return null; var c = {}, n = 0
   if(!n) return null; var top = Object.keys(c).sort(function(a, b){ return c[b] - c[a]; })[0]; return COUNTRY[top] || top; }
 function sxOf(name){ var sx = D("soniox"), b = sx && sx.logs && sx.logs.by_name; if(!b) return null; var a = b[name] || {}, w = b[name + "-web"] || {};
   return {sessions: (a.sessions || 0) + (w.sessions || 0), audio_s: (a.audio_s || 0) + (w.audio_s || 0), web_s: w.audio_s || 0}; }
+/* AI 钱包（2026-12-13，passes-core 的 aim:）：一个码一个月一份钱，按产品分账（doc = BLDdoc 文档翻译，以后 ask = 课后问答）。
+   老 Worker 没这些键 → 不显示。上限是生效值（没单独设 = 全局默认 AI_DEFAULT_FEN）。 */
+var AI_PRODUCT = {doc: "文档翻译", ask: "课后问答"};
+function yuan(fen){ return "¥" + (Math.round(+fen || 0) / 100).toFixed(2).replace(/\.?0+$/, ""); }
+function aiTxt(c){ return c.monthly_ai_fen == null ? null : "AI " + yuan(c.ai_used_fen) + " / " + yuan(c.monthly_ai_fen); }
+function aiTip(c){
+  var by = c.ai_by || {}, ks = Object.keys(by), lines = [];
+  ks.forEach(function(k){ var b = by[k] || {}, bits = [yuan(b.fen)];
+    if(b.pages) bits.push(num(b.pages) + " 页"); if(b.ocr_pages) bits.push("扫描 " + num(b.ocr_pages) + " 页"); if(b.refine_pages) bits.push("精修 " + num(b.refine_pages) + " 页");
+    lines.push((AI_PRODUCT[k] || k) + "：" + bits.join(" · ")); });
+  return "本月 AI 钱包 · 每月 " + yuan(c.monthly_ai_fen) + (c.ai_fen_own == null ? "（跟随全局）" : "") + "\n" + (lines.length ? lines.join("\n") : "本月还没用");
+}
 function viewPeople(){
   var l = D("list"), pr = periods(), wrap = h("div");
   var tools = h("div", {style:{display:"flex", gap:"10px", marginBottom:"16px", flexWrap:"wrap", alignItems:"center"}});
@@ -1591,7 +1603,8 @@ function viewPeople(){
       h("div.mid", null, h("div", null, h("div.lbl", null, rangeName() + "转写"), h("div.big", {style:{color: s && s.x_s ? null : "var(--ink3)"}}, s ? fmtDur(s.x_s) : "—"),
           h("div", {style:{marginTop:"10px"}, title:"近 14 天每天一根"}, miniBars(daily, col, 150, 26))), clock),
       h("div.foot2", null, h("span", {style:{display:"inline-flex", alignItems:"center", gap:"8px", color: full ? "var(--orange)" : null}}, seats(c), (+c.devices || 0) + (+c.web_devices || 0) + "/" + (+c.max_devices || 2) + " 台"),
-        h("span", null, (p && p.ver ? (p.ver === "0.0.1" ? "网页" : p.ver) + " · " : "") + "今天 " + fmtDur(c.rt_s || 0))));
+        h("span", null, (p && p.ver ? (p.ver === "0.0.1" ? "网页" : p.ver) + " · " : "") + "今天 " + fmtDur(c.rt_s || 0))),
+      aiTxt(c) ? h("div.foot2", {title: aiTip(c), style:{color: (+c.ai_used_fen || 0) >= (+c.monthly_ai_fen || 0) && c.monthly_ai_fen != null ? "var(--orange)" : null}}, h("span", null, aiTxt(c)), h("span.mut3", null, "本月")) : null);
     grid.appendChild(pc);
   });
   wrap.appendChild(grid);
@@ -1699,11 +1712,13 @@ function personSheet(sh){
     daily_rt_s: h("input", {placeholder:"不限", value: c.daily_rt_s == null ? "" : c.daily_rt_s}),
     daily_web_rt_s: h("input", {placeholder:"跟随全局（填 none = 不限）", value: c.daily_web_rt_s == null ? "" : c.daily_web_rt_s}),
     daily_asr_s: h("input", {placeholder:"不限", value: c.daily_asr_s == null ? "" : c.daily_asr_s}),
-    daily_tokens: h("input", {placeholder:"不限", value: c.daily_tokens == null ? "" : c.daily_tokens})};
+    daily_tokens: h("input", {placeholder:"不限", value: c.daily_tokens == null ? "" : c.daily_tokens}),
+    monthly_ai_fen: h("input", {placeholder:"跟随全局" + (c.monthly_ai_fen != null && c.ai_fen_own == null ? "（" + yuan(c.monthly_ai_fen) + "）" : ""), value: c.ai_fen_own == null ? "" : +(c.ai_fen_own / 100).toFixed(2)})};
   var renew = h("input", {type:"number", min:"1", value:"30"});
   body.push(h("div.card", null, h("div.ch", null, h("h3", null, "上限"), h("span.sub", null, "留空 = 不限；改了立刻生效")),
     h("div.form", null, h("label.field", null, "设备名额（桌面 + 网页）", f.max_devices), h("label.field", null, "每天实时秒", f.daily_rt_s), h("label.field", null, "每天网页实时秒", f.daily_web_rt_s),
-      h("label.field", null, "每天定稿秒", f.daily_asr_s), h("label.field", null, "每天 token", f.daily_tokens)),
+      h("label.field", null, "每天定稿秒", f.daily_asr_s), h("label.field", null, "每天 token", f.daily_tokens),
+      h("label.field", {title: c.monthly_ai_fen != null ? aiTip(c) : null}, "AI ¥/月 · 本月用了 " + (c.monthly_ai_fen != null ? yuan(c.ai_used_fen) : "—"), f.monthly_ai_fen)),
     h("div.actions", {style:{marginTop:"14px"}}, h("button.btn.pri", {type:"button", on:{click: function(){ saveLimits(c, f); }}}, "保存上限"))));
   body.push(h("div.card", null, h("div.ch", null, h("h3", null, "通行码")),
     h("div.actions", {style:{alignItems:"flex-end"}}, h("label.field", {style:{width:"110px"}}, "续期天数", renew),
@@ -1725,6 +1740,12 @@ function saveLimits(c, f){
   [["daily_rt_s", "每天实时秒"], ["daily_web_rt_s", "每天网页实时秒"], ["daily_asr_s", "每天定稿秒"], ["daily_tokens", "每天 token"]].forEach(function(k){
     var v = limVal(f[k[0]].value, k[0] === "daily_web_rt_s"); if(v === undefined){ diffs.push("ERR"); return; }
     var old = c[k[0]] == null ? null : c[k[0]]; if(v !== old){ body[k[0]] = v; diffs.push(k[1] + " " + (old == null ? (k[0] === "daily_web_rt_s" ? "跟随全局" : "不限") : old) + " → " + (v == null ? (k[0] === "daily_web_rt_s" ? "跟随全局" : "不限") : v === "none" ? "不限" : v)); } });
+  if(f.monthly_ai_fen && c.monthly_ai_fen != null){   // AI 钱包：填元、存分；留空 = 跟随全局。没有「不限」
+    var at = String(f.monthly_ai_fen.value).trim(), av = at === "" ? null : Math.round(Number(at) * 100);
+    if(av !== null && !(isFinite(av) && av >= 0)) return toast("AI 钱包填 ≥ 0 的元数，或留空跟随全局");
+    var ao = c.ai_fen_own == null ? null : c.ai_fen_own;
+    if(av !== ao){ body.monthly_ai_fen = av; diffs.push("AI 钱包 " + (ao == null ? "跟随全局" : yuan(ao)) + " → " + (av == null ? "跟随全局" : yuan(av)) + "/月"); }
+  }
   if(diffs.indexOf("ERR") >= 0) return toast("上限要是 ≥ 0 的数，或留空");
   if(!diffs.length) return toast("没有改动");
   write("limit", body, "改 " + c.name + " 的上限？", diffs.join("\n"));

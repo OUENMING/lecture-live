@@ -4,6 +4,8 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<!-- 图标写在这里不写 svelte:head：ssr=false 时那里要等 JS 跑完才有，浏览器先去要 /favicon.ico 吃 404 -->
+		<link rel="icon" href="/favicon.png" />
 		<script>
 			// 存了通行码 = 回访，首页是开课台：第一帧前先标上，免得首页字幕闪一下（+page.svelte 挂载后去掉）
 			try {

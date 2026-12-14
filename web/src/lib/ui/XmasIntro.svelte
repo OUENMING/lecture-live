@@ -6,17 +6,20 @@
 	// ⏸ 2026-12-14 整个下线但留着代码（Owen：明年还能用）。重新上线 = 改 XMAS_FIRST / XMAS_LAST 到明年，
 	//    在 routes/+layout.svelte 挂回 `<XmasIntro />`、routes/+page.svelte 开场那段（verdict 判完后）调回 `autoXmas()`。
 	// 窗口与次数同桌面 `xmas/__init__.py`。
-	export const XMAS_FIRST = '2026-11-30';
-	export const XMAS_LAST = '2026-12-10'; // 自动播到这天
+	// 每年 12-01 到 12-14 自动播（Owen 2026-12-14 定；之前是 2026-11-30 到 12-10 只此一年）。只比月-日，年年生效
+	export const XMAS_FIRST = '12-01';
+	export const XMAS_LAST = '12-14';
 	const KEY = 'cl.xmas.played'; // 自动播过的日子，逗号分隔（旧版只存一个日期 = 一次）
 	const AUTO_MAX = 2;
 
 	/** 今天该不该自动播：窗口内、今天没播过、总共不到 AUTO_MAX 次、没开「减少动态效果」。判了就记下（宁可少播，不反复弹，同桌面）。 */
 	function shouldAuto(): boolean {
 		const d = todayIso();
-		if (d < XMAS_FIRST || d > XMAS_LAST) return false;
+		const md = d.slice(5);
+		if (md < XMAS_FIRST || md > XMAS_LAST) return false;
 		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
-		const days = (storage.get(KEY) ?? '').split(',').filter(Boolean);
+		// 「每人最多 2 次」按年算：只数今年的日子（旧版只存一个日期，也是 YYYY-MM-DD，同样按年筛）
+		const days = (storage.get(KEY) ?? '').split(',').filter((x) => x.startsWith(d.slice(0, 4)));
 		if (days.includes(d) || days.length >= AUTO_MAX) return false;
 		return storage.set(KEY, [...days, d].join(',')); // 存不了就不自动播，免得每次刷新都弹
 	}

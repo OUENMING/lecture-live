@@ -39,6 +39,20 @@
 都是**功能改动或要开新服务 / 领额度**，不是治理；每一项要单独过「替代哪个现有问题、撞线怎么降级」再提给 Owen。
 领额度、开计费、绑卡的一律先问（记忆卡 no-auto-claim-quota-without-asking）。§4「跳过」清单照单接受。
 
+## 6. 还没用上的免费功能：什么时候启用（总筹 12-14）
+
+原则：**有具体的活要它才开，不为了「用满」去开**。每多开一样，就多一处配置、多一个要盯的额度。
+
+| 功能 | 什么时候开 | 落在哪件活上 |
+|---|---|---|
+| Turnstile（人机验证） | **现在**（Owen 已同意） | BLDdoc 对外上线前必须有；总筹在 `turnstile-20261213` 分支做，先用官方测试 key |
+| R2 预签名直传 | **现在** | BLDdoc 大文件上传第 2 步（Uppy 分片直传 R2） |
+| Dependabot（GitHub，不是 CF） | **现在**，顺带把 CI 里 Node 20 的 action 升级 | 任务池「CI 升级」 |
+| DO alarms、WebSocket hibernation | 改 DO / 实时链路时 | core-py 治理那一步（减少 DO 计费时长） |
+| Workers AI（bge-m3 语义检索） | AI 中心 golden 量出「想不起关键词就搜不到」之后 | `PLAN-ai-hub-20261213.md` §3 |
+| Queues / Workflows | 笔记 runner 返工、需要可靠重试队列时 | 现在 runner 自己轮询够用 |
+| 不打算开 | Tunnel（BLDdoc 改走 VPS nginx 反代）、KV / D1（DO + R2 已覆盖，再加一处存储就是第二份真相）、Web Analytics（自己的遥测已经更细，重复）、Previews（网页部署在 VPS nginx，不在 Workers） | — |
+
 ## 5. 待 Owen 拍板
 
 - 想看精确日志量：在浏览器登录 Cloudflare 后台，我去 Billable Usage 读（可选）。

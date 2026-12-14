@@ -11,9 +11,13 @@
 // /v1/doc/client-telemetry：BLDdoc 读者浏览器（class.bldcam.page/doc/，同 WEB_ORIGIN）直发阅读遥测，见 doc-routes.js
 const PATHS = new Set(["/v1/soniox/key", "/v1/chat/completions", "/v1/doc/client-telemetry"]);
 const WEB_PREFIX = "/v1/web/";
+// BLDdoc 大文件上传（doc-upload.js）：create / complete / abort 是 POST，分片是 PUT；只此一族多放 PUT
+const UPLOAD_PREFIX = "/v1/doc/upload/";
 const ALLOW_METHODS = "POST, OPTIONS";
 const WEB_ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
-const methodsFor = (path) => (path.startsWith(WEB_PREFIX) ? WEB_ALLOW_METHODS : ALLOW_METHODS);
+const UPLOAD_ALLOW_METHODS = "POST, PUT, OPTIONS";
+const methodsFor = (path) =>
+  path.startsWith(WEB_PREFIX) ? WEB_ALLOW_METHODS : path.startsWith(UPLOAD_PREFIX) ? UPLOAD_ALLOW_METHODS : ALLOW_METHODS;
 const ALLOW_HEADERS = [
   "Authorization", "Content-Type", "X-ClassLive-Install", "X-ClassLive-Version",
   "X-ClassLive-Tz", "X-ClassLive-Call", "X-ClassLive-Client",
@@ -25,7 +29,7 @@ const MAX_AGE = "600";
 // 自定义响应头浏览器默认**不给 JS 看**，不 expose 的话网页侧读不到「这次到底收没收到」。只对 /v1/web/* 加。
 const EXPOSE_HEADERS = "x-cl-telemetry";
 
-const webPath = (path) => PATHS.has(path) || path.startsWith(WEB_PREFIX);
+const webPath = (path) => PATHS.has(path) || path.startsWith(WEB_PREFIX) || path.startsWith(UPLOAD_PREFIX);
 
 // 该回显的来源；"" = 不放行（没配 / 来源不对 / 路径不在名单）。回显原值，不加 `*`。
 function allowOrigin(request, env) {

@@ -1809,28 +1809,29 @@ const NICK_BODY_MAX = 1024;
 async function meRoute(request, env, code, put) {
   const payload = { code };
   if (put) {
-    if (Number(request.headers.get("content-length")) > NICK_BODY_MAX) return json(413, { error: "too_large" });
-    const text = await request.text();
-    if (new TextEncoder().encode(text).length > NICK_BODY_MAX) return json(413, { error: "too_large" });
-    let b;
-    try { b = JSON.parse(text); } catch { return json(400, { error: "bad_body" }); }
-    if (typeof b?.nick !== "string") return json(400, { error: "bad_body", detail: "nick" });
-    payload.nick = b.nick;
+    const body = await readWebBody(request, NICK_BODY_MAX);
+    if (body.error) return json(413, { error: body.error });
+    if (typeof body.json?.nick !== "string") return json(400, { error: "bad_body", detail: "nick" });
+    payload.nick = body.json.nick;
   }
   let r;
   try { r = await (await passes(env, "/ai/nick", payload)).json(); }
   catch (e) { logPassesErr("nick", e); return json(503, { error: "upstream" }); }
-  if (!r?.ok) return r?.reason === "bad_nick" ? json(400, { error: "bad_body", detail: "nick" }) : json(DENY[r?.reason] ?? 403, { error: r?.reason || "forbidden" });
+  if (!r?.ok) {
+    if (r?.reason === "bad_nick") return json(400, { error: "bad_body", detail: "nick" });
+    // 认得的拒绝（码不存在 / 吊销 / 过期…）照 DENY；认不得的回包当上游异常，别让客户端说成「这个码不能用」
+    return DENY[r?.reason] ? json(DENY[r.reason], { error: r.reason }) : json(503, { error: "upstream" });
+  }
   return json(200, { nick: r.nick });
 }
 
 // 读 body 并核**实际字节数**（Content-Length 可以谎报，同 handler 里那条 R20 的立场）。
 // 超限返回 {error:"too_large"}，调用方回 413；其余情况返回 {json}。
-async function readWebBody(request) {
+async function readWebBody(request, max = MAX_BODY_BYTES) {
   const len = Number(request.headers.get("content-length"));
-  if (len > MAX_BODY_BYTES) return { error: "too_large" };
+  if (len > max) return { error: "too_large" };
   const text = await request.text().catch(() => "");
-  if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) return { error: "too_large" };
+  if (new TextEncoder().encode(text).byteLength > max) return { error: "too_large" };
   if (!text) return { json: {} };
   try { return { json: JSON.parse(text) }; } catch { return { json: null }; }
 }

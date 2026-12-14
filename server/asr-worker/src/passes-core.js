@@ -101,16 +101,17 @@ const NAME_RE = /^[a-z0-9]{1,16}$/;
 
 // 昵称归一（照 RFC 8266 Nickname 档的映射规则，外加删不可见字符）：
 // NFKC（全角 → 半角）→ 换行制表当空格 → 删控制 / 格式字符（零宽、双向覆盖这类能把面板排版搞乱或冒充别人的）→
-// 各种空白换成普通空格 → 去首尾、连续空格并一个 → 按码点截到 NICK_MAX。中文、emoji 照留。可能得到空串。
+// 各种空白（含行 / 段分隔符 U+2028 / U+2029）换成普通空格 → 去首尾、连续空格并一个 → 按码点截到 NICK_MAX
+// （截断正好落在组合 emoji 的 U+200D 上时，把挂在尾巴上的 ZWJ 去掉）。中文、emoji 照留。可能得到空串。
 export const NICK_MAX = 20;
 export function normalizeNick(s) {
   const t = String(s ?? "").normalize("NFKC")
     .replace(/[\t\n\r\v\f]/g, " ")                 // 换行 / 制表当空格，别把两个词粘成一个
     .replace(/(?!\u200d)[\p{Cc}\p{Cf}]/gu, "")       // 留 U+200D：组合 emoji（👨‍👩‍👧）靠它连着
-    .replace(/\p{Zs}/gu, " ")
+    .replace(/[\p{Zs}\p{Zl}\p{Zp}]/gu, " ")
     .replace(/ +/g, " ")
     .trim();
-  return Array.from(t).slice(0, NICK_MAX).join("").trim();
+  return Array.from(t).slice(0, NICK_MAX).join("").replace(/\u200d+$/u, "").trim();
 }
 const INSTALL_RE = /^[0-9a-f]{32}$/;
 

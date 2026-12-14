@@ -123,6 +123,8 @@ test("N1 归一：全角、空白、不可见字符、截长、组合 emoji", ()
   assert.equal(normalizeNick("一".repeat(NICK_MAX + 1)), "一".repeat(NICK_MAX));
   assert.equal(normalizeNick("a".repeat(NICK_MAX - 1) + " b"), "a".repeat(NICK_MAX - 1));   // 截完再去尾空格
   assert.equal(normalizeNick("   "), "");
+  assert.equal(normalizeNick("a\u2028b\u2029c"), "a b c");                          // 行 / 段分隔符也当空格
+  assert.equal(normalizeNick("a".repeat(NICK_MAX - 1) + "👨\u200d👩"), "a".repeat(NICK_MAX - 1) + "👨"); // 截在 ZWJ 上不留尾巴
 });
 
 test("N2 读写只动自己的那条；管理端 list 带着昵称", async () => {

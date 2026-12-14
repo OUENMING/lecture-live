@@ -175,6 +175,10 @@ a {
 
 /* 门面 → 上课：字幕窗原地变成上课的字幕区（共享元素 stage），其余部分交叉淡化。只此一处 350 ms。 */
 /* 减弱动效时 tokens.css 把 --stage 归零，这里跟着停 */
+/* 去 BLDdoc（/doc/，同源另一个应用）是整页跳：两边都声明了才有跨页过渡，参数就是下面这几条 */
+@view-transition {
+	navigation: auto;
+}
 ::view-transition-group(*) { /* unslop-anything-ignore reduced-motion：--stage 在 tokens.css 减弱动效时为 0 */
 	animation-duration: var(--stage);
 	animation-timing-function: var(--ease);

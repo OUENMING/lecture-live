@@ -25,8 +25,10 @@
 	<nav>
 		<a href="/library" aria-current={current === 'library' ? 'page' : undefined}>笔记库</a>
 		<a href="/duties" aria-current={current === 'duties' ? 'page' : undefined}>一些事儿</a>
-		<a href="/about" aria-current={current === 'about' ? 'page' : undefined}>功能介绍</a>
+		<a href="/about" class="about" aria-current={current === 'about' ? 'page' : undefined}>功能介绍</a>
 		<a href="/about#mac" class="mac">Mac 版</a>
+		<!-- BLDdoc（双语读课件）：同源 /doc/，是另一个应用，整页跳（data-sveltekit-reload）；两边都开了跨页过渡，顶栏 site-header 原地不动 -->
+		<a href="/doc/" class="doc" data-sveltekit-reload>BLDdoc</a>
 		<span class="links">
 			<a class="icon" href="https://bldcam.page" target="_blank" rel="noopener" aria-label="菠萝丁的摄影集" title="菠萝丁的摄影集">
 				<svg viewBox="0 0 24 24" aria-hidden="true"
@@ -113,6 +115,7 @@
 		stroke: none;
 	}
 	nav a {
+		white-space: nowrap;
 		color: var(--ink-2);
 		text-decoration: none;
 		font-size: var(--fs-m);
@@ -138,6 +141,12 @@
 		}
 		/* 窄屏只留回到字幕的入口和说明，作者的外链让出去 */
 		.links {
+			display: none;
+		}
+	}
+	/* 加了 BLDdoc 入口后 390 宽一行放不下：最窄时让出「功能介绍」（新访客才看，回访的人用不到；Owen 2026-12-14 定），品牌名保住 */
+	@media (max-width: 400px) {
+		nav > a.about {
 			display: none;
 		}
 	}

@@ -4,12 +4,13 @@
 
 :root {
 	color-scheme: dark;
-	/* 拉丁字母走 Allo（2026-12-13 Owen 定，全站）；Allo 没有中文 → 中文 Mac 苹方，没有苹方的电脑（Windows 等）落到 Noto Sans SC
-	   （+layout 引入，按 unicode-range 只下用到的切片）。Allo 没加载出来时退回系统字 */
+	/* 拉丁字母走 Allo（2026-12-13 Owen 定，全站）；Allo 没有中文 → 中文用系统字：Mac 苹方、Windows 微软雅黑（12-14 Owen 定：
+	   不下载、不换字 —— 慢网下 Noto 切片晚到，首句中文约 1.4 s 先雅黑后 Noto 换一次）。两样都没有的（Linux / ChromeOS）
+	   才落到 Noto Sans SC（+layout 引入，按 unicode-range 只下用到的切片；前面的系统字覆盖了的字不会去下）。Allo 没加载出来时退回系统字 */
 	--cl-font: 'Allo', var(--cl-font-system);
 	/* 不带 Allo 的系统栈：课后笔记 iframe / 下载的单文件笔记用它（那里没有 @font-face，见 DESIGN.md「课后笔记例外」） */
-	--cl-font-system: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC Variable',
-		sans-serif;
+	--cl-font-system: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI',
+		'Microsoft YaHei', 'Noto Sans SC Variable', sans-serif;
 	--cl-serif: var(--cl-font); /* 旧名：不再用衬线 */
 	--cl-mono: var(--cl-font); /* 旧名：不再用等宽字，数字对齐用 .num（tabular-nums） */
 

@@ -72,6 +72,7 @@ export function webRtS(env) {
 // AI 钱包每月默认多少分（Owen 2026-12-13：¥10）。env `AI_DEFAULT_FEN` 改全局；单码 `monthly_ai_fen` 覆盖。
 // ⚠️ 没有「不限」这一档：配错 / 没配一律回默认，别把老码静默放成无底洞。
 export const DEFAULT_AI_FEN = 1000;
+export const TEL_PER_MIN = 6;   // BLDdoc 浏览器遥测：每码每分钟最多几批（前端 60 s 一批 + 藏页面时补一批，6 很宽）
 export function aiDefaultFen(env) {
   const n = Number(String(env?.AI_DEFAULT_FEN ?? "").trim() || NaN);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_AI_FEN;
@@ -181,6 +182,7 @@ export class PassCore {
       // AI 钱包（BLDdoc 先用，见文件头 aim:）。鉴权在 handler（DOC_SERVICE_TOKEN），这里只管账。
       case "/ai/check": return json(await this.aiCheck(body));
       case "/ai/usage": return json(await this.aiUsage(body));
+      case "/ai/tel-gate": return json(await this.aiTelGate(body));
       case "/admin/add": return json(await this.add(body));
       case "/admin/list": return json(await this.list());
       case "/admin/revoke": return json(await this.#edit(body, (c) => { c.revoked = true; }));
@@ -323,6 +325,25 @@ export class PassCore {
     const dayCap = aiDayCap(cap, used - today, now, aiDayFactor(this.env));
     const m = Math.max(0, cap - used), d = Math.max(0, dayCap - today);
     return { fen_left: Math.min(m, d), limit: m <= d ? "month" : "day", month_fen: cap, used_fen: used, day_fen: dayCap, day_used_fen: today };
+  }
+
+  // BLDdoc 浏览器发阅读遥测前过的闸（/v1/doc/client-telemetry）：只看码在不在、吊没吊销、过没过期；
+  // **不登记设备、不看转写 / AI 额度**（遥测不该受上课那几道闸限制，总筹 12-14）。
+  // 限流：每码每分钟 ≤ TEL_PER_MIN 批。计数只放内存（这个 DO 只有一个实例；被驱逐就清零，最多多放几批，可接受），
+  // 不写 storage：一批遥测本来就要过这一次 DO，不再多花一次写。
+  async aiTelGate({ code }) {
+    if (!CODE_RE.test(code || "")) return { ok: false, reason: "unknown" };
+    const c = await this.storage.get(`code:${code}`);
+    if (!c) return { ok: false, reason: "unknown" };
+    const now = this.now();
+    if (c.revoked) return { ok: false, reason: "revoked" };
+    if (now >= c.expires) return { ok: false, reason: "expired" };
+    const minute = Math.floor(now / 60000);
+    if (this.telMinute !== minute) { this.telMinute = minute; this.telCount = new Map(); }
+    const n = (this.telCount.get(code) || 0) + 1;
+    this.telCount.set(code, n);
+    if (n > TEL_PER_MIN) return { ok: false, reason: "rate" };
+    return { ok: true, name: c.name };
   }
 
   #aiCap(c) {

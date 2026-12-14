@@ -173,14 +173,14 @@ test("telemetry：同网页的 R2 键形状 + app:blddoc；名字不合法记 un
   assert.equal(r.status, 204);
   const keys = [...h.env.WEB_DATA.map.keys()];
   assert.equal(keys.length, 1);
-  assert.match(keys[0], /^telemetry\/2026-12-13\/alice\/doc-20261213-120000-abcdef\/\d+-[0-9a-f]{4}\.ndjson$/);
+  assert.match(keys[0], /^telemetry\/\d{4}-\d\d-\d\d\/alice\/doc-20261213-120000-abcdef\/\d+-[0-9a-f]{4}\.ndjson$/);
   const rows = h.env.WEB_DATA.map.get(keys[0]).trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(rows.length, 2);
   assert.equal(rows[0].app, "blddoc");             // 客户端写的 app / name 被服务端盖掉
   assert.equal(rows[0].name, "alice");
   assert.equal(rows[0].session_id, sid);
   await h.call("/v1/doc/telemetry", { name: "Bad Name!", session_id: "zzz", events: [] });
-  assert.ok([...h.env.WEB_DATA.map.keys()].some((k) => k.startsWith("telemetry/2026-12-13/unknown/nosession/")));
+  assert.ok([...h.env.WEB_DATA.map.keys()].some((k) => /^telemetry\/[\d-]+\/unknown\/nosession\//.test(k)));
   assert.equal((await h.call("/v1/doc/telemetry", { name: "a", events: "no" })).status, 400);
   assert.equal((await h.call("/v1/doc/telemetry", { name: "a", events: Array(501).fill({}) })).status, 413);
   const off = harness({ WEB_TELEMETRY: "off" });
@@ -189,4 +189,105 @@ test("telemetry：同网页的 R2 键形状 + app:blddoc；名字不合法记 un
   assert.equal(o.headers.get("x-cl-telemetry"), "off");
   assert.equal(off.env.WEB_DATA.map.size, 0);
   assert.equal((await off.call("/v1/doc/telemetry", { name: "a", events: [{}] }, "Bearer nope-nope-nope-nope")).status, 401);
+});
+
+// ---- 浏览器阅读遥测 /v1/doc/client-telemetry（总筹 12-14：不走 checkPassInfo，不占设备名额、不看额度）----
+const SID = "doc-20261214-010000-abcdef";
+const tel = (h, code, body = { session_id: SID, events: [{ t: 1, type: "page_dwell", page: 3, ms: 30000 }] }) =>
+  h.call("/v1/doc/client-telemetry", body, `Bearer ${code}`);
+
+test("client-telemetry：码在、额度为 0 → 204 照写；不新增任何设备键；行带 app:blddoc + 码名", async () => {
+  const h = harness();
+  const { code } = await h.admin("/admin/add", { name: "erin" });
+  await h.admin("/admin/limit", { code, monthly_ai_fen: 0 });
+  const before = [...h.storage.m.keys()].filter((k) => k.startsWith("dev"));
+  const r = await tel(h, code);
+  assert.equal(r.status, 204);
+  assert.deepEqual([...h.storage.m.keys()].filter((k) => k.startsWith("dev")), before);
+  const keys = [...h.env.WEB_DATA.map.keys()];
+  assert.equal(keys.length, 1);
+  assert.match(keys[0], /^telemetry\/[\d-]+\/erin\/doc-20261214-010000-abcdef\//);
+  const row = JSON.parse(h.env.WEB_DATA.map.get(keys[0]).trim().split("\n")[0]);
+  assert.equal(row.app, "blddoc");
+  assert.equal(row.name, "erin");
+});
+
+test("client-telemetry：吊销 403、过期 403、不认识 401、码形不对 401；DOC_SERVICE_TOKEN 在这里不认", async () => {
+  const h = harness();
+  const { code } = await h.admin("/admin/add", { name: "fay" });
+  await h.admin("/admin/revoke", { code });
+  assert.equal((await tel(h, code)).status, 403);
+  assert.equal((await tel(h, "cl-nobody-0123456789abcdef")).status, 401);
+  assert.equal((await tel(h, "garbage")).status, 401);
+  assert.equal((await h.call("/v1/doc/client-telemetry", { session_id: SID, events: [] })).status, 401);   // 服务令牌
+  const { code: c2 } = await h.admin("/admin/add", { name: "gus", days: 1 });
+  h.tick(3 * 86400e3);
+  assert.equal((await tel(h, c2)).status, 403);
+  assert.equal(h.env.WEB_DATA.map.size, 0);
+});
+
+test("client-telemetry：每码每分钟 ≤6 批，第 7 批 429，下一分钟恢复；会话号只认 doc-", async () => {
+  const h = harness();
+  const { code } = await h.admin("/admin/add", { name: "hal" });
+  for (let i = 0; i < 6; i++) assert.equal((await tel(h, code)).status, 204);
+  assert.equal((await tel(h, code)).status, 429);
+  h.tick(60e3);
+  assert.equal((await tel(h, code)).status, 204);
+  assert.equal((await tel(h, code, { session_id: "web-20261214-010000-abcdef", events: [] })).status, 400);
+  assert.equal((await tel(h, code, { session_id: SID, events: "x" })).status, 400);
+});
+
+test("client-telemetry：开关 off → 204 + x-cl-telemetry: off、不写", async () => {
+  const h = harness({ WEB_TELEMETRY: "off" });
+  const { code } = await h.admin("/admin/add", { name: "ivy" });
+  const r = await tel(h, code);
+  assert.equal(r.status, 204);
+  assert.equal(r.headers.get("x-cl-telemetry"), "off");
+  assert.equal(h.env.WEB_DATA.map.size, 0);
+});
+
+test("check + login:true 过 Turnstile：坏 token 403 turnstile；不带 login 照常；没配 secret 放行", async () => {
+  const h = harness({ TURNSTILE_SECRET: "real-secret-not-a-test-key" });
+  const { code } = await h.admin("/admin/add", { name: "jo" });
+  const real = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return new Response(JSON.stringify({ success: false, "error-codes": ["invalid-input-response"] })); };
+  try {
+    const bad = await h.call("/v1/doc/check", { code, login: true, turnstile: "bad-token", ip: "1.2.3.4" });
+    assert.equal(bad.status, 403);
+    assert.equal(bad.body.reason, "turnstile");
+    assert.equal(bad.body.detail, "rejected");
+    assert.equal(calls, 1);
+    const none = await h.call("/v1/doc/check", { code, login: true });
+    assert.equal(none.status, 403);
+    assert.equal(none.body.detail, "missing");
+    const plain = await h.call("/v1/doc/check", { code });          // 后端定期查额度：不过人机验证
+    assert.equal(plain.status, 200);
+    assert.equal(plain.body.ok, true);
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = real; }
+  const off = harness();
+  const { code: c2 } = await off.admin("/admin/add", { name: "kai" });
+  const r = await off.call("/v1/doc/check", { code: c2, login: true });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, true);
+});
+
+test("client-telemetry 的 CORS：WEB_ORIGIN 预检放行、回包带 allow-origin 与 expose x-cl-telemetry；别的来源不放", async () => {
+  const env = { WEB_ORIGIN: "https://class.bldcam.page" };
+  const pre = await worker.fetch(new Request("https://w/v1/doc/client-telemetry", { method: "OPTIONS", headers: {
+    origin: "https://class.bldcam.page", "access-control-request-method": "POST", "access-control-request-headers": "authorization,content-type" } }), env, {});
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get("access-control-allow-origin"), "https://class.bldcam.page");
+  assert.match(pre.headers.get("access-control-allow-headers").toLowerCase(), /authorization/);
+  const h = harness({ WEB_ORIGIN: "https://class.bldcam.page", WEB_TELEMETRY: "off" });
+  const { code } = await h.admin("/admin/add", { name: "lu" });
+  const res = await worker.fetch(new Request("https://w/v1/doc/client-telemetry", { method: "POST",
+    headers: { origin: "https://class.bldcam.page", authorization: `Bearer ${code}`, "content-type": "application/json" },
+    body: JSON.stringify({ session_id: SID, events: [] }) }), h.env, { waitUntil() {} });
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://class.bldcam.page");
+  assert.match(res.headers.get("access-control-expose-headers") || "", /x-cl-telemetry/);
+  const evil = await worker.fetch(new Request("https://w/v1/doc/client-telemetry", { method: "OPTIONS", headers: {
+    origin: "https://evil.example", "access-control-request-method": "POST" } }), env, {});
+  assert.equal(evil.headers.get("access-control-allow-origin"), null);
 });

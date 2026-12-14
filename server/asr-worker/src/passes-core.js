@@ -183,6 +183,7 @@ export class PassCore {
       case "/ai/check": return json(await this.aiCheck(body));
       case "/ai/usage": return json(await this.aiUsage(body));
       case "/ai/tel-gate": return json(await this.aiTelGate(body));
+      case "/ai/who": return json(await this.aiWho(body));
       case "/admin/add": return json(await this.add(body));
       case "/admin/list": return json(await this.list());
       case "/admin/revoke": return json(await this.#edit(body, (c) => { c.revoked = true; }));
@@ -332,17 +333,25 @@ export class PassCore {
   // 限流：每码每分钟 ≤ TEL_PER_MIN 批。计数只放内存（这个 DO 只有一个实例；被驱逐就清零，最多多放几批，可接受），
   // 不写 storage：一批遥测本来就要过这一次 DO，不再多花一次写。
   async aiTelGate({ code }) {
-    if (!CODE_RE.test(code || "")) return { ok: false, reason: "unknown" };
-    const c = await this.storage.get(`code:${code}`);
-    if (!c) return { ok: false, reason: "unknown" };
+    const w = await this.aiWho({ code });
+    if (!w.ok) return w;
     const now = this.now();
-    if (c.revoked) return { ok: false, reason: "revoked" };
-    if (now >= c.expires) return { ok: false, reason: "expired" };
     const minute = Math.floor(now / 60000);
     if (this.telMinute !== minute) { this.telMinute = minute; this.telCount = new Map(); }
     const n = (this.telCount.get(code) || 0) + 1;
     this.telCount.set(code, n);
     if (n > TEL_PER_MIN) return { ok: false, reason: "rate" };
+    return w;
+  }
+
+  // 这个码现在能不能用：在、没吊销、没过期 → {ok, name}。只读，不登记设备、不看额度、不写存储。
+  // 给 BLDdoc 大文件上传认码用（doc-upload.js，Worker 那边再缓存 60 s）。
+  async aiWho({ code }) {
+    if (!CODE_RE.test(code || "")) return { ok: false, reason: "unknown" };
+    const c = await this.storage.get(`code:${code}`);
+    if (!c) return { ok: false, reason: "unknown" };
+    if (c.revoked) return { ok: false, reason: "revoked" };
+    if (this.now() >= c.expires) return { ok: false, reason: "expired" };
     return { ok: true, name: c.name };
   }
 

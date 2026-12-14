@@ -19,6 +19,7 @@
 
 import { TELEMETRY_LIMITS, dataOff, readCapped, writeTelemetry } from "./web-telemetry.js";
 import { verifyTurnstile } from "./turnstile.js";
+import { BLOB_PATHS, UPLOAD_PATHS, blobRoute, uploadRoute } from "./doc-upload.js";
 
 const PASSES_NAME = "passes-v1";
 const json = (obj, status = 200) =>
@@ -50,6 +51,12 @@ async function passes(env, path, payload) {
 }
 
 export async function docRoute(request, env, path) {
+  // 大文件上传（浏览器、通行码）与取原件（后端、服务令牌）：方法不止 POST，排在下面那道 POST 闸之前
+  if (UPLOAD_PATHS.includes(path)) return uploadRoute(request, env, path, passes);
+  if (BLOB_PATHS.includes(path)) {
+    if (!(await authed(request, env))) return json({ ok: false, reason: "service" }, 401);
+    return blobRoute(request, env, path);
+  }
   if (request.method !== "POST" || !DOC_PATHS.includes(path)) return json({ error: "not_found" }, 404);
   if (path === "/v1/doc/client-telemetry") return clientTelemetry(request, env);
   if (!(await authed(request, env))) return json({ ok: false, reason: "service" }, 401);

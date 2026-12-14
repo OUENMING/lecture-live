@@ -72,8 +72,8 @@ export function webRtS(env) {
 // AI 钱包每月默认多少分（Owen 2026-12-13：¥10）。env `AI_DEFAULT_FEN` 改全局；单码 `monthly_ai_fen` 覆盖。
 // ⚠️ 没有「不限」这一档：配错 / 没配一律回默认，别把老码静默放成无底洞。
 export const DEFAULT_AI_FEN = 1000;
-export const TEL_PER_MIN = 6
-export const UPLOAD_CREATE_PER_DAY = 20   // BLDdoc 每码每天最多开几次分片上传（没传完的分片 R2 list 看不到，只能数次数）;   // BLDdoc 浏览器遥测：每码每分钟最多几批（前端 60 s 一批 + 藏页面时补一批，6 很宽）
+export const TEL_PER_MIN = 6;   // BLDdoc 浏览器遥测：每码每分钟最多几批（前端 60 s 一批 + 藏页面时补一批，6 很宽）
+export const UPLOAD_CREATE_PER_DAY = 20;   // BLDdoc 每码每天最多开几次分片上传（没传完的分片 R2 list 看不到，只能数次数）
 export function aiDefaultFen(env) {
   const n = Number(String(env?.AI_DEFAULT_FEN ?? "").trim() || NaN);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_AI_FEN;

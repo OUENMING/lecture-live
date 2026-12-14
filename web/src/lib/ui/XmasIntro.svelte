@@ -1,25 +1,17 @@
 <script lang="ts" module>
 	import * as storage from '#lib/store/local.ts';
 	import { todayIso } from '#lib/time.ts';
+	import { xmasDue } from '#lib/ui/xmas-window.ts';
 	// 圣诞开场动画（网页版）：和桌面同一份页面（`xmas/page/`，build 前 sync-xmas.mjs 拷进 static/xmas/），
 	// 门面上每天第一次打开自动播一遍、**每人最多自动播 2 次**（Owen 2026-12-02）。SiteHeader 的 🎄 重播 2026-12-14 下线（Owen）。
-	// 窗口与次数同桌面 `xmas/__init__.py`。
-	// 每年 12-01 到 12-14 自动播（Owen 2026-12-14 定；之前是 2026-11-30 到 12-10 只此一年）。只比月-日，年年生效
-	export const XMAS_FIRST = '12-01';
-	export const XMAS_LAST = '12-14';
+	// 窗口与次数的判据在 xmas-window.ts（纯函数、有测试）：每年 12-01 到 12-14、每人每年最多 2 次（Owen 2026-12-14 定）。
+	// 只网页版年年生效；桌面 `xmas/__init__.py` 还是 2026 年那段绝对日期。
 	const KEY = 'cl.xmas.played'; // 自动播过的日子，逗号分隔（旧版只存一个日期 = 一次）
-	const AUTO_MAX = 2;
 
-	/** 今天该不该自动播：窗口内、今天没播过、总共不到 AUTO_MAX 次、没开「减少动态效果」。判了就记下（宁可少播，不反复弹，同桌面）。 */
+	/** 判了就记下（宁可少播，不反复弹，同桌面）；存不了就不自动播，免得每次刷新都弹 */
 	function shouldAuto(): boolean {
-		const d = todayIso();
-		const md = d.slice(5);
-		if (md < XMAS_FIRST || md > XMAS_LAST) return false;
-		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
-		// 「每人最多 2 次」按年算：只数今年的日子（旧版只存一个日期，也是 YYYY-MM-DD，同样按年筛）
-		const days = (storage.get(KEY) ?? '').split(',').filter((x) => x.startsWith(d.slice(0, 4)));
-		if (days.includes(d) || days.length >= AUTO_MAX) return false;
-		return storage.set(KEY, [...days, d].join(',')); // 存不了就不自动播，免得每次刷新都弹
+		const next = xmasDue(todayIso(), storage.get(KEY) ?? '', matchMedia('(prefers-reduced-motion: reduce)').matches);
+		return next !== null && storage.set(KEY, next);
 	}
 
 	let open = $state(false);

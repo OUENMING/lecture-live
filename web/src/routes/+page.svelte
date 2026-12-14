@@ -11,7 +11,6 @@
 	import ReleaseNotes from '#lib/ui/ReleaseNotes.svelte';
 	import Desk from '#lib/desk/Desk.svelte';
 	import type { Guess } from '#lib/desk/desk.ts';
-	import { autoXmas } from '#lib/ui/XmasIntro.svelte';
 	import { clip } from '#lib/demo/player.svelte.ts';
 	import { Showcase } from '#lib/demo/showcase.svelte.ts';
 	import {
@@ -172,7 +171,6 @@
 		back = !needPass && verdict === 'ok';
 		delete document.documentElement.dataset.back; // app.html 里先藏起首页字幕，免得回访的人先看见它闪一下
 		if (!back) void sc.start(prefersReducedMotion.current);
-		autoXmas(); // 圣诞季每天第一次打开门面播一遍（同桌面开课面板）
 		// 术语以云端为准：换电脑、清过浏览器也找得回来（通行码就是账号）
 		if (!needPass) {
 			// Soniox 选区：后台量一次各区建连 + 往返（3 s 内，30 分钟有效），上课页只读结果、不等它

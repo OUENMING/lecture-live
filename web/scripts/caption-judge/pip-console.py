@@ -16,11 +16,9 @@ async def one(b, q: str) -> list[str]:
     errs: list[str] = []
 
     def watch(page, who: str) -> None:
-        # 浏览器自己去要的 /favicon.ico 404 不是页面代码的错，不算
         def on_console(m) -> None:
-            url = m.location.get('url', '')
-            if m.type == 'error' and not url.endswith('/favicon.ico'):
-                errs.append(f'{who} console: {m.text} @ {url}')
+            if m.type == 'error':
+                errs.append(f'{who} console: {m.text} @ {m.location.get("url", "")}')
 
         page.on('console', on_console)
         page.on('pageerror', lambda e: errs.append(f'{who} pageerror: {e}'))

@@ -5,6 +5,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { pageTracker } from '#lib/telemetry/page-track.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
+	import SiteFooter from '#lib/ui/SiteFooter.svelte';
 	import { listDuties, putDutyDecision, type DutyAction, type DutyRow } from '#lib/api/web-duties.ts';
 	import { dayLabel, groupDuties, monthGrid, weekdayName } from '#lib/duties/duties.ts';
 	import { todayIso } from '#lib/time.ts';
@@ -198,11 +199,14 @@
 			<p class="note">点「加进日历」会下载一个日历文件，苹果、安卓和 Outlook 的日历都能打开。</p>
 		</aside>
 	</main>
+	<SiteFooter />
 </div>
 
 <style>
 	.page {
 		min-height: 100dvh;
+		display: grid;
+		grid-template-rows: auto 1fr auto; /* 顶栏 / 正文 / 窄屏页脚（SiteFooter）贴底 */
 		background: var(--bg);
 		color: var(--t1);
 		font-family: var(--cl-font);

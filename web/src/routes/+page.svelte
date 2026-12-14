@@ -7,6 +7,7 @@
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { goto } from '$app/navigation';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
+	import SiteFooter from '#lib/ui/SiteFooter.svelte';
 	import WhatsNew from '#lib/ui/WhatsNew.svelte';
 	import ReleaseNotes from '#lib/ui/ReleaseNotes.svelte';
 	import Desk from '#lib/desk/Desk.svelte';
@@ -430,6 +431,7 @@
 		<ReleaseNotes />
 	</section>
 	<WhatsNew />
+	<SiteFooter />
 </div>
 
 <style>

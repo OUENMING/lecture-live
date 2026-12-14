@@ -5,6 +5,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { pageTracker } from '#lib/telemetry/page-track.ts';
 	import SiteHeader from '#lib/ui/SiteHeader.svelte';
+	import SiteFooter from '#lib/ui/SiteFooter.svelte';
 	import { api, getSigs, putCourseNeg, type AutoTerm, type TermsCourse } from '#lib/api/index.ts';
 	import { courseKey, marksOf, serverIdOf } from '#lib/env.ts';
 	import { openStore, type LineStore } from '#lib/store/index.ts';
@@ -439,11 +440,14 @@
 			{/if}
 		</section>
 	</main>
+	<SiteFooter />
 </div>
 
 <style>
 	.page {
 		min-height: 100dvh;
+		display: grid;
+		grid-template-rows: auto 1fr auto; /* 顶栏 / 正文 / 窄屏页脚（SiteFooter）贴底 */
 		background: var(--bg);
 		color: var(--t1);
 		font-family: var(--cl-font);

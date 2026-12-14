@@ -345,6 +345,9 @@
 
 		const ro = new win.ResizeObserver(() => reflow());
 		ro.observe(track);
+		// 视口只变高 / 变矮（全屏、拖窗口高度、手机地址栏收起）时 track 不变：也要重算定稿版的底部留白（12-14）。
+		// 不会连环触发：reflow 改的是 .col 的 padding，不改 .viewport 的尺寸
+		ro.observe(vp);
 		return () => {
 			ro.disconnect();
 			clearTimeout(holdTimer);

@@ -72,7 +72,8 @@ export function webRtS(env) {
 // AI 钱包每月默认多少分（Owen 2026-12-13：¥10）。env `AI_DEFAULT_FEN` 改全局；单码 `monthly_ai_fen` 覆盖。
 // ⚠️ 没有「不限」这一档：配错 / 没配一律回默认，别把老码静默放成无底洞。
 export const DEFAULT_AI_FEN = 1000;
-export const TEL_PER_MIN = 6;   // BLDdoc 浏览器遥测：每码每分钟最多几批（前端 60 s 一批 + 藏页面时补一批，6 很宽）
+export const TEL_PER_MIN = 6
+export const UPLOAD_CREATE_PER_DAY = 20   // BLDdoc 每码每天最多开几次分片上传（没传完的分片 R2 list 看不到，只能数次数）;   // BLDdoc 浏览器遥测：每码每分钟最多几批（前端 60 s 一批 + 藏页面时补一批，6 很宽）
 export function aiDefaultFen(env) {
   const n = Number(String(env?.AI_DEFAULT_FEN ?? "").trim() || NaN);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_AI_FEN;
@@ -184,6 +185,7 @@ export class PassCore {
       case "/ai/usage": return json(await this.aiUsage(body));
       case "/ai/tel-gate": return json(await this.aiTelGate(body));
       case "/ai/who": return json(await this.aiWho(body));
+      case "/ai/upload-gate": return json(await this.aiUploadGate(body));
       case "/admin/add": return json(await this.add(body));
       case "/admin/list": return json(await this.list());
       case "/admin/revoke": return json(await this.#edit(body, (c) => { c.revoked = true; }));
@@ -341,6 +343,19 @@ export class PassCore {
     const n = (this.telCount.get(code) || 0) + 1;
     this.telCount.set(code, n);
     if (n > TEL_PER_MIN) return { ok: false, reason: "rate" };
+    return w;
+  }
+
+  // BLDdoc 开一次分片上传前过的闸：码能用 + 每码每天 ≤ UPLOAD_CREATE_PER_DAY 次（UTC 日）。
+  // 计数只放内存，同 aiTelGate（DO 被驱逐就清零、最多多放几次，可接受；不为它花一次存储写）。
+  async aiUploadGate({ code }) {
+    const w = await this.aiWho({ code });
+    if (!w.ok) return w;
+    const today = Math.floor(this.now() / 86400000);
+    if (this.upDay !== today) { this.upDay = today; this.upCount = new Map(); }
+    const n = (this.upCount.get(code) || 0) + 1;
+    this.upCount.set(code, n);
+    if (n > UPLOAD_CREATE_PER_DAY) return { ok: false, reason: "rate" };
     return w;
   }
 

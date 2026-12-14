@@ -12,8 +12,6 @@ export type Snapshot = readonly Seen[];
 
 /** 最底几格参与 */
 const TAIL = 4;
-/** 同一拍：remember 后这么多毫秒内的才算这次 DOM 更新的「更新前」 */
-const FRESH_MS = 8;
 
 /**
  * 接手的是不是同一句：字母数字的公共前缀长度，够 12 个（短的看全长）才算，不够返回 0。
@@ -29,7 +27,22 @@ export function sameLine(a: string, b: string): number {
 	return i > 0 && i >= Math.min(12, x.length, y.length) ? i : 0;
 }
 
-const enOf = (el: HTMLElement) => el.querySelector('.en')?.textContent ?? '';
+/**
+ * 认句用的英文本体：去掉说话人标签（「说话人 B」—— 归一化后剩个 "b"，首字母就对不上）和 Grow 改写时留着淡出的旧句（.out）
+ */
+function enOf(el: HTMLElement): string {
+	const p = el.querySelector('.en');
+	if (!p) return '';
+	let out = '';
+	const walk = (n: Node) => {
+		for (const c of n.childNodes) {
+			if (c.nodeType === 3) out += c.textContent;
+			else if (c instanceof Element && !c.matches('.spk, .out')) walk(c);
+		}
+	};
+	walk(p);
+	return out;
+}
 
 export function createTailGlide(dom: {
 	/** 这列字幕所在的窗口（小窗是另一个 document） */
@@ -41,7 +54,7 @@ export function createTailGlide(dom: {
 	lineOf: (el: HTMLElement) => HTMLElement | null;
 }) {
 	let before: Snapshot | null = null;
-	let beforeAt = 0;
+	let gen = 0;
 
 	function tailEls(): HTMLElement[] {
 		const out: HTMLElement[] = [];
@@ -65,17 +78,19 @@ export function createTailGlide(dom: {
 	return {
 		/**
 		 * DOM 更新前叫。一拍里可能先后被叫好几次（状态机写状态会让 $effect.pre 再跑），那时 DOM 可能已经换了一半 ——
-		 * 同一拍只留第一份。「同一拍」按时间认：状态机到点空跑一次、什么都没变时，这份没人用，不能留到下次真变的时候
+		 * 同一拍只留第一份。「同一拍」= 同一个任务：Svelte 的更新在微任务里跑完，下一个宏任务就过期 ——
+		 * 状态机到点空跑一次、什么都没变时，这份没人用，不能留到下次真变的时候。
+		 * 不按毫秒数认：原来 8 ms，弱机上一轮更新（200 行重排）超过 8 ms，逐格 FLIP 就时有时无（12-14 ocr 审查）
 		 */
 		remember() {
-			const now = performance.now();
-			if (before && now - beforeAt < FRESH_MS) return;
+			if (before) return;
 			before = look();
-			beforeAt = now;
+			const g = ++gen;
+			dom.win().setTimeout(() => g === gen && (before = null), 0);
 		},
-		/** 取走「更新前」那份（过期的给 null）；不管用不用都要取，取完就清 */
+		/** 取走「更新前」那份（这一拍没记过就是 null）；不管用不用都要取，取完就清 */
 		take(): Snapshot | null {
-			const snap = before && performance.now() - beforeAt < FRESH_MS ? before : null;
+			const snap = before;
 			before = null;
 			return snap;
 		},
@@ -109,8 +124,11 @@ export function createTailGlide(dom: {
 				if (!line) continue;
 				const same = p.el === el;
 				if (same && Math.abs(line.getBoundingClientRect().top - p.top) < 0.5) continue;
-				// 缩放原点在左下：底边不随缩放动。按 p 的缩放摆，这行字的上沿落回 p.top
-				const bottom = el.getBoundingClientRect().bottom;
+				// 缩放原点在左下：底边不随缩放动。按 p 的缩放摆，这行字的上沿落回 p.top。
+				// 上一次滑动还没走完时元素自己带着一段平移（下面整个换掉），量底边时先扣掉它（整列的平移要留着）
+				const cs = dom.win().getComputedStyle(el).transform;
+				const own = cs === 'none' ? 0 : new (dom.win().DOMMatrixReadOnly)(cs).m42;
+				const bottom = el.getBoundingClientRect().bottom - own;
 				const below = el.offsetHeight - line.offsetTop;
 				el.style.transition = 'none';
 				el.style.transform = `translateY(${p.top - bottom + below * p.s}px) scale(${p.s})`;

@@ -5,6 +5,10 @@
 // 做法：DOM 更新前 `remember()` 记下最底几格「眼睛看的那行字」的屏上位置、缩放、透明度；更新后（整列已反转好）
 // `take()` 取走这份、`apply()` 把同一个元素、或接手它的新元素（英文开头对得上）摆回原样 —— 返回摆过的元素，
 // 由调用方和整列同拍放开（清 inline transform / opacity 并开过渡）。
+//
+// ⚠️ 调用顺序是契约：remember() 和 take() 必须在**同一个任务**里 —— remember 在 $effect.pre（或状态机写状态之前），
+// take 在同一次 Svelte flush 的 $effect 里。快照在下一个宏任务（setTimeout 0）过期；要是哪天 take 被挪到 tick() 之后、
+// rAF 或别的宏任务里，逐格 FLIP 会静默失效（只是又开始跳，没有测试会红）。
 
 /** 屏上一格的样子 */
 type Seen = { el: HTMLElement; en: string; top: number; s: number; op: number };
@@ -125,7 +129,9 @@ export function createTailGlide(dom: {
 				const same = p.el === el;
 				if (same && Math.abs(line.getBoundingClientRect().top - p.top) < 0.5) continue;
 				// 缩放原点在左下：底边不随缩放动。按 p 的缩放摆，这行字的上沿落回 p.top。
-				// 上一次滑动还没走完时元素自己带着一段平移（下面整个换掉），量底边时先扣掉它（整列的平移要留着）
+				// 上一次滑动还没走完时元素自己带着一段平移（下面整个换掉），量底边时先扣掉它（整列的平移要留着）。
+				// m42 就是那段平移，只因为行上的 transform 只有 translate + scale（transform-origin 不进矩阵）；
+				// 以后谁往 .row 上加 rotate / skew，这里要改成按矩阵反解
 				const cs = dom.win().getComputedStyle(el).transform;
 				const own = cs === 'none' ? 0 : new (dom.win().DOMMatrixReadOnly)(cs).m42;
 				const bottom = el.getBoundingClientRect().bottom - own;

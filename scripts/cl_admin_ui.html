@@ -1124,6 +1124,8 @@ function webLive(rn){
 }
 /* runner = VPS 上的笔记 / 实时总结 runner 自己的码，每几秒轮询一次，永远「刚刚在线」—— 不是人，不算在线人数 */
 var SERVICE_CODES = {runner: 1};
+// 用户自己起的昵称（2026-12-14，/v1/web/me 写进码记录）：跟在码名后面淡一点；文本节点，不当 HTML
+function nickTag(c){ return c && c.nick ? h("span.mut", {style:{fontWeight:400, marginLeft:"6px"}}, c.nick) : null; }
 /* 现在谁在上课：把三路信号合成「一人一行」。
    网页课 = 服务器账本里的 live（有码名、课名、开课时间、句数）；
    桌面版 = 面板只知道「这个码 5 分钟内有请求」，课本身读不到（只有 Soniox 总并发数），所以只能标「桌面在线」；
@@ -1131,8 +1133,6 @@ var SERVICE_CODES = {runner: 1};
 function whoNow(){
   var rn = D("runner"), wl = webLive(rn), now = Date.now(), seen = {}, rows = [];
   function nm(x){ return x.name || "未知"; }
-// 用户自己起的昵称（2026-12-14，/v1/web/me 写进码记录）：跟在码名后面淡一点；文本节点，不当 HTML
-function nickTag(c){ return c && c.nick ? h("span.mut", {style:{fontWeight:400, marginLeft:"6px"}}, c.nick) : null; }
   wl.active.forEach(function(x){ seen[nm(x)] = 1; rows.push({name: nm(x), st: "live", chip: "在上课", via: "网页", course: x.course, started: Date.parse(x.started_at), last: Date.parse(x.last_line_at), lines: x.high_water, sid: x.session_id}); });
   wl.quiet.forEach(function(x){ if(seen[nm(x)]) return; seen[nm(x)] = 1; rows.push({name: nm(x), st: "quiet", chip: "没新句子", via: "网页", course: x.course, started: Date.parse(x.started_at), last: Date.parse(x.last_line_at), lines: x.high_water, sid: x.session_id}); });
   liveCodes().forEach(function(c){

@@ -1727,5 +1727,23 @@ class WhoNow(unittest.TestCase):
         self.assertEqual(r["dup"], 1)
 
 
+
+class SharedHelpersScope(unittest.TestCase):
+    """几个视图共用的小工具必须和调用它的视图在同一层（2026-12-14 ocr：nickTag 写进了 whoNow 函数体里，
+    「人」列表 / 人员详情一渲染就 ReferenceError）。按大括号深度比：工具的深度不能比调用方深。"""
+
+    def test_nick_tag_visible_to_people_views(self):
+        src = re.search(r"<script>(.*?)</script>", HTML, re.S).group(1)
+
+        def depth(name):
+            i = src.find("function %s(" % name)
+            self.assertGreaterEqual(i, 0, f"页面里没有 function {name}()")
+            return src[:i].count("{") - src[:i].count("}")
+
+        for caller in ("viewPeople", "personSheet"):
+            self.assertIn("nickTag(", _js_funcs([caller]))
+            self.assertLessEqual(depth("nickTag"), depth(caller), f"nickTag 藏在别的函数里，{caller} 调不到")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

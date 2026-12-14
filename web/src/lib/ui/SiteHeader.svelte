@@ -157,4 +157,10 @@
 			display: none;
 		}
 	}
+	/* 再窄（320 及以下，折叠屏外屏 280）：三个导航 + 字标放不下，字标让出去、只留菠萝标（还是回首页的入口） */
+	@media (max-width: 330px) {
+		.mark span {
+			display: none;
+		}
+	}
 </style>

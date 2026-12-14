@@ -147,10 +147,12 @@ def digest(fetch=None, now=None, home: pathlib.Path | None = None) -> str:
         nowms = now.timestamp() * 1000
         for c in sorted(lst["codes"], key=lambda c: -max(int(c.get("last_seen") or 0), int(c.get("web_last_seen") or 0))):
             nm = c.get("name")
+            # 昵称（2026-12-14，用户自己起的）：跟在码名后；表格里 | 和尖括号会拆表 / 被当 HTML，转掉
+            nick = str(c.get("nick") or "").replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
             st = "已吊销" if c.get("revoked") else ("已过期" if c.get("expires") and c["expires"] < nowms else "正常")
             t = today.get(nm) or {}
             w = week.get(nm) or {}
-            out.append(f"| {nm} | {st} | {_ms(c.get('expires'))[:5]} | {c.get('devices', 0)}/{c.get('web_devices', 0)}"
+            out.append(f"| {nm}{f'（{nick}）' if nick else ''} | {st} | {_ms(c.get('expires'))[:5]} | {c.get('devices', 0)}/{c.get('web_devices', 0)}"
                        f"（上限 {c.get('max_devices', '—')}） | {_ms(max(int(c.get('last_seen') or 0), int(c.get('web_last_seen') or 0)))} | "
                        f"{round((float(t.get('asr_s') or 0) + float(t.get('rt_s') or 0)) / 60, 1)} | {int(t.get('tokens_in') or 0) + int(t.get('tokens_out') or 0)} | "
                        f"{round((float(w.get('asr_s') or 0) + float(w.get('rt_s') or 0)) / 3600, 2)} |")

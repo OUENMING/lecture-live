@@ -84,6 +84,16 @@ class Pure(unittest.TestCase):
         # 周列 = (asr_s + rt_s)/3600 = (600+3600)/3600 = 1.17 —— 修复前 rt_web_s 恒漏计
         self.assertIn("| 70.0 | 10 | 1.17 |", md)
 
+    def test_digest_昵称跟在名字后且转义(self):
+        def fetch(name):
+            if name == "list":
+                return {"codes": [{"name": "owen", "code": CODE, "expires": 9e15, "devices": 1, "web_devices": 0,
+                                   "max_devices": 2, "last_seen": 1, "nick": "小|<b>明"}]}
+            raise RuntimeError("boom")
+        md = R.digest(fetch, home=pathlib.Path(_TMP_HOME) / "none")
+        self.assertIn("| owen（小\\|&lt;b&gt;明） | 正常 |", md)
+        self.assertNotIn("<b>", md)
+
     def test_余额三家(self):
         cards = {"soniox": {"balance": {"available": 9.6, "used": 7.4}, "usage": {"eu": {"cost_7d": 1.3}}},
                  "openrouter": {"credits": {"total": 21, "used": 13}},

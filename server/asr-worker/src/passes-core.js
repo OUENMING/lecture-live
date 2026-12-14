@@ -4,7 +4,8 @@
 //
 // 键（DO 的 KV 接口；SQLite 后端的 DO 同样支持，免费档可用）：
 //   code:<码>              {name, created, expires, revoked, max_devices,
-//                           daily_asr_s, daily_tokens, daily_rt_s, daily_web_rt_s}
+//                           daily_asr_s, daily_tokens, daily_rt_s, daily_web_rt_s, nick?}
+//                          nick：用户自己起的昵称（2026-12-14），只做显示；认人一律按码（RFC 8266 §6.1）
 //   dev:<码>               {<install_id>: {first, last}}                    （桌面）
 //   devweb:<码>            {<install_id>: {first, last}}                    （网页；老码没有这键 -> 空）
 //   chat-routes            {<调用类|*>: deepseek|cc|opencode}（对话上游路由表，2026-11-17；`cl_admin.py route` 写）
@@ -97,6 +98,20 @@ export function aiDayCap(monthCap, usedBeforeToday, now, factor = DEFAULT_AI_DAY
 }
 export const CODE_RE = /^cl-[a-z0-9]{1,16}-[0-9a-f]{16}$/;
 const NAME_RE = /^[a-z0-9]{1,16}$/;
+
+// 昵称归一（照 RFC 8266 Nickname 档的映射规则，外加删不可见字符）：
+// NFKC（全角 → 半角）→ 换行制表当空格 → 删控制 / 格式字符（零宽、双向覆盖这类能把面板排版搞乱或冒充别人的）→
+// 各种空白换成普通空格 → 去首尾、连续空格并一个 → 按码点截到 NICK_MAX。中文、emoji 照留。可能得到空串。
+export const NICK_MAX = 20;
+export function normalizeNick(s) {
+  const t = String(s ?? "").normalize("NFKC")
+    .replace(/[\t\n\r\v\f]/g, " ")                 // 换行 / 制表当空格，别把两个词粘成一个
+    .replace(/(?!\u200d)[\p{Cc}\p{Cf}]/gu, "")       // 留 U+200D：组合 emoji（👨‍👩‍👧）靠它连着
+    .replace(/\p{Zs}/gu, " ")
+    .replace(/ +/g, " ")
+    .trim();
+  return Array.from(t).slice(0, NICK_MAX).join("").trim();
+}
 const INSTALL_RE = /^[0-9a-f]{32}$/;
 
 const json = (obj, status = 200) =>
@@ -185,6 +200,7 @@ export class PassCore {
       case "/ai/usage": return json(await this.aiUsage(body));
       case "/ai/tel-gate": return json(await this.aiTelGate(body));
       case "/ai/who": return json(await this.aiWho(body));
+      case "/ai/nick": return json(await this.aiNick(body));
       case "/ai/upload-gate": return json(await this.aiUploadGate(body));
       case "/admin/add": return json(await this.add(body));
       case "/admin/list": return json(await this.list());
@@ -368,6 +384,23 @@ export class PassCore {
     if (c.revoked) return { ok: false, reason: "revoked" };
     if (this.now() >= c.expires) return { ok: false, reason: "expired" };
     return { ok: true, name: c.name };
+  }
+
+  // 昵称（2026-12-14）：只读 / 改这枚码自己的那条。nick 不传 = 读；字符串 = 归一后写（空 = 清掉）。
+  // 不登记设备、不看额度：读自己的昵称不该占设备名额，也不该被当日额度挡住。
+  async aiNick({ code, nick }) {
+    if (!CODE_RE.test(code || "")) return { ok: false, reason: "unknown" };
+    const k = `code:${code}`;
+    const c = await this.storage.get(k);
+    if (!c) return { ok: false, reason: "unknown" };
+    if (c.revoked) return { ok: false, reason: "revoked" };
+    if (this.now() >= c.expires) return { ok: false, reason: "expired" };
+    if (nick === undefined) return { ok: true, nick: c.nick ?? null };
+    if (typeof nick !== "string") return { ok: false, reason: "bad_nick" };
+    const n = normalizeNick(nick);
+    if (n) c.nick = n; else delete c.nick;
+    await this.storage.put(k, c);
+    return { ok: true, nick: n || null };
   }
 
   #aiCap(c) {

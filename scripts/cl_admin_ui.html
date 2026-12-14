@@ -1131,6 +1131,8 @@ var SERVICE_CODES = {runner: 1};
 function whoNow(){
   var rn = D("runner"), wl = webLive(rn), now = Date.now(), seen = {}, rows = [];
   function nm(x){ return x.name || "未知"; }
+// 用户自己起的昵称（2026-12-14，/v1/web/me 写进码记录）：跟在码名后面淡一点；文本节点，不当 HTML
+function nickTag(c){ return c && c.nick ? h("span.mut", {style:{fontWeight:400, marginLeft:"6px"}}, c.nick) : null; }
   wl.active.forEach(function(x){ seen[nm(x)] = 1; rows.push({name: nm(x), st: "live", chip: "在上课", via: "网页", course: x.course, started: Date.parse(x.started_at), last: Date.parse(x.last_line_at), lines: x.high_water, sid: x.session_id}); });
   wl.quiet.forEach(function(x){ if(seen[nm(x)]) return; seen[nm(x)] = 1; rows.push({name: nm(x), st: "quiet", chip: "没新句子", via: "网页", course: x.course, started: Date.parse(x.started_at), last: Date.parse(x.last_line_at), lines: x.high_water, sid: x.session_id}); });
   liveCodes().forEach(function(c){
@@ -1598,7 +1600,7 @@ function viewPeople(){
     var col = personColor(c.name), full = (+c.devices || 0) + (+c.web_devices || 0) >= (+c.max_devices || 2);
     var clock = p && p.by_hour ? radialClock(p.by_hour, col, 72, {hover: function(i, v){ return tipBox((tzLabel(p.tz) || "他那边") + " " + i + "–" + (i + 1) + " 点", [["近 30 天上课", num(v, 1) + " 次"]]); }}) : h("div", {style:{width:"72px", height:"72px", borderRadius:"50%", background:"var(--fill2)"}});
     var pc = h("section.card.pc", {style:{animationDelay: Math.min(idx, 12) * 30 + "ms"}, on:{click: function(){ openPerson(c.code); }}},
-      h("div.top", null, avatar(c.name), h("div", {style:{minWidth:0, flex:1}}, h("div.nm", null, c.name), h("div.meta", null, lastSeen(c) ? "最近 " + whenIn(lastSeen(c), c.name) : "还没用过", where ? " · " + where : "")),
+      h("div.top", null, avatar(c.name), h("div", {style:{minWidth:0, flex:1}}, h("div.nm", null, c.name, nickTag(c)), h("div.meta", null, lastSeen(c) ? "最近 " + whenIn(lastSeen(c), c.name) : "还没用过", where ? " · " + where : "")),
         stt[0] !== "ok" ? h("span.chip." + stt[0], null, stt[1]) : null),
       h("div.mid", null, h("div", null, h("div.lbl", null, rangeName() + "转写"), h("div.big", {style:{color: s && s.x_s ? null : "var(--ink3)"}}, s ? fmtDur(s.x_s) : "—"),
           h("div", {style:{marginTop:"10px"}, title:"近 14 天每天一根"}, miniBars(daily, col, 150, 26))), clock),
@@ -1654,7 +1656,7 @@ function personSheet(sh){
   var body = [];
   var codeTxt = h("code", null, sh.reveal ? c.code : maskCode(c.code));
   body.push(h("div.card", null, h("div.pshead", {style:{marginBottom:"16px"}}, avatar(c.name, 56),
-      h("div", {style:{flex:1, minWidth:0}}, h("div.nm", null, c.name), h("div.mut", {style:{fontSize:"12.5px", marginTop:"2px"}}, "创建 " + ymd(c.created) + " · 到期 " + ymd(c.expires) + (p && p.tz ? " · " + tzLabel(p.tz) : ""))),
+      h("div", {style:{flex:1, minWidth:0}}, h("div.nm", null, c.name, nickTag(c)), h("div.mut", {style:{fontSize:"12.5px", marginTop:"2px"}}, "创建 " + ymd(c.created) + " · 到期 " + ymd(c.expires) + (p && p.tz ? " · " + tzLabel(p.tz) : ""))),
       h("span.chip." + stt[0], null, stt[1])),
     h("div.codebox", null, codeTxt, h("button.icbtn", {type:"button", title: sh.reveal ? "遮住" : "显示完整码", on:{click: function(){ sh.reveal = !sh.reveal; renderSheet(); }}}, icon("eye")),
       h("button.icbtn", {type:"button", title:"复制完整码", on:{click: function(){ copy(c.code); }}}, icon("copy")))));

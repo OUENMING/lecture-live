@@ -1530,6 +1530,8 @@ function webMatch(method, path) {
   if (path === "/v1/web/course-neg") return method === "PUT" ? { kind: "neg" } : null;
   if (path === "/v1/web/course-pool") return method === "GET" ? { kind: "course_pool" } : null;
   if (path === "/v1/web/data") return method === "DELETE" ? { kind: "delete" } : null;
+  // 昵称（2026-12-14）：GET 读 / PUT 改，只动这枚码自己的
+  if (path === "/v1/web/me") return method === "GET" ? { kind: "me" } : method === "PUT" ? { kind: "me_put" } : null;
   // 术语上云（W19，契约 CONTRACT-terms.md / 文档 §3.9）：路径匹配在 web-terms.matchTermsPath（"shared" 排前）。
   // 它不碰 WebSessions（个人术语走 WEB_TERMS），所以排在「这个 DO 有没有绑」那道检查之前。
   const t = matchTermsPath(method, path);
@@ -1590,6 +1592,13 @@ async function webRoute(request, env, ctx, ev, path) {
   // ④ install_id 形状（同老路由的 32 hex；网页版存自己那一枚）
   const install = request.headers.get("x-classlive-install") || "";
   if (!INSTALL_OK.test(install)) return json(400, { error: "bad_body", detail: "install" });
+  // 昵称（2026-12-14）：不过 checkPassInfo —— 读 / 改自己的昵称不该占设备名额、不该被当日额度挡住；
+  // 码在不在 / 吊销 / 过期由 Passes 的 /ai/nick 自己判，只碰这枚码自己那条记录。
+  if (hit.kind === "me" || hit.kind === "me_put") {
+    ev.name = code.split("-")[1];
+    ev.call_class = "web-me";
+    return meRoute(request, env, code, hit.kind === "me_put");
+  }
   // `hash` 就是这枚码在存储里的身份（不明文进键，同 web-session 的分片方式）
   const hash = await codeHashHex(code, 16);
   const terms = TERMS_KINDS.includes(hit.kind);
@@ -1787,10 +1796,32 @@ async function webRoute(request, env, ctx, ev, path) {
   } catch (e) {
     console.log(JSON.stringify({ runner_hub: "purge_failed", hash, msg: String(e).slice(0, 120) }));
   }
+  // 昵称存在 Passes 的码记录里，也算「这枚码名下的数据」：一并清掉（失败只记日志，不挡删除结果）
+  try { await passes(env, "/ai/nick", { code, nick: "" }); } catch (e) { logPassesErr("nick_purge", e); }
   // 测试数据（遥测 / 录音）按码名存，不在 web/<hash>/ 下 —— 一并删（OCR D）；对象可能上百个，放后台
   ctx?.waitUntil?.(purgeTestData(env, ev.name));
   const { deleted } = await r.json();
   return json(200, { deleted, tombstone_until: new Date(Date.now() + WEB_GONE_MS).toISOString() });
+}
+
+// GET / PUT /v1/web/me（2026-12-14）：{nick}。归一规则在 passes-core.normalizeNick；PUT 的 body ≤ 1 KiB。
+const NICK_BODY_MAX = 1024;
+async function meRoute(request, env, code, put) {
+  const payload = { code };
+  if (put) {
+    if (Number(request.headers.get("content-length")) > NICK_BODY_MAX) return json(413, { error: "too_large" });
+    const text = await request.text();
+    if (new TextEncoder().encode(text).length > NICK_BODY_MAX) return json(413, { error: "too_large" });
+    let b;
+    try { b = JSON.parse(text); } catch { return json(400, { error: "bad_body" }); }
+    if (typeof b?.nick !== "string") return json(400, { error: "bad_body", detail: "nick" });
+    payload.nick = b.nick;
+  }
+  let r;
+  try { r = await (await passes(env, "/ai/nick", payload)).json(); }
+  catch (e) { logPassesErr("nick", e); return json(503, { error: "upstream" }); }
+  if (!r?.ok) return r?.reason === "bad_nick" ? json(400, { error: "bad_body", detail: "nick" }) : json(DENY[r?.reason] ?? 403, { error: r?.reason || "forbidden" });
+  return json(200, { nick: r.nick });
 }
 
 // 读 body 并核**实际字节数**（Content-Length 可以谎报，同 handler 里那条 R20 的立场）。

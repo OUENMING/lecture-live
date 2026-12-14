@@ -53,7 +53,7 @@
 
 ## 任务池（价值高的在前）
 顺序（Owen 定）：字幕层次设计（A 字体 + B 定稿版 + C 精简已合；12-14 Owen 真课录音验过，定稿版已是默认，`?cap=classic` 对照）✅→ 实时总结重构 → core-py（网页与桌面共用的翻译 / 断句 / 笔记）。
-1. 图标描边收口到两档（见 `web/DESIGN.md`「图标」）：Stream、ReleaseNotes、UpdateBar、SiteHeader、ChapterList、WhatsNew 里的 1.5 / 1.6。快照对照，像素差只许在图标。
+1. ~~图标描边收口到两档~~ 12-14 已收（7 处 1.5 / 1.6 → 1.4），canon-contract 钉着。
 2. shadcn / Tailwind 去留：`components.json`、`lib/utils.ts`、`layout.css` 的 tailwind / tw-animate / typography 引入，代码里没用到工具类。删之前量 build 体积、截图对照；删依赖属于改 `package.json`，先问 Owen。
 3. 上课页「离开回来」那块（可见性 → 小窗 / 提示 / 回来问还在不在）：规则已在 `back-ask.ts`，剩下是接线，暂不搬。
 4. 课后页「起名 / 认课」那块（约 65 行，和读数据的 `load` 交织）：等认课规则稳定再搬。

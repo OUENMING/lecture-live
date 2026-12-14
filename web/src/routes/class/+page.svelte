@@ -786,8 +786,8 @@
 			onclick={() => prefs.toggleRail()}
 		>
 			<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-				<rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" />
-				<path d="M12.5 4v12" stroke="currentColor" stroke-width="1.5" />
+				<rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4" />
+				<path d="M12.5 4v12" stroke="currentColor" stroke-width="1.4" />
 				<rect class="pane" x="12.5" y="4.5" width="4" height="11" rx="1" fill="currentColor" />
 			</svg>
 		</button>

@@ -121,7 +121,7 @@
 		height: 20px;
 		fill: none;
 		stroke: currentColor;
-		stroke-width: 1.5;
+		stroke-width: 1.4;
 		stroke-linejoin: round;
 	}
 	.icon svg.solid {

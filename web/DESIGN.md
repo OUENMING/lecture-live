@@ -42,7 +42,7 @@
 ## 图标
 
 - 线性图标，`currentColor` 描边，`fill="none"`，圆头圆角（`stroke-linecap` / `stroke-linejoin: round`）；需要实心的部分（暂停的两竖、「更多」三点）单独加 `class="fill"` 用 `currentColor` 填。
-- 两档：普通 16px、描边 1.4（面板行、列表、顶栏）；上课控制条 20px、描边 1.2（大一号但线不加粗，和字重一样轻）。新图标只用这两档；现存 1.5 / 1.6 的几处（Stream、ReleaseNotes、UpdateBar、SiteHeader、ChapterList、WhatsNew）在任务池里收口。
+- 两档：普通 16px、描边 1.4（面板行、列表、顶栏）；上课控制条 20px、描边 1.2（大一号但线不加粗，和字重一样轻）。新图标只用这两档；别的值 canon-contract 会红（示例幻灯片的插图线除外）。
 - 只有图标的按钮必须有 `aria-label`（说动作或现状，如「现在是深色，换成亮色」）和同文的 `title`；开关类用 `<Btn variant="switch">`，不自己画。
 - 不引图标库；要画新图标可参考 `github.com/Jaksenc/icon-design`（只记录、未装）。
 

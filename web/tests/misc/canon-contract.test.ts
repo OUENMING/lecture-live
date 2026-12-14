@@ -60,6 +60,13 @@ const RULES: Rule[] = [
 		pattern: /['"]Allo['"]/,
 		owners: ['lib/ui/tokens.css'],
 		use: '`var(--cl-font)`（全站栈）或 `var(--cl-font-system)`（不带 Allo 的系统栈），都在 `lib/ui/tokens.css`'
+	},
+	{
+		// 图标描边只有两档（web/DESIGN.md「图标」，12-14 收口）：普通 1.4、上课控制条 1.2。示例幻灯片的插图线不是图标
+		name: '图标描边不在 1.4 / 1.2 两档',
+		pattern: /stroke-width[=:]\s*['"]?(?!1\.[24]\b)\d/,
+		owners: ['lib/demo/DemoSlides.svelte'],
+		use: '`stroke-width: 1.4`（普通 16px 图标）或 `1.2`（上课控制条 20px）'
 	}
 ];
 

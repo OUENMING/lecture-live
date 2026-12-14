@@ -255,7 +255,7 @@
 		height: 12px;
 		fill: none;
 		stroke: currentColor;
-		stroke-width: 1.5;
+		stroke-width: 1.4;
 		stroke-linecap: round;
 		stroke-linejoin: round;
 	}

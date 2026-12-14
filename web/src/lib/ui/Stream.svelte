@@ -297,8 +297,13 @@
 			el.style.transition = `transform ${DUR}ms var(--ease), opacity ${DUR}ms var(--ease)`;
 			el.style.transform = '';
 			el.style.opacity = '';
-			// 滑完把 inline 过渡也撤掉，之后照 CSS 走（回看、退场缩小各有各的过渡）
-			el.addEventListener('transitionend', () => !el.style.transform && (el.style.transition = ''), { once: true });
+			// 滑完把 inline 过渡也撤掉，之后照 CSS 走（回看、退场缩小各有各的过渡）。
+			// 用属性不用 addEventListener：滑到一半被下一次打断时只派发 transitioncancel，监听会一直挂在元素上越积越多
+			el.ontransitionend = () => {
+				if (el.style.transform) return;
+				el.style.transition = '';
+				el.ontransitionend = null;
+			};
 		}
 	}
 
@@ -345,6 +350,9 @@
 
 		const ro = new win.ResizeObserver(() => reflow());
 		ro.observe(track);
+		// 视口只变高 / 变矮（全屏、拖窗口高度、手机地址栏收起）时 track 不变：也要重算定稿版的底部留白（12-14）。
+		// 不会连环触发：reflow 改的是 .col 的 padding，不改 .viewport 的尺寸
+		ro.observe(vp);
 		return () => {
 			ro.disconnect();
 			clearTimeout(holdTimer);
@@ -779,6 +787,10 @@
 	@media (prefers-reduced-motion: reduce) {
 		.latest {
 			animation: none;
+		}
+		/* 减弱动效：整列 / 逐格 FLIP 已在脚本里关掉，退场缩小变暗也直接到位（--slide 是脚本常量，不随 tokens 归零） */
+		.final .row {
+			transition: none;
 		}
 	}
 </style>

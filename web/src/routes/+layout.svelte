@@ -4,6 +4,7 @@
 	import '@fontsource-variable/noto-sans-sc';
 	import { onNavigate } from '$app/navigation';
 	import type { LayoutProps } from './$types';
+	import XmasIntro from '#lib/ui/XmasIntro.svelte';
 	import UpdateBar from '#lib/ui/UpdateBar.svelte';
 
 	let { children }: LayoutProps = $props();
@@ -27,4 +28,5 @@
 </script>
 
 {@render children()}
+<XmasIntro />
 <UpdateBar />

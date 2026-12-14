@@ -46,12 +46,12 @@
 			<div class="text">
 				<h2>字幕跟着老师走</h2>
 				<p>
-					上面小字是英文，下面大字是中文。最底下那句是老师正在讲的，字会一点点长出来，讲完就定下来，往上挪一行。
+					上面小字是英文，下面大字是中文。最下面、字最大的那句是老师正在讲的，字会一点点长出来；讲完就定下来，缩小一档往上挪。
 				</p>
 			</div>
 			<figure>
 				<div class="live" aria-label="示例字幕">
-					<Stream rows={demo.rows} draftEn={demo.draftEn} draftZh={demo.draftZh} />
+					<Stream rows={demo.rows} draftEn={demo.draftEn} draftZh={demo.draftZh} final />
 				</div>
 				<figcaption>示例来自 MIT OpenCourseWare 的 9.13 The Human Brain，按 CC BY-NC-SA 4.0 使用。</figcaption>
 			</figure>

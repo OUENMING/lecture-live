@@ -104,36 +104,10 @@
 </script>
 
 <div class="desk">
-	<section class="main" aria-label="上一节">
+	<section class="main" aria-label="开课">
 		<h1 class="hi">{g.hello}</h1>
 		<!-- 一句有数据撑着的话；还没算出来时占住一行高度，到了再淡入，不推动下面的东西 -->
 		<p class="say">{#key g.line}<span in:rise={{ y: 0 }}>{g.line}</span>{/key}</p>
-		{#if loading}
-			<div class="sk" aria-hidden="true"><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l3 s"></i></div>
-		{:else if hit === 'error' || (listErr && !target)}
-			<p class="lab" in:rise={{ y: 0 }}>没拿到上一节的回顾，网络好了刷新一下。笔记都还在，开课不受影响。</p>
-		{:else if target && rc && (rc.points.length || rc.open.length || title)}
-			<p class="lab" in:rise={{ y: 0 }}>{recapLabel(title ? target : '', when, sure)}</p>
-			<h2 class="last" in:rise={{ delay: 40, y: 12 }}>{title || target}</h2>
-			{#if rc.points.length}
-				<ul class="pts" in:rise={{ delay: 90, y: 8 }}>
-					{#each rc.points.slice(0, 3) as pt, i (i)}
-						<li>
-							<button type="button" class="pt" aria-expanded={!!shown[`${target}#${i}`]} disabled={!pt.explain} onclick={() => (shown[`${target}#${i}`] = !shown[`${target}#${i}`])}
-								>{pt.name}</button
-							>
-							{#if shown[`${target}#${i}`] && pt.explain}<p class="ex">{pt.explain}</p>{/if}
-						</li>
-					{/each}
-				</ul>
-				<p class="tip" in:rise={{ delay: 120, y: 0 }}>先想想每个是什么意思，再点开对答案。</p>
-			{/if}
-			{#if rc.open.length}
-				<p class="open" in:rise={{ delay: 140 }}>你标了 {rc.open.length} 处没听懂：{rc.open.join('；')}</p>
-			{/if}
-		{:else}
-			<p class="lab" in:rise={{ y: 0 }}>下课后，这里会放上一节的要点</p>
-		{/if}
 		<div class="go">{@render children()}</div>
 	</section>
 
@@ -175,6 +149,36 @@
 		{:else}
 			<p class="empty" in:rise={{ delay: 100 }}>上完第一节课，笔记会出现在这里。</p>
 		{/if}
+		<!-- 上节回顾（12-14 Owen：左栏太挤，自测挪到右下角）：只在有那门课的回顾时出现，没有就整块不画 -->
+		{#if target && (loading || hit === 'error' || (rc && (rc.points.length || rc.open.length || title)))}
+			<h2 class="h-recap">上节回顾</h2>
+			{#if loading}
+				<div class="sk side-sk" aria-hidden="true"><i></i><i></i></div>
+			{:else if hit === 'error'}
+				<p class="empty" in:rise={{ delay: 140 }}>没拿到，网络好了刷新一下。笔记都还在，开课不受影响。</p>
+			{:else if rc}
+				<div class="recap" in:rise={{ delay: 140 }}>
+					<p class="rl">{recapLabel(title ? target : '', when, sure)}</p>
+					<p class="rt">{title || target}</p>
+					{#if rc.points.length}
+						<ul class="pts">
+							{#each rc.points.slice(0, 3) as pt, i (i)}
+								<li>
+									<button type="button" class="pt" aria-expanded={!!shown[`${target}#${i}`]} disabled={!pt.explain} onclick={() => (shown[`${target}#${i}`] = !shown[`${target}#${i}`])}
+										>{pt.name}</button
+									>
+									{#if shown[`${target}#${i}`] && pt.explain}<p class="ex">{pt.explain}</p>{/if}
+								</li>
+							{/each}
+						</ul>
+						<p class="tip">先想想是什么意思，再点开对答案。</p>
+					{/if}
+					{#if rc.open.length}
+						<p class="open">你标了 {rc.open.length} 处没听懂：{rc.open.join('；')}</p>
+					{/if}
+				</div>
+			{/if}
+		{/if}
 	</aside>
 </div>
 
@@ -197,9 +201,11 @@
 	.main {
 		display: flex;
 		flex-direction: column;
+		align-self: center; /* 左栏只剩问候 + 胶囊，比右栏矮：放在右栏的竖向中间，两边重量对得上 */
 		min-width: 0;
 	}
-	/* 问候（12-14）：开课台最大的一行；下面那句数据话是次级。上节回顾退成第二层（标题从 display 降到 xl） */
+	/* 问候（12-14）：左栏只放一件事 —— 问候 + 一句话 + 开课胶囊（像 Claude 首页：问好在上、输入在下）。
+	   上节回顾和自测挪到右栏最下（Owen 12-14：左栏挤）；一屏一个焦点，其余退到右栏当次要内容 */
 	.hi {
 		margin: 0;
 		font-size: var(--fs-display);
@@ -210,48 +216,55 @@
 	}
 	.say {
 		min-height: calc(var(--fs-l) * 1.5); /* 话还没算出来时先占住，到了不推动下面 */
-		margin: 10px 0 44px; /* 和下面的上节回顾隔开：问候是一组，回顾是另一组 */
+		margin: 12px 0 0;
 		max-width: 32em;
 		font-size: var(--fs-l);
 		line-height: 1.5;
 		color: var(--t2);
 		text-wrap: pretty;
 	}
-	.lab {
-		margin: 0;
+	.go {
+		margin-top: 48px;
+		max-width: 640px;
+	}
+
+	/* 右栏最下：上节回顾（小字标签 + 标题 + ≤3 个自测要点）。字号压到和右栏其它条目同一档，不和问候抢 */
+	.side .h-recap {
+		margin-top: 40px;
+	}
+	.rl {
+		margin: 10px 0 0;
 		font-size: var(--fs-s);
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
 	}
-	.last {
-		margin: 10px 0 0;
-		max-width: 18em;
-		font-size: var(--fs-xl);
-		font-weight: 700;
-		line-height: var(--lh-tight);
-		letter-spacing: -0.02em;
-		text-wrap: balance;
+	.rt {
+		margin: 4px 0 0;
+		font-size: var(--fs-m);
+		font-weight: 600;
+		line-height: var(--lh-body);
+		color: var(--t1);
+		text-wrap: pretty;
 	}
-	.pts {
+	.side .pts {
 		display: grid;
-		gap: 4px;
-		margin: 28px 0 0;
+		gap: 2px;
+		margin: 10px 0 0;
 		padding: 0;
 		list-style: none;
-		max-width: 40em;
 	}
 	.pt {
-		padding: 6px 0;
+		padding: 4px 0;
 		border: 0;
 		background: none;
 		color: var(--t1);
 		font: inherit;
-		font-size: var(--fs-l);
-		font-weight: 500;
+		font-size: var(--fs-m);
+		font-weight: 400;
 		text-align: left;
 		text-decoration: underline;
 		text-decoration-color: var(--line-2);
-		text-underline-offset: 6px;
+		text-underline-offset: 5px;
 		cursor: pointer;
 	}
 	.pt[aria-expanded='true'],
@@ -265,8 +278,8 @@
 		border-radius: 4px;
 	}
 	.ex {
-		margin: 2px 0 10px;
-		font-size: var(--fs-m);
+		margin: 0 0 8px;
+		font-size: var(--fs-s);
 		line-height: var(--lh-body);
 		color: var(--t2);
 		text-wrap: pretty;
@@ -279,20 +292,13 @@
 	}
 	.tip,
 	.open {
-		margin: 14px 0 0;
-		max-width: 40em;
+		margin: 8px 0 0;
 		font-size: var(--fs-s);
 		line-height: var(--lh-body);
 		color: var(--t3);
 	}
 	.open {
-		margin-top: 20px;
-		font-size: var(--fs-m);
 		color: var(--t2);
-	}
-	.go {
-		margin-top: 40px;
-		max-width: 640px;
 	}
 
 	.side h2 {
@@ -400,13 +406,13 @@
 	   数据到了再由 rise()（脚本里）接着浮上来，前后是同一种动作。
 	   站内换页进来时（layout 打了 data-nav）整页已经有换页过渡，这里不再放 */
 	.hi,
-	.main > .sk,
+	.say,
 	.go,
 	.side > h2,
 	.side > .sk {
 		animation: enter 360ms var(--ease) both;
 	}
-	.main > .sk {
+	.say {
 		animation-delay: 40ms;
 	}
 	.go {
@@ -420,7 +426,7 @@
 	.side > .h-notes + .sk {
 		animation-delay: 110ms;
 	}
-	:global(:root[data-nav]) :is(.hi, .main > .sk, .go, .side > h2, .side > .sk) {
+	:global(:root[data-nav]) :is(.hi, .say, .go, .side > h2, .side > .sk) {
 		animation: none;
 	}
 	@keyframes enter {
@@ -431,7 +437,7 @@
 		}
 	}
 
-	/* 骨架：和成品同形（小字一行、回顾标题一行、两行要点；问候那两行不走骨架，一开始就在） */
+	/* 骨架：右栏各块的几行（问候那两行不走骨架，一开始就在） */
 	.sk {
 		display: grid;
 		gap: 14px;
@@ -442,21 +448,6 @@
 		border-radius: 6px;
 		background: var(--bg-3);
 		animation: pulse 1.6s var(--ease) infinite alternate;
-	}
-	.sk .l1 {
-		width: 220px;
-	}
-	.sk .l2 {
-		width: min(520px, 80%);
-		height: calc(var(--fs-xl) * 1.15);
-		margin-bottom: 14px;
-	}
-	.sk .l3 {
-		width: min(420px, 70%);
-		height: 20px;
-	}
-	.sk .l3.s {
-		width: min(320px, 55%);
 	}
 	.side-sk {
 		margin-top: 14px;
@@ -472,7 +463,8 @@
 	@media (prefers-reduced-motion: reduce) {
 		.sk i,
 		.ex,
-		.main > .sk,
+		.hi,
+		.say,
 		.go,
 		.side > h2,
 		.side > .sk {

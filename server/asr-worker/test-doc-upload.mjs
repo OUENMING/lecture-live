@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "./src/handler.js";
-import { PassCore } from "./src/passes-core.js";
+import { PassCore, UPLOAD_CREATE_PER_DAY } from "./src/passes-core.js";
 import { PART_MAX, _resetWhoCache, parseKey, safeName } from "./src/doc-upload.js";
 
 const TOKEN = "doc-service-token-0123456789";
@@ -31,8 +31,10 @@ function memR2() {
   const objs = new Map(), ups = new Map();
   const seen = { streams: 0, buffers: 0 };
   let n = 0;
+  const puts = [];
   const handle = (key, uploadId) => ({
     async uploadPart(part, body) {
+      if (uploadId === "boom") throw new Error("uploadPart: We encountered an internal error (10001)");
       const u = ups.get(uploadId);
       if (!u || u.key !== key) throw new Error("uploadPart: NoSuchUpload (10024)");
       if (body instanceof ReadableStream) seen.streams++; else seen.buffers++;
@@ -59,7 +61,7 @@ function memR2() {
     async abort() { ups.delete(uploadId); },
   });
   return {
-    objs, ups, seen,
+    objs, ups, seen, puts,
     async createMultipartUpload(key) { const id = `up${++n}`; ups.set(id, { key, parts: new Map() }); return { uploadId: id }; },
     resumeMultipartUpload: handle,
     async head(key) { const b = objs.get(key); return b ? { size: b.length } : null; },
@@ -70,7 +72,14 @@ function memR2() {
       return { body: new Response(b.slice(off)).body };
     },
     async delete(key) { objs.delete(key); },
-    async put() {},
+    async put(k, v) { puts.push([k, v]); },
+    async list({ prefix = "", cursor } = {}) {   // 一页 2 条，逼着调用方按 cursor 翻
+      const keys = [...objs.keys()].filter((k) => k.startsWith(prefix)).sort();
+      const at = cursor ? Number(cursor) : 0;
+      const page = keys.slice(at, at + 2);
+      const truncated = at + 2 < keys.length;
+      return { objects: page.map((k) => ({ key: k, size: objs.get(k).length })), truncated, cursor: truncated ? String(at + 2) : undefined };
+    },
   };
 }
 
@@ -90,7 +99,7 @@ function harness(envExtra = {}) {
     return worker.fetch(new Request(`https://w${path}`, init), env, { waitUntil() {} });
   };
   const admin = (path, body) => core.handle(new Request(`https://passes${path}`, { method: "POST", body: JSON.stringify(body) })).then((r) => r.json());
-  return { env, req, admin, doCalls };
+  return { env, req, admin, doCalls, core };
 }
 
 const bytes = (n, seed) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + seed) & 255; return b; };
@@ -202,4 +211,47 @@ test("CORS：上传那族预检放 POST / PUT；来源不对不放；blob 不给
   assert.match(ok.headers.get("access-control-allow-methods"), /PUT/);
   assert.equal((await pre("/v1/doc/upload/part", "https://evil.example")).headers.get("access-control-allow-origin"), null);
   assert.equal((await pre("/v1/doc/blob", "https://class.bldcam.page")).headers.get("access-control-allow-origin"), null);
+});
+
+
+test("每码 R2 占用上限：已有 3.9 GB 再开 200 MB → 413 code_quota；别的码的不算；翻页加总", async () => {
+  const h = harness();
+  const { code: a } = await h.admin("/admin/add", { name: "alice" });
+  const { code: b } = await h.admin("/admin/add", { name: "bob" });
+  const GB = 1024 ** 3;
+  for (let i = 0; i < 3; i++) h.env.WEB_DATA.objs.set(`uploads/alice/20261214/000000000000000${i}-1/x${i}.pdf`, { length: 1.3 * GB });
+  h.env.WEB_DATA.objs.set("uploads/bob/20261214/0000000000000009-1/y.pdf", { length: 3 * GB });
+  h.env.WEB_DATA.objs.set("web/hash/sessions/s/audio.webm", { length: 3 * GB });   // 桶里别的前缀不算进谁
+  const create = (code, size) => h.req("POST", "/v1/doc/upload/create", { auth: `Bearer ${code}`, body: { name: "n.pdf", size } });
+  const r = await create(a, 200 * 1024 ** 2);
+  assert.equal(r.status, 413);
+  assert.equal((await r.json()).reason, "code_quota");
+  assert.equal((await create(a, 50 * 1024 ** 2)).status, 200);    // 3.9 GB + 50 MB 还在 4 GB 内
+  assert.equal((await create(b, 200 * 1024 ** 2)).status, 200);    // bob 3 GB + 200 MB
+});
+
+test("每码每天开上传次数：第 21 次 → 429；隔天重置", async () => {
+  let now = Date.UTC(2026, 11, 14, 12);
+  const h = harness();
+  h.core.now = () => now;
+  const { code } = await h.admin("/admin/add", { name: "carol", days: 30 });
+  const create = () => h.req("POST", "/v1/doc/upload/create", { auth: `Bearer ${code}`, body: { name: "n.pdf", size: 10 } });
+  for (let i = 0; i < UPLOAD_CREATE_PER_DAY; i++) assert.equal((await create()).status, 200);
+  const r = await create();
+  assert.equal(r.status, 429);
+  assert.equal((await r.json()).reason, "rate");
+  now += 86400000;
+  assert.equal((await create()).status, 200);
+});
+
+test("R2 认不出的报错：503，并记一条遥测（不只 console）", async () => {
+  const h = harness();
+  const { code } = await h.admin("/admin/add", { name: "erin" });
+  const c = await (await h.req("POST", "/v1/doc/upload/create", { auth: `Bearer ${code}`, body: { name: "z.pdf", size: 10 } })).json();
+  const r = await h.req("PUT", `/v1/doc/upload/part?key=${encodeURIComponent(c.key)}&uploadId=boom&part=1`, { auth: `Bearer ${code}`, body: bytes(10, 1) });
+  assert.equal(r.status, 503);
+  const tel = h.env.WEB_DATA.puts.filter(([k]) => k.startsWith("telemetry/"));
+  assert.equal(tel.length, 1);
+  assert.match(tel[0][1], /"event":"doc_upload_r2_error".*internal error/);
+  assert.match(tel[0][0], /\/erin\//);
 });

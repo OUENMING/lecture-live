@@ -20,11 +20,14 @@
 // 一个 1 GB 文件 64 片不至于打 64 次 DO。
 // CPU：分片体直接把 request.body（定长流）交给 uploadPart，不读进内存（见 test-doc-upload.mjs 与 README 的实测）。
 
+import { dataOff, writeTelemetry } from "./web-telemetry.js";
+
 export const UPLOAD_PATHS = Object.freeze(["/v1/doc/upload/create", "/v1/doc/upload/part", "/v1/doc/upload/complete", "/v1/doc/upload/abort"]);
 export const BLOB_PATHS = Object.freeze(["/v1/doc/blob", "/v1/doc/blob/delete"]);
 const MIN_PART = 5 * 1024 * 1024;           // R2：除最后一片外每片 ≥ 5 MiB、且等长
 export const PART_MAX = 16 * 1024 * 1024;   // 我们的上限：电脑 16 MiB、手机 8 MiB
 const DEFAULT_MAX_BYTES = 2 * 1024 ** 3;    // 单文件 2 GB（env DOC_UPLOAD_MAX_BYTES 可调）
+const DEFAULT_CODE_BYTES = 4 * 1024 ** 3;   // 每码在 R2 uploads/ 下合计 4 GB（env DOC_UPLOAD_CODE_BYTES）：桶里还有课堂录音，免费档 10 GB
 const CODE_SHAPE = /^cl-[a-z0-9]{1,16}-[0-9a-f]{16}$/;
 const KEY_RE = /^uploads\/([a-z0-9]{1,16})\/\d{8}\/[0-9a-f]{16}-(\d{1,13})\/[^/]{1,120}$/;
 const WHO_TTL_MS = 60_000;
@@ -32,6 +35,22 @@ const whoCache = new Map();   // 码 -> {name, until}；isolate 级，丢了就�
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
+
+const codeBytes = (env) => {
+  const n = Number(env?.DOC_UPLOAD_CODE_BYTES);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_CODE_BYTES;
+};
+
+// 这个码在 uploads/<码名>/ 下已有对象的大小之和（list 一页 ≤1000 条，按 cursor 翻）。没传完的分片 list 看不到 → 另有每天次数闸。
+async function storedBytes(env, name) {
+  let total = 0, cursor;
+  do {
+    const page = await env.WEB_DATA.list({ prefix: `uploads/${name}/`, cursor });
+    for (const o of page.objects) total += o.size;
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return total;
+}
 
 const maxBytes = (env) => {
   const n = Number(env?.DOC_UPLOAD_MAX_BYTES);
@@ -97,7 +116,7 @@ export async function uploadRoute(request, env, path, passes) {
       const r = await up.uploadPart(part, request.body);   // 定长流直接交给 R2，不 arrayBuffer()
       return json({ part: r.partNumber, etag: r.etag });
     } catch (e) {
-      return r2Error(e);
+      return r2Error(e, env, w.name);
     }
   }
 
@@ -109,6 +128,19 @@ export async function uploadRoute(request, env, path, passes) {
     const size = Number(body.size);
     if (!Number.isInteger(size) || size < 1) return json({ ok: false, reason: "size" }, 400);
     if (size > maxBytes(env)) return json({ ok: false, reason: "too_large", max: maxBytes(env) }, 413);
+    let gate;
+    try {
+      const r = await passes(env, "/ai/upload-gate", { code: request.headers.get("authorization").slice(7) });
+      gate = r.ok ? await r.json() : { ok: false, reason: "unavailable" };
+    } catch {
+      gate = { ok: false, reason: "unavailable" };
+    }
+    if (!gate.ok) {
+      const status = gate.reason === "rate" ? 429 : gate.reason === "unavailable" ? 503 : gate.reason === "unknown" ? 401 : 403;
+      return json({ ok: false, reason: gate.reason }, status);
+    }
+    const used = await storedBytes(env, w.name);
+    if (used + size > codeBytes(env)) return json({ ok: false, reason: "code_quota", used, max: codeBytes(env) }, 413);
     const day = new Date().toISOString().slice(0, 10).replaceAll("-", "");
     const key = `uploads/${w.name}/${day}/${hex(8)}-${size}/${safeName(body.name)}`;
     const up = await env.WEB_DATA.createMultipartUpload(key, { customMetadata: { code_name: w.name } });
@@ -130,7 +162,7 @@ export async function uploadRoute(request, env, path, passes) {
   try {
     obj = await up.complete(list);
   } catch (e) {
-    return r2Error(e);
+    return r2Error(e, env, w.name);
   }
   if (obj.size !== k.size) {   // 拼出来和 create 时说的不一样大：不收（防止拿小声明换大上传）
     await env.WEB_DATA.delete(body.key);
@@ -139,12 +171,16 @@ export async function uploadRoute(request, env, path, passes) {
   return json({ key: body.key, size: obj.size });
 }
 
-function r2Error(e) {
+async function r2Error(e, env, name) {
   const msg = String(e?.message ?? e);
   // R2 的错误文本带 S3 码：NoSuchUpload（过期 / 已中止）→ 410 让浏览器从头传；InvalidPart / EntityTooSmall → 400
   if (/NoSuchUpload|10024/.test(msg)) return json({ ok: false, reason: "no_upload" }, 410);
   if (/InvalidPart|EntityTooSmall|10011|10025|10048/.test(msg)) return json({ ok: false, reason: "bad_part", detail: msg.slice(0, 120) }, 400);
+  // 没认出来的落 503：记进遥测（wrangler tail 不开着 console 就丢了），上线后好看到是哪类、要不要加进上面的正则
   console.log(JSON.stringify({ doc_upload: "r2_threw", msg: msg.slice(0, 160) }));
+  if (!dataOff(env, "telemetry")) try {
+    await writeTelemetry(env, { name, events: [{ event: "doc_upload_r2_error", msg: msg.slice(0, 200) }], app: "blddoc" });
+  } catch { /* 遥测写不进去也照常回 503 */ }
   return json({ ok: false, reason: "unavailable" }, 503);
 }
 

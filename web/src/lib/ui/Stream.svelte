@@ -341,7 +341,12 @@
 	// 每次字幕变了都在 DOM 更新后同步走一遍（也是贴底兜底：小窗 / 后台 ResizeObserver 不派发时照样成立）
 	$effect(() => {
 		watch();
-		if (vp) reflow();
+		if (!vp) return;
+		// 定稿版等这一拍的更新全部落完再量（tick 仍在同一个任务里、绘制之前，「更新前」快照还有效）：
+		// 草稿行里 Grow 写字比这个 $effect 晚一步，英文因此折行时这里量不到，只能等 ResizeObserver 补 ——
+		// 小窗里它晚一帧派发，先按没修正的样子画出一帧（12-14 逐帧 + MutationObserver 对时：当前句中文先下沉 24 px）
+		if (final) void tick().then(() => vp && reflow());
+		else reflow();
 	});
 
 	onMount(() => {
@@ -437,11 +442,15 @@
 				</div>
 			{/each}
 			{#if prevLine}
-				<!-- 上一句的定稿还在路上：先按「还在定」的样子留在原位，定稿行到了在同一格接手 -->
-				<div class="row pending orphan" style:--age={showDraft ? 1 : 0}>
-					<p class="en" lang="en">{prevLine.en}</p>
-					<p class="zh" lang="zh-CN">{prevLine.zh}</p>
-				</div>
+				<!-- 上一句的定稿还在路上：先按「还在定」的样子留在原位，定稿行到了在同一格接手。
+				     按句子换元素（同草稿行的 {#key draftSeq}）：元素不换的话，这一格换成下一句时 FLIP 按元素认人，
+				     刚从草稿行下来的那句会从「上一句」原来的位置起跳（12-14 小窗逐帧：交接时整行跳 79–112 px、缩放一帧跳完） -->
+				{#key prevLine.en}
+					<div class="row pending orphan" style:--age={showDraft ? 1 : 0}>
+						<p class="en" lang="en">{prevLine.en}</p>
+						<p class="zh" lang="zh-CN">{prevLine.zh}</p>
+					</div>
+				{/key}
 			{/if}
 			{#if showDraft}
 				<!-- 每来一句定稿，草稿行换一个新的：不然新一句的草稿会从上一句的字「改」过来（旧句的字在草稿行上闪一下，跟刚定稿的那行重复） -->

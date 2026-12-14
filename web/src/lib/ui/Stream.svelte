@@ -11,6 +11,7 @@
 	import type { CapRow } from '#lib/demo/player.svelte.ts';
 	import Grow from './Grow.svelte';
 	import { createDraftHold } from './draft-hold.ts';
+	import { createTailGlide } from './tail-glide.ts';
 	import { isBackchannel, isBackchannelDraft } from '#lib/translate/filler.ts';
 
 	type Mode = 'both' | 'zh' | 'en';
@@ -24,6 +25,7 @@
 		reviewable = false,
 		announce = false,
 		focus = false,
+		final = false,
 		bridge = true,
 		following = $bindable(true)
 	}: {
@@ -42,6 +44,14 @@
 		 * 原来的问题：最亮的是刚定稿的上一句，眼睛被它吸住，新的一句定稿往上一推焦点就跳（Owen 12-11）。
 		 */
 		focus?: boolean;
+		/**
+		 * 字幕层次定稿版（2026-12-13 Owen 定，上课页 `?cap=final`；含 focus 的全部行为）：
+		 * 当前句停在视口约 0.8 高（不再贴底）、比历史句大一档；退场的句子同一拍缩到 0.8、暗到 0.5（只动 transform / opacity）；
+		 * 当前句中文预留 2 行、往下长，中文第一行每句同一个位置；长句吃完底部留白才把整列往上推，不截断。
+		 * 草稿行 → 上一句 → 定稿行接手时逐格 FLIP（tail-glide.ts），当前句英文折行时原地按住，都不跳。
+		 * 依据与量数：docs/RESEARCH-caption-attention-20261213.md §6–§9，原型 ~/classlive-proto/caption-final-20261213/。
+		 */
+		final?: boolean;
 		/** 草稿清空到定稿到之间的空档不收草稿行（见 draft-hold.ts）；只给对照页关（`?bridge=0`） */
 		bridge?: boolean;
 		following?: boolean;
@@ -61,6 +71,10 @@
 	/** 上一句：草稿先走了、定稿还在路上（见 draft-hold.ts）—— 留在草稿行上面，定稿到了原地换掉 */
 	let orphan = $state.raw<{ en: string; zh: string } | null>(null);
 	let draftSeq = $state(0);
+	// 这两个在草稿状态机第一次跑（初始化时就跑）之前就得有：它会叫 remember()
+	let mounted = false;
+	/** 定稿版的逐格 FLIP（见 tail-glide.ts） */
+	const glide = createTailGlide({ win: () => winOf(), track: () => track, probe: () => probe, lineOf: (el) => lineOf(el) });
 	let bridgeTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect.pre(() => {
 		// 对照页 ?bridge=0：状态机不跑，草稿行不按 seq 重挂 —— 回到旧行为
@@ -75,6 +89,8 @@
 		const lastEn = rows.at(-1)?.en ?? '';
 		const run = (e: string, z: string, count: number | undefined) => {
 			const r = bridgeHold.step(e, z, count, performance.now(), lastEn);
+			// 草稿状态机到点（计时器）自己换行时不经过下面那个 $effect.pre：在这里先记下屏上的样子
+			remember();
 			heldEn = r.en;
 			heldZh = r.zh;
 			orphan = r.prev;
@@ -86,6 +102,8 @@
 		run(en, zh, n);
 		return () => clearTimeout(bridgeTimer);
 	});
+	/** 定稿版带着焦点模式的全部行为（草稿不变灰、最新一句原地换字） */
+	const fx = $derived(focus || final);
 	const draftEn = $derived(bridge ? heldEn : liveEn);
 	const prevLine = $derived(bridge ? orphan : null);
 	const shownDraftZh = $derived(bridge ? heldZh : draftZh);
@@ -155,7 +173,9 @@
 	const holding = $derived(!!latest?.pending && latest.id !== releasedId);
 	/** 草稿行在不在：没英文（只剩上一句的中文）/ 上一句还没译完 → 不占行，最新那句贴底 */
 	// 焦点模式不挡：焦点本来就在正在说的那句，挡了它会「正说着的那行先没了、上一句译完再冒出来」（12-11 逐帧看到）
-	const showDraft = $derived(!!draftEn && (focus || !holding));
+	const showDraft = $derived(!!draftEn && (fx || !holding));
+	/** 中文行显示什么：英文顶替中文只给「翻译失败」的句子；还在译的留空 */
+	const zhOf = (row: CapRow) => row.zh || (row.pending ? '' : row.en);
 
 	/** 跳到某一句（侧栏里点标记 / 时间轴用） */
 	export async function jumpTo(id: number) {
@@ -170,7 +190,7 @@
 		const el = col.querySelector<HTMLElement>(`[data-id="${id}"]`);
 		if (!el) return;
 		review();
-		el.scrollIntoView({ block: 'center', behavior: winOf().matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+		el.scrollIntoView({ block: 'center', behavior: reduced(winOf()) ? 'auto' : 'smooth' });
 		el.classList.remove('flash');
 		void el.offsetWidth;
 		el.classList.add('flash');
@@ -189,10 +209,38 @@
 	function winOf(): Window & typeof globalThis {
 		return (vp?.ownerDocument?.defaultView ?? window) as Window & typeof globalThis;
 	}
+	const reduced = (win: Window) => win.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+	let probe: HTMLDivElement | undefined = $state();
+	/** 定稿版：当前句预留槽的中心停在视口这个高度（0 = 顶，1 = 底；Owen 12-13 在原型里试了 0.65–0.85，定 0.8） */
+	const REST = 0.8;
+	let padB = 0;
+	/**
+	 * 定稿版的底部留白：让当前句停在 REST。当前句长过预留槽 → 多出来的往下长、吃留白（当前句第一行不动），
+	 * 留白吃完（最少 8 px）才轮到整列上推。返回留白变了多少（并进 FLIP 的位移，不然整列会瞬移）。
+	 */
+	function restPad(): number {
+		if (!final || !probe) {
+			const was = padB;
+			if (was) col.style.paddingBottom = '';
+			padB = 0;
+			return -was;
+		}
+		const cur = track.lastElementChild as HTMLElement | null;
+		const slot = probe.offsetHeight;
+		// 只有「眼睛看的那行」（中文；只英时英文）超出预留才往下长、吃留白：那一行的第一行字因此不动。
+		// 英文折行不吃留白 —— 它往上长、推走上面的句子，当前句由 reflow 原地按住（pinEl）
+		const grow = (el: HTMLElement) => lineOf(el)?.offsetHeight ?? 0;
+		const over = cur && cur !== probe ? Math.max(0, grow(cur) - grow(probe)) : 0;
+		const next = Math.round(Math.max(8, vp.clientHeight * (1 - REST) - slot / 2 - over));
+		const delta = next - padB;
+		if (delta) col.style.paddingBottom = `${next}px`;
+		padB = next;
+		return delta;
+	}
 
 	let anchor: HTMLElement | null = null;
 	let anchorDist = 0;
-	let mounted = false;
 	const dist = (el: HTMLElement) => track.offsetHeight - el.offsetTop;
 	function pickAnchor() {
 		const rowsEls = track.querySelectorAll<HTMLElement>('.row[data-id]');
@@ -207,25 +255,67 @@
 	function reflow() {
 		if (!mounted) return;
 		if (!following) {
+			glide.take();
 			pickAnchor();
 			return;
 		}
 		const win = winOf();
-		const d = anchor && anchor.isConnected ? dist(anchor) - anchorDist : 0;
+		// 底部留白变了，整列跟着上 / 下挪同样的量：和锚的位移一起滑，不瞬移
+		const d = (anchor && anchor.isConnected ? dist(anchor) - anchorDist : 0) + restPad();
 		vp.scrollTop = vp.scrollHeight;
 		pickAnchor();
-		if (!d || win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-		// 还在滑的话，从此刻的位置接着滑，不会顿一下
-		const now = new win.DOMMatrixReadOnly(win.getComputedStyle(track).transform).m42;
-		track.style.transition = 'none';
-		track.style.transform = `translate3d(0, ${now + d}px, 0)`;
+		const snap = glide.take();
+		if (reduced(win)) return;
+		if (d) {
+			// 还在滑的话，从此刻的位置接着滑，不会顿一下
+			const now = new win.DOMMatrixReadOnly(win.getComputedStyle(track).transform).m42;
+			track.style.transition = 'none';
+			track.style.transform = `translate3d(0, ${now + d}px, 0)`;
+		}
+		const tail = snap ? glide.apply(snap) : [];
+		if (final) {
+			const cur = track.lastElementChild as HTMLElement;
+			const drift = cur === pinEl ? layoutY(cur) - pinY : Infinity;
+			// 当前句自己没挪（offsetTop 是整数，差 1 px 以内算没挪），只是上面的句子被它的英文折行 / 留白变化推走了：
+			// 整列反转了 d，它反着抵掉，整列滑的时候它不动
+			if (d && cur !== probe && !tail.includes(cur) && Math.abs(drift) < 2) {
+				const cs = win.getComputedStyle(cur).transform;
+				cur.style.transition = 'none';
+				cur.style.transform = `translateY(${-d - drift}px) ${cs === 'none' ? '' : cs}`;
+				tail.push(cur);
+			}
+			pinEl = cur;
+			pinY = layoutY(cur);
+		}
+		if (!d && !tail.length) return;
 		void track.offsetHeight;
-		track.style.transition = `transform ${DUR}ms var(--ease)`;
-		track.style.transform = 'translate3d(0, 0, 0)';
+		if (d) {
+			track.style.transition = `transform ${DUR}ms var(--ease)`;
+			track.style.transform = 'translate3d(0, 0, 0)';
+		}
+		for (const el of tail) {
+			el.style.transition = `transform ${DUR}ms var(--ease), opacity ${DUR}ms var(--ease)`;
+			el.style.transform = '';
+			el.style.opacity = '';
+			// 滑完把 inline 过渡也撤掉，之后照 CSS 走（回看、退场缩小各有各的过渡）
+			el.addEventListener('transitionend', () => !el.style.transform && (el.style.transition = ''), { once: true });
+		}
 	}
 
-	// 每次字幕变了都在 DOM 更新后同步走一遍（也是贴底兜底：小窗 / 后台 ResizeObserver 不派发时照样成立）
-	$effect(() => {
+	/** DOM 更新前记下最底几格的样子（定稿版、跟随时才要） */
+	function remember() {
+		if (final && mounted && following) glide.remember();
+	}
+	/** 当前句「眼睛看的那行」在视口里的排版位置（不算任何 transform）；上一次 reflow 时记下的值 */
+	let pinEl: HTMLElement | null = null;
+	let pinY = 0;
+	function layoutY(el: HTMLElement): number {
+		return track.offsetTop + el.offsetTop + (lineOf(el)?.offsetTop ?? 0) - vp.scrollTop;
+	}
+	const lineOf = (el: HTMLElement) => el.querySelector<HTMLElement>(mode === 'en' ? '.en' : '.zh');
+
+	/** 屏上字幕的依赖：变了就要重排一次 */
+	function watch() {
 		void shown;
 		void rows.at(-1)?.zh;
 		void draftEn;
@@ -233,6 +323,17 @@
 		void showDraft;
 		// 上一句到点被收掉时别的依赖都不变：不跟它，收行那一下整列会硬跳
 		void prevLine;
+		// 定稿版的预留槽跟着显示模式变（restPad 要重算）；默认路径不跟，切模式照旧只靠 ResizeObserver
+		if (final) void mode;
+	}
+	// 定稿版：DOM 更新前记下最底几格的样子（tail-glide.ts 用）
+	$effect.pre(() => {
+		watch();
+		remember();
+	});
+	// 每次字幕变了都在 DOM 更新后同步走一遍（也是贴底兜底：小窗 / 后台 ResizeObserver 不派发时照样成立）
+	$effect(() => {
+		watch();
 		if (vp) reflow();
 	});
 
@@ -279,7 +380,7 @@
 	}
 </script>
 
-<div class="wrap" data-mode={mode} class:reviewing={!following} class:focus>
+<div class="wrap" data-mode={mode} class:reviewing={!following} class:focus={fx} class:final style:--slide={final ? `${DUR}ms` : undefined}>
 	<div
 		class="viewport"
 		role="log"
@@ -296,6 +397,10 @@
 		     FLIP 就被抵消成「先错位一帧、再一下跳到位」（2026-11-20 逐帧量：切句 88 次单帧跳 >20px） -->
 		<div class="col" bind:this={col}>
 			<div class="track" bind:this={track}>
+			{#if final}
+				<!-- 量「当前句预留槽」多高（2 行英文 + 2 行中文，跟着字号 / 显示模式变）：不占位、不可见、读屏跳过 -->
+				<div class="row probe" aria-hidden="true" bind:this={probe}><p class="en"></p><p class="zh"></p></div>
+			{/if}
 			{#each shown as row, i (row.id)}
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex -- 只有传了 onmark 时才有 role=button 和 tabindex -->
 				<!-- unslop-anything-ignore clickable-div（能点时有 role=button + tabindex + 键盘处理） -->
@@ -316,9 +421,9 @@
 				>
 					<!-- 说话人：主讲不标，别人在这一行最上面那行字的行首挂「说话人 B」（桌面 transcript_view 同口径）；
 					     两行各放一份，只显示看得见的那行里的（双语 / 只英 → 英文行，只中 → 中文行） -->
-					<p class="en" lang="en">{#if row.spk}<span class="spk" lang="zh-CN">说话人 {row.spk}</span>{/if}{#if focus && i >= shown.length - 2}<Grow from={i === shown.length - 1 ? handoff.en : row.en} text={row.en} />{:else}{row.en}{/if}</p>
+					<p class="en" lang="en">{#if row.spk}<span class="spk" lang="zh-CN">说话人 {row.spk}</span>{/if}{#if fx && i >= shown.length - 2}<Grow from={i === shown.length - 1 ? handoff.en : row.en} text={row.en} />{:else}{row.en}{/if}</p>
 					<!-- 英文顶替中文只给「翻译失败」的句子；还在译的留空行（高度已预留），不闪英文 -->
-					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{#if row.mt && row.zh}<span class="spk mt-tag" title="云端翻译这句没译出来，这是机器翻译，可能不准">机翻</span>{/if}{#if focus && i >= shown.length - 2}<Grow from={i === shown.length - 1 ? handoff.zh : row.zh || (row.pending ? '' : row.en)} text={row.zh || (row.pending ? '' : row.en)} />{:else}{row.zh || (row.pending ? '' : row.en)}{/if}</p>
+					<p class="zh" lang="zh-CN">{#if row.spk}<span class="spk zh-spk" aria-hidden="true">说话人 {row.spk}</span>{/if}{#if row.mt && row.zh}<span class="spk mt-tag" title="云端翻译这句没译出来，这是机器翻译，可能不准">机翻</span>{/if}{#if fx && i >= shown.length - 2}<Grow from={i === shown.length - 1 ? handoff.zh : zhOf(row)} text={zhOf(row)} />{:else}{zhOf(row)}{/if}</p>
 				</div>
 			{/each}
 			{#if prevLine}
@@ -414,6 +519,11 @@
 		line-height: 1.45;
 		letter-spacing: 0.003em;
 		color: var(--on-glass-2);
+		/* 字幕英文（Allo，全站同栈）另开两个特性：ss02 = I / l / 1 / 0 可区分；关 clig = ASR 原文里的 -> 不许变成箭头。
+		   理由见 docs/RESEARCH-caption-attention-20261213.md §9 */
+		font-feature-settings:
+			'ss02' 1,
+			'clig' 0;
 	}
 	.zh {
 		margin-top: 0.18em;
@@ -496,6 +606,62 @@
 	}
 	.focus.reviewing .row {
 		opacity: 0.86;
+	}
+	/* ── 定稿版（final）：层次靠 transform / opacity，不改字号 = 不重排 ── */
+	.final {
+		/* 统一按 1.25 倍排版，历史句再缩到 0.8 = 原来的字号；当前句因此大一档 */
+		--z: calc(var(--cap-base, 18px) * var(--cap-scale, 1) * 1.25);
+	}
+	.final .track {
+		/* 历史句缩到 0.8 后布局高度不变，原来的行距看着太空：收到 0.6 */
+		gap: calc(var(--z) * 0.6);
+	}
+	.final .row {
+		/* 行宽上限：中文 ≤ 28 字（屏读中文中等行长约 36 字 / 行），英文另见下面 68ch */
+		max-width: 28em;
+		transform: scale(0.8);
+		transform-origin: left bottom;
+		opacity: 0.5;
+		/* 和整列的滑动同一个时长（--slide = 脚本里的 DUR）：退场缩小和往上走是同一个动作 */
+		transition:
+			transform var(--slide) var(--ease),
+			opacity var(--slide) var(--ease);
+	}
+	.final .row:last-child {
+		transform: none;
+		opacity: 1;
+	}
+	.final .en {
+		/* 英文 55–70 字符 / 行理解最好（Dyson & Haselgrove 2001） */
+		max-width: 68ch;
+	}
+	/* 当前句的预留槽：中文 2 行往下长（中文第一行每句都在同一个位置）。英文折行不预留：
+	   它往上长、把上面的句子推走，当前句由 reflow 原地按住（脚本里的 pinEl） */
+	.final .probe .en {
+		min-height: calc(1em * 1.45 * 2);
+	}
+	.final .row:last-child .zh,
+	.final .probe .zh {
+		min-height: calc(1em * 1.42 * 2);
+	}
+	[data-mode='en'].final .row:last-child .en,
+	[data-mode='en'].final .probe .en {
+		min-height: calc(1em * 1.42 * 2);
+	}
+	.final .probe {
+		position: absolute;
+		inset: 0 0 auto 0;
+		visibility: hidden;
+		pointer-events: none;
+		transform: none;
+	}
+	.final.reviewing .row {
+		/* 回看：全部恢复原大、可读 */
+		transform: none;
+		opacity: 0.86;
+	}
+	.final .marked {
+		opacity: 1;
 	}
 	.pending .zh {
 		color: var(--draft-zh);

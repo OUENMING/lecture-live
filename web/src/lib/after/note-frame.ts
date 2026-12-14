@@ -88,7 +88,7 @@ export function readTheme(el: HTMLElement, dark: boolean): NoteTheme {
 		ink2: v('--ink-2', dark ? '#cfccc6' : '#5a5650'),
 		ink3: v('--ink-3', dark ? '#aeaaa3' : '#76726b'),
 		rule: v('--rule', dark ? 'rgba(255,255,255,.1)' : 'rgba(0,0,0,.1)'),
-		font: v('--cl-font', 'system-ui, sans-serif')
+		font: v('--cl-font-system', 'system-ui, sans-serif')
 	};
 }
 

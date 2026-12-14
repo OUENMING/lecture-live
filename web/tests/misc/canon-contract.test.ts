@@ -53,6 +53,13 @@ const RULES: Rule[] = [
 		pattern: /\^web-\\d/,
 		owners: ['lib/store/session-id.ts'],
 		use: '`newLocalSessionId` / `isLocalSessionId`（`#lib/store/session-id`）'
+	},
+	{
+		// 字体名只在一个地方定（2026-12-13 全站拉丁字母改 Allo）：页面里写死字体名，换字体 / 笔记例外（--cl-font-system）就漏改
+		name: "字体名字面量 'Allo'",
+		pattern: /['"]Allo['"]/,
+		owners: ['lib/ui/tokens.css'],
+		use: '`var(--cl-font)`（全站栈）或 `var(--cl-font-system)`（不带 Allo 的系统栈），都在 `lib/ui/tokens.css`'
 	}
 ];
 
@@ -60,7 +67,7 @@ function* files(dir: string): Generator<string> {
 	for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
 		const p = path.join(dir, e.name);
 		if (e.isDirectory()) yield* files(p);
-		else if (/\.(ts|js|svelte)$/.test(e.name)) yield p;
+		else if (/\.(ts|js|svelte|css)$/.test(e.name)) yield p;
 	}
 }
 

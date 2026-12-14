@@ -52,12 +52,13 @@
 - **D4 ICS 课表不再要**（Owen 12-12）：后面改成研究「用学校邮箱登录拿课表」。网页端本来就没有课表导入；`.ics` 只用在「一些事儿 → 加进日历」，与课表无关，保留。
 
 ## 任务池（价值高的在前）
-顺序（Owen 定）：字幕层次设计（另一会话在做，交接 `docs/HANDOFF-20261212-caption-hierarchy.md`，推荐 V18，未定）→ 实时总结重构 → core-py（网页与桌面共用的翻译 / 断句 / 笔记）。
+顺序（Owen 定）：字幕层次设计（A 字体 + B `?cap=final` + C 精简已合 main `cdf1793`；final 改默认等 Owen 真课看过）→ 实时总结重构 → core-py（网页与桌面共用的翻译 / 断句 / 笔记）。
 1. 图标描边收口到两档（见 `web/DESIGN.md`「图标」）：Stream、ReleaseNotes、UpdateBar、SiteHeader、ChapterList、WhatsNew 里的 1.5 / 1.6。快照对照，像素差只许在图标。
 2. shadcn / Tailwind 去留：`components.json`、`lib/utils.ts`、`layout.css` 的 tailwind / tw-animate / typography 引入，代码里没用到工具类。删之前量 build 体积、截图对照；删依赖属于改 `package.json`，先问 Owen。
 3. 上课页「离开回来」那块（可见性 → 小窗 / 提示 / 回来问还在不在）：规则已在 `back-ask.ts`，剩下是接线，暂不搬。
 4. 课后页「起名 / 认课」那块（约 65 行，和读数据的 `load` 交织）：等认课规则稳定再搬。
 5. `env.ts`（浏览器判定 + 课名 + 术语 + 标记 + 会话链接）：现在不拆（D5），按业务键再长就拆成 `lib/local-records/`。
+6. 管理面板重写（`scripts/cl_admin_ui.html` + `cl_admin.py`；Owen 12-13：想重新写一套，排期再说）。在那之前面板只修坏的、不加功能；重写时要带上通用 AI 钱包（`monthly_ai_fen`，按产品分账，见 `PLAN-ai-hub-20261213.md` R6）。
 
 ## 多会话接活（总筹 = main 所在的 `~/lecture-live-integrate`）
 别的会话做网页的活，按这一节来；做完按「交回格式」汇报，总筹验收后才进 main。
@@ -75,6 +76,11 @@
 - Pyodide → `stageCorePy` + `browserCoreDeps`。`static/core-py/` 是桌面源的同步副本：改桌面那份，再 `npm run sync:core`。
 - 发给模型的请求体与桌面同形（含 `thinking:{type:'disabled'}`），改了提示词要重生成 Worker 白名单并过校验：`python3 server/asr-worker/scripts/gen-prompt-allow.py --check`（白名单不一致 = 线上 Worker 拒收）。
 - 界面件：按钮 → `class/Btn`（pill / tool / soft / end / switch）；分段 → `ui/Segmented`（皮肤用 `--seg-*`）；数值 → `ui/tokens.css`；图标 → `DESIGN.md`「图标」两档。
+
+**为课后 AI 中心预留**（`docs/PLAN-ai-hub-20261213.md` §1，动到下面这几处必须照做）
+- 新产出的内容（总结要点、回顾、生成的笔记、检索命中）都要挂 `Ref`，能跳回 `(session_id, seq)` 或 `(doc_id, page, block)`。
+- 搜索只扩展 `library.searchLibrary`，不另写第二套；AI 写操作只能「提议 → 用户确认」。
+- 额度的数据结构用通用钱包 `monthly_ai_fen` / `aim:<月>:<码>`，不起产品专用的名字。
 
 **写法**
 - 只用 runes；逻辑时钟挂音频帧 / WebSocket 消息，不用 `setInterval`。

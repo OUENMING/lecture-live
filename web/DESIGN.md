@@ -22,7 +22,9 @@
 
 ## 字
 
-- 字体只有 `--cl-font` 一个栈：拉丁字母走系统字（Mac SF、Windows Segoe UI），中文 Mac 走苹方，没有苹方的电脑才下 Noto Sans SC 切片。不引入 Inter、Geist 等网页字体，不用等宽字；数字对齐用 `font-variant-numeric: tabular-nums`（`.num`）。
+- 字体只有 `--cl-font` 一个栈：拉丁字母走 **Allo**（OFL，仓库里是 66 KB 的拉丁子集 `static/fonts/allo/v1/`，换字体文件就升版本目录 v2（线上缓存一年、不会自己更新）：圆度 50、光学尺寸锁 Text、字重 400–700；Owen 2026-12-13 定），中文 Mac 走苹方，没有苹方的电脑才下 Noto Sans SC 切片。Allo 的 `unicode-range` 不含中文常用的 — ‘’ “” …，这些仍走中文字体。不再引入别的网页字体，不用等宽字；数字对齐用 `font-variant-numeric: tabular-nums`（`.num`）。
+- **课后笔记例外**：笔记 iframe 和下载的单文件笔记（`portableNote`）要能离线看，不带字体文件，走 `--cl-font-system`（系统字）。
+- 字幕英文行另开 `ss02`（I / l / 1 / 0 可区分）、关 `clig`（ASR 原文的 -> 不变箭头），只用一个字重。理由：`docs/RESEARCH-caption-attention-20261213.md` §9。
 - 字号只用 tokens 里的档。层级靠字号和字色，字重只用 400 / 500 / 700。
 - 中文正文行高 `--lh-body`，标题 `--lh-tight`；标题 `text-wrap: balance`，正文 `pretty`；`line-break: strict`。数字和单位之间用空格（`12 月 1 日`、`3 题`）。
 - 引号用中文弯引号“”，中文里用全角标点。

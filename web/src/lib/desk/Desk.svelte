@@ -19,7 +19,7 @@
 		type Guess
 	} from './desk.ts';
 	import { greet } from './greet.ts';
-	import { cachedNick, getNick } from '#lib/api/web-me.ts';
+	import Nick from './Nick.svelte';
 	import { courseKey } from '#lib/env.ts';
 	import { todayIso } from '#lib/time.ts';
 
@@ -47,14 +47,9 @@
 	let listErr = $state(false);
 	const today = todayIso();
 	const PAGE = 50;
-	// 问候语里的称呼：先用本机缓存立刻画出来，服务端那份到了再对齐（没设过 = 只问好）
-	let nick = $state(cachedNick());
 	const now = Date.now();
 
 	onMount(() => {
-		getNick()
-			.then((n) => (nick = n))
-			.catch(() => {}); // 拿不到就用缓存那份，不挡开课台
 		api
 			.listSessions({ limit: PAGE })
 			.then((r) => {
@@ -98,14 +93,14 @@
 	const duties = $derived(got ? deskDuties(got.data.duties, today) : []);
 	const notes = $derived(recentNotes(sessions ?? []));
 	// 顶上那句问候：规则全在 greet.ts；回顾还在拿的时候先不算截止（免得先说一句、回顾到了又换一句）
-	const g = $derived(greet({ now, nick, sessions: loading ? null : sessions, guess, duties, pageLimit: PAGE }));
+	const g = $derived(greet({ now, sessions: loading ? null : sessions, guess, duties, pageLimit: PAGE }));
 	// 键带课名：换一门课时同位置的要点不继承上一门的「已展开」
 	let shown = $state<Record<string, boolean>>({});
 </script>
 
 <div class="desk">
 	<section class="main" aria-label="开课">
-		<h1 class="hi">{g.hello}</h1>
+		<h1 class="hi">{g.hello}<Nick /></h1>
 		<!-- 一句有数据撑着的话；还没算出来时占住一行高度，到了再淡入，不推动下面的东西 -->
 		<p class="say">{#key g.line}<span in:rise={{ y: 0 }}>{g.line}</span>{/key}</p>
 		<div class="go">{@render children()}</div>

@@ -8,17 +8,16 @@ const s = (id: string, course: string, iso: string, lines = 10): DeskSession => 
 const duty = (title: string, date: string, type = 'deadline'): DeskDuty => ({ title, date, type, num: '', sub: '' });
 // 2026-12-08 周二（都柏林冬令时 = UTC）
 const at = (iso: string) => Date.parse(iso);
-const base = (o: Partial<GreetInput>): GreetInput => ({ now: at('2026-12-08T20:00:00Z'), zone: Z, nick: null, sessions: [], guess: null, duties: [], ...o });
+const base = (o: Partial<GreetInput>): GreetInput => ({ now: at('2026-12-08T20:00:00Z'), zone: Z, sessions: [], guess: null, duties: [], ...o });
 
-test('问候按当地钟点分五段；有昵称接在后面，空白昵称当没有', () => {
-	const h = (iso: string, nick: string | null = null) => greet(base({ now: at(iso), nick })).hello;
+test('问候按当地钟点分五段', () => {
+	const h = (iso: string) => greet(base({ now: at(iso) })).hello;
 	assert.equal(h('2026-12-08T07:00:00Z'), '早上好');
 	assert.equal(h('2026-12-08T11:30:00Z'), '中午好');
 	assert.equal(h('2026-12-08T15:00:00Z'), '下午好');
-	assert.equal(h('2026-12-08T20:00:00Z', '小明'), '晚上好，小明');
+	assert.equal(h('2026-12-08T20:00:00Z'), '晚上好');
 	assert.equal(h('2026-12-08T23:30:00Z'), '夜深了');
 	assert.equal(h('2026-12-08T04:59:00Z'), '夜深了');
-	assert.equal(h('2026-12-08T20:00:00Z', '   '), '晚上好');
 	// 时区跟着 zone 走：UTC 20 点在上海是凌晨 4 点
 	assert.equal(greet(base({ zone: 'Asia/Shanghai' })).hello, '夜深了');
 });

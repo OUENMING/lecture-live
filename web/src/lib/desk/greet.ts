@@ -1,6 +1,6 @@
 // lib/desk/greet.ts —— 开课台顶上的问候语（2026-12-14，Owen：「像 Claude 那样的问候语，带上猜到的课和分析到的东西」）。
 // 纯函数：不联网、不看钟（now / zone 由调用方传），同样的输入永远同样的话 —— 刷新不会换一句。
-// 两行：hello = 「晚上好，小明」（按当地钟点分五段；没昵称就只问好）；line = 一句**有数据撑着**的话，
+// 两行：hello = 「晚上好」（按当地钟点分五段；昵称由界面接在后面 —— 它能点开就地改，不是纯文字）；line = 一句**有数据撑着**的话，
 // 按下面的先后取第一条成立的。每句都只说查得到的事实，不假装关心（NN/g 2026-01「Humanizing AI Is a Trap」）；
 // 已经在开课台别处显示的（上节要点、没听懂几处）不在这里重复。
 
@@ -10,7 +10,6 @@ import { parts, type DeskDuty, type DeskSession, type Guess } from './desk.ts';
 export interface GreetInput {
 	now: number;
 	zone?: string;
-	nick: string | null;
 	/** null = 列表还没拿到：只给 hello，line 留空（界面先占住那一行的高度） */
 	sessions: readonly DeskSession[] | null;
 	guess: Guess | null;
@@ -37,11 +36,10 @@ function dayNo(ms: number, zone?: string): number {
 	return Date.UTC(p.y, p.m - 1, p.d) / DAY;
 }
 
-function hello(h: number, nick: string | null): string {
+function hello(h: number): string {
 	// [起始钟点, 说法]，从晚往早找第一个 ≤ h 的；23 点以后和 5 点以前都是「夜深了」
 	const slots: [number, string][] = [[23, '夜深了'], [18, '晚上好'], [13, '下午好'], [11, '中午好'], [5, '早上好']];
-	const w = slots.find(([from]) => h >= from)?.[1] ?? '夜深了';
-	return nick ? `${w}，${nick}` : w;
+	return slots.find(([from]) => h >= from)?.[1] ?? '夜深了';
 }
 
 const started = (s: DeskSession): number => Date.parse(s.created_at);
@@ -49,7 +47,7 @@ const real = (s: DeskSession): boolean => s.lines_confirmed > 0 && Number.isFini
 
 export function greet(o: GreetInput): Greeting {
 	const p = parts(o.now, o.zone);
-	const hi = hello(p.h, o.nick?.trim() || null);
+	const hi = hello(p.h);
 	if (!o.sessions) return { hello: hi, line: '', why: 'loading' };
 
 	const all = o.sessions.filter(real).sort((a, b) => started(b) - started(a));

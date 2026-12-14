@@ -45,8 +45,7 @@
 	// 对照用：`?cap=classic` 回到旧的贴底版，`?cap=focus` 是 12-11 的焦点试验；`?bridge=0` 关掉草稿空档桥接；
 	// `?demo=1&lag=900` 让示例回放照真课那样定稿译文晚到（0–5000 ms）
 	const cap = $derived(page.url.searchParams.get('cap'));
-	const capFocus = $derived(cap === 'focus');
-	const capFinal = $derived(cap !== 'focus' && cap !== 'classic');
+	const capLayout = $derived(cap === 'classic' || cap === 'focus' ? cap : 'final');
 	const capBridge = $derived(page.url.searchParams.get('bridge') !== '0');
 	const courseRaw = $derived((page.url.searchParams.get('course') ?? '').trim());
 	const course = $derived(courseLabel(courseRaw));
@@ -751,8 +750,7 @@
 				onmark={toggleMark}
 				reviewable
 				announce={phase === 'live'}
-				focus={capFocus}
-				final={capFinal}
+				layout={capLayout}
 				bridge={capBridge}
 			/>
 		{:else}

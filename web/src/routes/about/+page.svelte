@@ -51,7 +51,7 @@
 			</div>
 			<figure>
 				<div class="live" aria-label="示例字幕">
-					<Stream rows={demo.rows} draftEn={demo.draftEn} draftZh={demo.draftZh} final />
+					<Stream rows={demo.rows} draftEn={demo.draftEn} draftZh={demo.draftZh} layout="final" />
 				</div>
 				<figcaption>示例来自 MIT OpenCourseWare 的 9.13 The Human Brain，按 CC BY-NC-SA 4.0 使用。</figcaption>
 			</figure>

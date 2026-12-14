@@ -24,8 +24,7 @@
 		onmark,
 		reviewable = false,
 		announce = false,
-		focus = false,
-		final = false,
+		layout = 'classic',
 		bridge = true,
 		following = $bindable(true)
 	}: {
@@ -39,19 +38,19 @@
 		/** 读屏：把最新一句定稿念出来（上课页开，门面 / 小窗不开） */
 		announce?: boolean;
 		/**
-		 * 焦点跟着正在说的那句（2026-12-11 试验，上课页 `?cap=focus`）：草稿 / 还在译的那句不再是灰的，
-		 * 只比定稿暗一点点；它一出现，上一句立刻退一档。最新一句原地换字（草稿 → 定稿只淡变了的词），不整句重排。
-		 * 原来的问题：最亮的是刚定稿的上一句，眼睛被它吸住，新的一句定稿往上一推焦点就跳（Owen 12-11）。
+		 * 字幕排法（一个值，不是几个开关叠着用）：
+		 * - `classic`：最新一句贴底，旧句往上逐级变淡（默认；对照页 `?cap=classic`）。
+		 * - `focus`（2026-12-11 试验，`?cap=focus`）：焦点跟着正在说的那句 —— 草稿 / 还在译的那句不再是灰的，只比定稿暗一点点；
+		 *   它一出现，上一句立刻退一档。最新一句原地换字（草稿 → 定稿只淡变了的词），不整句重排。
+		 *   原来的问题：最亮的是刚定稿的上一句，眼睛被它吸住，新的一句定稿往上一推焦点就跳（Owen 12-11）。
+		 * - `final`（2026-12-13 Owen 定，上课页默认、说明页门面；含 focus 的全部行为）：当前句停在视口约 0.8 高、比历史句大一档；
+		 *   退场的句子同一拍缩到 0.8、暗到 0.5（只动 transform / opacity）；当前句中文预留 2 行、往下长，中文第一行每句同一个位置；
+		 *   长句吃完底部留白才把整列往上推，不截断。草稿行 → 上一句 → 定稿行接手时逐格 FLIP（tail-glide.ts），
+		 *   当前句英文折行时原地按住，都不跳。依据与量数：docs/RESEARCH-caption-attention-20261213.md §6–§9。
+		 * - `compact`（置顶小窗，Owen 12-14 定）：final 的层次和动效（历史句缩小变暗、逐格 FLIP、当前句按住、焦点行为），
+		 *   但当前句贴底、不放大，不预留 2 行、不停 0.8 高 —— 小窗只有几行高，留白会挤掉字。
 		 */
-		focus?: boolean;
-		/**
-		 * 字幕层次定稿版（2026-12-13 Owen 定，12-14 起上课页默认，`?cap=classic` 回旧版；含 focus 的全部行为。小窗 / 门面不开）：
-		 * 当前句停在视口约 0.8 高（不再贴底）、比历史句大一档；退场的句子同一拍缩到 0.8、暗到 0.5（只动 transform / opacity）；
-		 * 当前句中文预留 2 行、往下长，中文第一行每句同一个位置；长句吃完底部留白才把整列往上推，不截断。
-		 * 草稿行 → 上一句 → 定稿行接手时逐格 FLIP（tail-glide.ts），当前句英文折行时原地按住，都不跳。
-		 * 依据与量数：docs/RESEARCH-caption-attention-20261213.md §6–§9，原型 ~/classlive-proto/caption-final-20261213/。
-		 */
-		final?: boolean;
+		layout?: 'classic' | 'focus' | 'final' | 'compact';
 		/** 草稿清空到定稿到之间的空档不收草稿行（见 draft-hold.ts）；只给对照页关（`?bridge=0`） */
 		bridge?: boolean;
 		following?: boolean;
@@ -71,7 +70,12 @@
 	/** 上一句：草稿先走了、定稿还在路上（见 draft-hold.ts）—— 留在草稿行上面，定稿到了原地换掉 */
 	let orphan = $state.raw<{ en: string; zh: string } | null>(null);
 	let draftSeq = $state(0);
-	// 这两个在草稿状态机第一次跑（初始化时就跑）之前就得有：它会叫 remember()
+	// 下面这几个在草稿状态机第一次跑（初始化时就跑）之前就得有：它会叫 remember()（读 final）
+	/** 有层次的两种（final / compact）：缩小变暗、逐格 FLIP、当前句按住都在这里 */
+	const final = $derived(layout === 'final' || layout === 'compact');
+	const compact = $derived(layout === 'compact');
+	/** 焦点模式的行为（草稿不变灰、最新一句原地换字）：定稿版也带着 */
+	const fx = $derived(layout === 'focus' || final);
 	let mounted = false;
 	/** 定稿版的逐格 FLIP（见 tail-glide.ts） */
 	const glide = createTailGlide({ win: () => winOf(), track: () => track, probe: () => probe, lineOf: (el) => lineOf(el) });
@@ -102,8 +106,6 @@
 		run(en, zh, n);
 		return () => clearTimeout(bridgeTimer);
 	});
-	/** 定稿版带着焦点模式的全部行为（草稿不变灰、最新一句原地换字） */
-	const fx = $derived(focus || final);
 	const draftEn = $derived(bridge ? heldEn : liveEn);
 	const prevLine = $derived(bridge ? orphan : null);
 	const shownDraftZh = $derived(bridge ? heldZh : draftZh);
@@ -388,7 +390,7 @@
 	}
 </script>
 
-<div class="wrap" data-mode={mode} class:reviewing={!following} class:focus={fx} class:final style:--slide={final ? `${DUR}ms` : undefined}>
+<div class="wrap" data-mode={mode} class:reviewing={!following} class:focus={fx} class:final class:compact style:--slide={final ? `${DUR}ms` : undefined}>
 	<div
 		class="viewport"
 		role="log"
@@ -405,7 +407,7 @@
 		     FLIP 就被抵消成「先错位一帧、再一下跳到位」（2026-11-20 逐帧量：切句 88 次单帧跳 >20px） -->
 		<div class="col" bind:this={col}>
 			<div class="track" bind:this={track}>
-			{#if final}
+			{#if final && !compact}
 				<!-- 量「当前句预留槽」多高（2 行英文 + 2 行中文，跟着字号 / 显示模式变）：不占位、不可见、读屏跳过 -->
 				<div class="row probe" aria-hidden="true" bind:this={probe}><p class="en"></p><p class="zh"></p></div>
 			{/if}
@@ -620,6 +622,10 @@
 		/* 统一按 1.25 倍排版，历史句再缩到 0.8 = 原来的字号；当前句因此大一档 */
 		--z: calc(var(--cap-base, 18px) * var(--cap-scale, 1) * 1.25);
 	}
+	.final.compact {
+		/* 紧凑版（小窗）：当前句按原字号，不放大；历史句照样缩到 0.8 */
+		--z: calc(var(--cap-base, 18px) * var(--cap-scale, 1));
+	}
 	.final .track {
 		/* 历史句缩到 0.8 后布局高度不变，原来的行距看着太空：收到 0.6 */
 		gap: calc(var(--z) * 0.6);
@@ -648,11 +654,11 @@
 	.final .probe .en {
 		min-height: calc(1em * 1.45 * 2);
 	}
-	.final .row:last-child .zh,
+	.final:not(.compact) .row:last-child .zh,
 	.final .probe .zh {
 		min-height: calc(1em * 1.42 * 2);
 	}
-	[data-mode='en'].final .row:last-child .en,
+	[data-mode='en'].final:not(.compact) .row:last-child .en,
 	[data-mode='en'].final .probe .en {
 		min-height: calc(1em * 1.42 * 2);
 	}

@@ -24,7 +24,8 @@
 		onmark,
 		onmarkLatest,
 		onscale,
-		onback
+		onback,
+		layout = 'classic'
 	}: {
 		player: CapSource;
 		theme: () => 'dark' | 'light';
@@ -33,6 +34,8 @@
 		onmarkLatest?: () => void;
 		onscale?: (delta: number) => void;
 		onback?: () => void;
+		/** 上课页是定稿版（默认）时小窗用 compact；对照页 ?cap=classic / focus 时跟着用 classic */
+		layout?: 'classic' | 'compact';
 	} = $props();
 	// 先去掉不上屏的附和词再取最后 4 句（反过来的话 4 格里可能一半是被藏掉的 "Mm-hm."）
 	const tail = $derived(player.rows.filter((r) => !isBackchannel(r.en)).slice(-4));
@@ -52,7 +55,7 @@
 		<p class="warn" role="status">{v.status}</p>
 	{/if}
 	<div class="body">
-		<Stream rows={tail} draftEn={player.draftEn} draftZh={player.draftZh} mode={v.mode} marked={v.marked} {onmark} />
+		<Stream rows={tail} draftEn={player.draftEn} draftZh={player.draftZh} mode={v.mode} marked={v.marked} {onmark} {layout} />
 	</div>
 	<div class="ctl" role="toolbar" aria-label="小窗控制">
 		{#if onscale}

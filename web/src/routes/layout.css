@@ -195,6 +195,21 @@ a {
 		250ms var(--ease) 70ms both vt-fade,
 		var(--stage) var(--ease) both vt-up;
 }
+/* 字标 ClassLive ↔ BLDdoc（去 /doc/ 再回来）：两个词不一样宽，默认会被拉伸成同宽、叠出重影——
+   改成不拉伸、靠左对齐，旧词先退、新词接上；菠萝标和导航两边一样，原地不动 */
+::view-transition-old(site-word),
+::view-transition-new(site-word) {
+	width: auto;
+	height: 100%;
+	object-fit: none;
+	object-position: left center;
+}
+::view-transition-old(site-word) {
+	animation: 120ms var(--ease) both vt-out;
+}
+::view-transition-new(site-word) {
+	animation: 200ms var(--ease) 60ms both vt-fade;
+}
 @keyframes vt-out {
 	to {
 		opacity: 0;
@@ -216,6 +231,12 @@ a {
 /* 减弱动效兜底：组件里自己写的动画不一定都读 --move/--stage，这里统一压到一瞬间。
    0.01ms 而不是 0：animationend / transitionend 仍会触发，依赖它们收尾的代码不会卡住。 */
 @media (prefers-reduced-motion: reduce) {
+	/* 换页的伪元素不归 * 管：单独停掉 */
+	::view-transition-group(*),
+	::view-transition-old(*),
+	::view-transition-new(*) {
+		animation: none !important;
+	}
 	*,
 	*::before,
 	*::after {

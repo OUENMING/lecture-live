@@ -53,7 +53,7 @@
 
 <style>
 	.top {
-		view-transition-name: site-header; /* 换页时顶栏原地不动，只有下面的内容换（layout.css） */
+		view-transition-name: site-header; /* 换页时顶栏原地不动，只有下面的内容换（layout.css）；里面三块各有名字，见下 */
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -72,12 +72,19 @@
 		font-size: var(--fs-m);
 		letter-spacing: -0.01em;
 	}
+	/* 去 BLDdoc（/doc/，同源另一个应用、同一套顶栏）时：菠萝标、导航原地不动，只有字标 ClassLive ↔ BLDdoc 原地交叉淡（layout.css）。
+	   名字和 BLDdoc 那边的顶栏一一对上，改名两边一起改 */
 	.livemark {
+		view-transition-name: site-mark;
 		width: 18px;
 		height: 18px;
 		fill: currentColor;
 	}
+	.mark span {
+		view-transition-name: site-word;
+	}
 	nav {
+		view-transition-name: site-nav;
 		display: flex;
 		align-items: center;
 		gap: clamp(20px, 2.4vw, 36px);

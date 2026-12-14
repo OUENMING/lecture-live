@@ -2,15 +2,12 @@
 	import * as storage from '#lib/store/local.ts';
 	import { todayIso } from '#lib/time.ts';
 	// 圣诞开场动画（网页版）：和桌面同一份页面（`xmas/page/`，build 前 sync-xmas.mjs 拷进 static/xmas/），
-	// 门面上每天第一次打开自动播一遍、**每人最多自动播 2 次**（Owen 2026-12-02），之后只有点 SiteHeader 的 🎄 才播。
+	// 门面上每天第一次打开自动播一遍、**每人最多自动播 2 次**（Owen 2026-12-02）。SiteHeader 的 🎄 重播 2026-12-14 下线（Owen）。
 	// 窗口与次数同桌面 `xmas/__init__.py`。
 	export const XMAS_FIRST = '2026-11-30';
 	export const XMAS_LAST = '2026-12-10'; // 自动播到这天
-	export const XMAS_REPLAY_LAST = '2026-12-26'; // 🎄 留到这天
 	const KEY = 'cl.xmas.played'; // 自动播过的日子，逗号分隔（旧版只存一个日期 = 一次）
 	const AUTO_MAX = 2;
-
-	export const replayOk = (): boolean => todayIso() >= XMAS_FIRST && todayIso() <= XMAS_REPLAY_LAST;
 
 	/** 今天该不该自动播：窗口内、今天没播过、总共不到 AUTO_MAX 次、没开「减少动态效果」。判了就记下（宁可少播，不反复弹，同桌面）。 */
 	function shouldAuto(): boolean {
@@ -23,9 +20,6 @@
 	}
 
 	let open = $state(false);
-	export const playXmas = (): void => {
-		open = true;
-	};
 	export function autoXmas(): void {
 		if (shouldAuto()) open = true;
 	}

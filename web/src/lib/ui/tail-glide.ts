@@ -102,7 +102,7 @@ export function createTailGlide(dom: {
 		 * 把最底几格摆回 seen 里的样子（inline transform / opacity，过渡关着）；返回摆过的元素。
 		 * 按字认人，不按元素：定稿行 / 「上一句」行常常先插到草稿行上面、草稿行过一两帧才换成下一句（同一个 seq）——
 		 * 这时两格都是这句话，字跟着新来的那格走。所以先给新来的非草稿行认，再认原来的元素（字变了也认：
-		 * 草稿行换成下一句时从原来的位置滑到停靠点，不跳），最后认新草稿行
+		 * 草稿行换成下一句时从原来的位置滑到停靠点，不跳），最后新草稿行只认旧草稿行
 		 */
 		apply(seen: Snapshot): HTMLElement[] {
 			const els = tailEls();
@@ -121,7 +121,9 @@ export function createTailGlide(dom: {
 			};
 			for (const el of els) if (!el.classList.contains('draft') && !old.has(el)) claim(el, () => true);
 			for (const el of els) claim(el, (x) => x.el === el, false);
-			for (const el of els) if (!old.has(el)) claim(el, () => true);
+			// 新草稿行只接旧草稿行的位置（同一句换了个 seq）：刚冒出来的 "So" 和上面那句 "So those are…" 也「对得上」，
+			// 让它接了就会从上一句的位置飞下来（12-14 小窗逐帧）
+			for (const el of els) if (!old.has(el)) claim(el, (x) => x.el.classList.contains('draft'));
 			const moved: HTMLElement[] = [];
 			for (const [el, p] of pair) {
 				const line = dom.lineOf(el);

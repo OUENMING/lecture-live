@@ -1,0 +1,36 @@
+{
+  "_doc": "Ref 契约的共用判据：web/src/lib/record/ref.ts 与根目录 record_ref.py 各读一遍，结果必须一样。改格式先改这里。见 docs/PLAN-record-foundation-20261214.md §3。",
+  "format": [
+    {"ref": {"kind": "session", "sid": "s_0123456789ab", "seq": [12, 15]}, "uri": "cl:session/s_0123456789ab#seq=12-15"},
+    {"ref": {"kind": "session", "sid": "web-20261214-091500-a1b2c3", "seq": [7, 7]}, "uri": "cl:session/web-20261214-091500-a1b2c3#seq=7"},
+    {"ref": {"kind": "session", "sid": "s_0123456789ab", "seq": [3, 4], "t": [61.2, 75]}, "uri": "cl:session/s_0123456789ab#seq=3-4&t=61.2,75"},
+    {"ref": {"kind": "doc", "doc": "d_42", "page": 3}, "uri": "cl:doc/d_42#page=3"},
+    {"ref": {"kind": "doc", "doc": "d_42", "page": 3, "block": 2}, "uri": "cl:doc/d_42#page=3&block=2"}
+  ],
+  "parse_bad": [
+    "", "cl:session/s_0123456789ab", "cl:session/s_0123456789ab#seq=0", "cl:session/s_0123456789ab#seq=9-3",
+    "cl:session/s_0123456789ab#seq=1.5", "cl:session/bad id#seq=1", "cl:doc/d_42#block=2", "cl:doc/d_42#page=0",
+    "https://example.com#seq=1", "cl:session/s_0123456789ab#seq=1&seq=2", "cl:session/s_0123456789ab#seq=1&x=2",
+    "cl:session/s_0123456789ab#seq=1&t=5,2"
+  ],
+  "lines": [
+    {"seq": 1, "en": "Today we talk about elasticity."},
+    {"seq": 2, "en": "Price elasticity of demand measures"},
+    {"seq": 3, "en": "how much quantity responds to price."},
+    {"seq": 5, "en": "The midterm is on   Friday."},
+    {"seq": 6, "en": "Elastic goods have many substitutes."}
+  ],
+  "resolve": [
+    {"name": "原位核对通过", "ref": {"kind": "session", "sid": "s", "seq": [2, 3], "quote": {"exact": "measures how much quantity"}}, "status": "verified", "seq": [2, 3]},
+    {"name": "没带引文 = 只认位置", "ref": {"kind": "session", "sid": "s", "seq": [1, 1]}, "status": "unverified", "seq": [1, 1]},
+    {"name": "空白与大小写差异不算改动", "ref": {"kind": "session", "sid": "s", "seq": [5, 5], "quote": {"exact": "the midterm is on friday"}}, "status": "verified", "seq": [5, 5]},
+    {"name": "句号挪了：在别处找到原话", "ref": {"kind": "session", "sid": "s", "seq": [1, 1], "quote": {"exact": "many substitutes"}}, "status": "moved", "seq": [6, 6]},
+    {"name": "跨句引文挪了：找最短的连续几句", "ref": {"kind": "session", "sid": "s", "seq": [5, 6], "quote": {"exact": "demand measures how much"}}, "status": "moved", "seq": [2, 3]},
+    {"name": "原话被改：大声失败，不静默指错", "ref": {"kind": "session", "sid": "s", "seq": [2, 2], "quote": {"exact": "income elasticity"}}, "status": "changed", "seq": [2, 2]},
+    {"name": "范围里一句都没有且无引文", "ref": {"kind": "session", "sid": "s", "seq": [4, 4]}, "status": "missing", "seq": [4, 4]},
+    {"name": "同一句出现两次时取离原位置近的", "ref": {"kind": "session", "sid": "s", "seq": [6, 6], "quote": {"exact": "elastic"}}, "status": "verified", "seq": [6, 6]}
+  ],
+  "quote": [
+    {"a": 2, "b": 3, "exact": "Price elasticity of demand measures how much quantity responds to price.", "prefix": "Today we talk about elasticity.", "suffix": "The midterm is on Friday."}
+  ]
+}

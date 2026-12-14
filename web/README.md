@@ -17,7 +17,7 @@ npx wrangler dev   # 本地按静态 Worker 跑 build/
 
 本机 `npm run dev` 下侧栏「服务器暂时连不上」、/v1/web/* 全是 403 是正常的：Worker 只放行 Origin 正好是 `https://class.bldcam.page` 的网页接口，而 vite 代理默认冒充的是 `https://asr.bldcam.page`。翻译（chat/completions）走老路由、不查 Origin，所以照常出。要测同步就加 `DEV_PROXY_ORIGIN=https://class.bldcam.page`，这时数据真写进线上存储：只用 test1 码，课名用 `ZZTEST` 开头。headless 跑真课用固定浏览器目录（Playwright `launchPersistentContext`），不然每轮占一个设备名额。
 
-技术：SvelteKit 3（`adapter-static`，`ssr = false`，开课页 / 说明页预渲染）+ Svelte 5 runes + Tailwind v4 + shadcn-svelte（vega / neutral；目前只剩 `layout.css` 引入，组件和工具类都没用上，去留见任务池）。部署是只有 `assets` 的 Worker（`wrangler.jsonc`），与桌面版接口 Worker 分开。
+技术：SvelteKit 3（`adapter-static`，`ssr = false`，开课页 / 说明页预渲染）+ Svelte 5 runes；样式是手写 CSS（`lib/ui/tokens.css` + 各组件，浏览器默认样式归零在 `routes/layout.css`；12-14 去掉了没用上的 Tailwind / shadcn）。部署是只有 `assets` 的 Worker（`wrangler.jsonc`），与桌面版接口 Worker 分开。
 
 ## 模块边界（界面只认 `state`）
 

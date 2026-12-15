@@ -147,3 +147,14 @@ Jev 走 CommandCode（`typesafe/jev`，`~/.classlive/jev-token`）；路由描�
 - **偏乐观之处**：两个新组件和 `surplus_areas` 是看到这两批题的失败之后才加的，所以这部分结果不是独立验证。
 
 **渲染原型**（`proto/`：`render.js`、`render.css`、`build.py`）：纯 JS + SVG，不进网页版，正式版随 P3 写成 Svelte。颜色按 web/DESIGN.md 只用深浅灰。交点和弹性由代码算，旁边标「算出」。`build.py` 把本机结果拼成 `~/.classlive/eval/genui_router_20261215/proto/index.html`，因为含课堂原话，不进仓库。
+
+## 7. 表格把原话并排放（12-15 晚，Owen 选「1」）
+
+`render.js` 的表格改成：每一行下面紧跟这一行的数出自哪句原话；150 字以内整句显示，再长就以引文为中心截一段，引文部分加粗。`build.py` 按引文把整句补进来（正式版改用 Ref 的 seq 取句子）。表格卡片不再单列一份「原话」，其他组件不变。这一轮没有调用模型。
+
+**拿上一轮表格的 4 个错核对：改版后能不能一眼看出来**
+- n22「每人收益 6」，原话「the six is split between the two of them」→ 能看出来：6 是两人分摊的总数。
+- r18「收入金额 300」，原话「For 300 euros each」→ 能看出来：300 是单价，不是收入。
+- n21「个人收益（不打扫时）4」，原话「you weigh your own four against the six」→ 仔细读能看出来：4 是自己从打扫里得到的那份，行名标错了。
+- n10 第一家公司「中间投入 60000」，原话「So first it bought the intermediate inputs from the first company worth 60,000」→ 截短版看不出来，改成整句后能看出：这是从第一家公司买的。
+- 小结：4 个里 3 个一眼可见，1 个要读完整句才能发现。代价是表格卡片大约高了一倍。原话是英文，正式版可以在下面再放那句的中文译文（转录里本来就有）。

@@ -70,9 +70,25 @@ function market(comp, refs) {
   }
   return [svg, chips, out.length ? h("div", { class: "eqs" }, out) : ""];
 }
+// 原话一句：引文那段加粗，太长就以引文为中心截一段
+function srcLine(src, quote) {
+  const i = src.toLowerCase().indexOf(quote.toLowerCase().replace(/\s+/g, " ").trim());
+  if (i < 0) return h("span", {}, `“${src}”`);
+  const j = i + quote.length, whole = src.length <= 150, a = whole ? 0 : Math.max(0, i - 60), z = whole ? src.length : Math.min(src.length, j + 40);
+  return h("span", {}, "“", a > 0 ? "…" : "", src.slice(a, i), h("b", {}, src.slice(i, j)), src.slice(j, z), z < src.length ? "…" : "", "”");
+}
+// 表格：每行下面紧跟这一行数字出自的原话（整句，引文加粗）。数对、标签错时，学生一眼能对上
 function table(comp, refs) {
-  const t = h("table", {}, h("thead", {}, h("tr", {}, (comp.columns || []).map((c) => h("th", {}, c)))));
-  const tb = h("tbody"); for (const row of comp.rows) tb.append(h("tr", {}, row.map((c) => h("td", {}, c && typeof c === "object" ? numBtn(c, refs) : (c ?? "—") || "—"))));
+  const cols = comp.columns || [], n = Math.max(cols.length, ...comp.rows.map((r) => r.length));
+  const t = h("table", { class: "tb" }, h("thead", {}, h("tr", {}, cols.map((c) => h("th", {}, c)))));
+  const tb = h("tbody");
+  for (const row of comp.rows) {
+    tb.append(h("tr", { class: "row" }, row.map((c) => h("td", {}, c && typeof c === "object" ? numBtn(c, refs) : (c ?? "—") || "—"))));
+    const ev = new Map();
+    for (const c of row) if (c && typeof c === "object" && c.src) { const k = c.src; if (!ev.has(k)) ev.set(k, []); ev.get(k).push(c); }
+    if (ev.size) tb.append(h("tr", { class: "ev" }, h("td", { colspan: String(n) }, [...ev.entries()].map(([src, cs]) =>
+      h("div", {}, h("span", { class: "evn" }, cs.map((c) => fmt(c.v)).join("、")), srcLine(src, cs.length === 1 ? cs[0].quote : cs.map((c) => c.quote).sort((x, y) => y.length - x.length)[0]))))));
+  }
   t.append(tb); return [t];
 }
 function elasticityLine(comp, refs) {                   // 学生拖价格；Q、弹性由代码算：ε = dQ/dP · P/Q
@@ -141,6 +157,6 @@ export function card(item) {
   c.append(...body.filter(Boolean));
   if (item.dropped) c.append(h("div", { class: "dim small" }, item.dropped));
   if (item.note) c.append(h("p", { class: "note" }, item.note));
-  if (refs.box.childNodes.length) c.append(h("div", { class: "rh" }, "原话"), refs.box);
+  if (refs.box.childNodes.length && !(comp && comp.rows)) c.append(h("div", { class: "rh" }, "原话"), refs.box);
   return c;
 }

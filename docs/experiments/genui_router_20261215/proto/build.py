@@ -5,6 +5,20 @@ items_f, sd_f, other_f, gate_dir = sys.argv[1:5]
 sys.path.insert(0, gate_dir); from gate import check
 it = {x["id"]: x for x in json.load(open(items_f))}
 res = [x for x in json.load(open(sd_f))] + [x for x in json.load(open(other_f)) if x["route"] != "supply_demand"]
+import re
+def norm(s): return re.sub(r"\s+", " ", s.lower()).strip(" .,'\"")
+def attach_src(obj, excerpt):
+    """给每个带 quote 的数补上它所在的整句（正式版由 Ref 的 seq 取句子，这里按引文找）。"""
+    if isinstance(obj, dict):
+        if "quote" in obj and "v" in obj:
+            q = norm(obj["quote"]); hit = [s for s in excerpt if q and q in norm(s)]
+            if hit: obj["src"] = hit[0]
+            elif q:                                                   # 引文跨了两句（ASR 断句）
+                for a, c in zip(excerpt, excerpt[1:]):
+                    if q in norm(a + " " + c): obj["src"] = a + " " + c; break
+        for v in obj.values(): attach_src(v, excerpt)
+    elif isinstance(obj, list):
+        for v in obj: attach_src(v, excerpt)
 cards = []
 for x in sorted(res, key=lambda x: (x["id"][0] != "n", x["id"])):
     i = it[x["id"]]; st, comp, errs = check(x["route"], i["excerpt"], x["out"])
@@ -12,6 +26,7 @@ for x in sorted(res, key=lambda x: (x["id"][0] != "n", x["id"])):
     if comp and comp.get("kind") == "schematic" and x.get("jev_diagram") != comp.get("diagram"):
         comp, st, errs = None, "text", [f"Jev 选的是 {x.get('jev_diagram')}，不一致"]
     dropped = ("有 " + str(len(errs)) + " 个数没过核对，那部分没画") if st == "partial" else ""
+    if comp: attach_src(comp, i["excerpt"])
     cards.append({"q": i["q_zh"], "tag": tag + ("" if st != "text" else " · " + "；".join(errs)[:60]), "comp": comp, "note": (x["out"] or {}).get("note", ""), "dropped": dropped})
 here = os.path.dirname(os.path.abspath(__file__)); out = os.path.expanduser("~/.classlive/eval/genui_router_20261215/proto")
 os.makedirs(out, exist_ok=True)

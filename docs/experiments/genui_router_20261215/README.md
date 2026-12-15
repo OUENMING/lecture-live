@@ -1,6 +1,6 @@
 # 生成式组件两项实测（2026-12-15）
 
-Owen 12-15 授权：Clef 走 Workers AI 免费池；DeepSeek 走 CommandCode 的 `deepseek-v4.1-flash`（magpie）。花费：Clef 150 次请求里 120 次有效（每次约 400 输入 token）；DeepSeek 路由 30 次 + 组件 22 次。
+Owen 12-15 授权：Clef 走 Workers AI 免费池；DeepSeek 走 CommandCode 的 `deepseek-v4.1-flash`（magpie）。花费：Clef 120 次（4 个模型 × 30，每次约 400 输入 token，全部成功）；DeepSeek 路由 30 次 + 组件 22 次（另有 30 次因缺 User-Agent 被 CommandCode 403 拒掉，没计费）。
 
 ## 1. 路由（`router.py`，结果 `router-all.json`）
 

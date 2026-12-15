@@ -84,6 +84,11 @@ export interface LiveDeps {
 	 */
 	onLoopReset?: () => void;
 	/**
+	 * 一句刚封口（页内句号，还没译）。接回续号靠它（`live/resume.noteSealed`）：落盘要等译完，只看落盘会重用号。
+	 * 可选 —— 磁带 / 测试不传就是不记。
+	 */
+	onSealed?: (seg: number) => void;
+	/**
 	 * 实验（2026-12-09）：中文草稿用 Soniox 自带翻译（核心快照的 `draftZh` / 每句 `zhDraft`），
 	 * 不再发 DeepSeek 草稿请求；定稿仍是 DeepSeek 整句替换（顺手修听错的词和术语）。
 	 */
@@ -491,6 +496,7 @@ export class LiveSession {
 	/** 一句刚封口：记打点、排进翻译队列（串行，一句接一句）。 */
 	#newFinal(seg: number, en: string, t_s: number, spk = '', zhDraft?: string): void {
 		this.#sealedAt.set(seg, t_s);
+		this.#deps.onSealed?.(seg);
 		// 封口时把正在看的草稿译文接过来当占位：中文那行不消失、不先变英文再重打（2026-11-20 实测每句都闪）。
 		// 草稿槽同时清空，免得同一句中文上下各一份。
 		// Soniox 中文草稿模式：核心已经把属于这句的译文块交过来了（草稿槽里剩下的是下一句的，别清）。

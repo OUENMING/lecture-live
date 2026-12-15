@@ -1,5 +1,6 @@
 // lib/live/resume.ts —— 上课中刷新 / 关掉浏览器再开：接回同一节课，而不是开一节新的。
 // 对外：readActive / writeActive / clearActive（本机「正在上的课」记录）、pickResume（该不该接回）、
+//       noteSealed / resumeSeqBase（接回后从几号接着编）、
 //       holdClassLock / tryTakeClassLock（Web Locks：同一节课只许一个标签页接手）。
 //
 // 为什么要有：以前每次进上课页都生成新的本机会话号 → 服务端开新一节、旧的一节永远停在 live，
@@ -52,6 +53,24 @@ export function pickResume(course: string, now: number): string | null {
 }
 
 // ---- Web Locks：防「两个标签页同时接手同一节课」（会重复推 seq、重复开麦、双份计费）----
+
+// 接回续号（12-15）：本节封口过的最大句号（服务端口径 = 页内句号 + seq_base），一句封口就记；落盘要等这句译完或放弃。
+// 接回时 seq_base 取「这个」和「本机库里最大句号」的较大值：刷新那一刻还在译的句子没落盘，只看库会让新页
+// 重用这些号，旧页打的标记 / 造的 Ref 就指到别的句子上。宁可留空号，不重用号。
+// shortcut: 每节课留一个小键（几个字节）不清，和 cl.srv.* 一样；要清时跟「删除本机全部记录」一起清。
+const sealedKey = (sid: string) => `cl.sealed.${sid}`;
+function sealedHighOf(sid: string): number {
+	const v = Number(storage.get(sealedKey(sid)));
+	return Number.isSafeInteger(v) && v > 0 ? v : 0;
+}
+/** 一句封口了（服务端句号）；只增不减 */
+export function noteSealed(sid: string, seq: number): void {
+	if (Number.isSafeInteger(seq) && seq > sealedHighOf(sid)) storage.set(sealedKey(sid), String(seq));
+}
+/** 接回后新页的 seq_base：封口过的最大号与本机库最大号取大 */
+export function resumeSeqBase(sid: string, stored: readonly { seq: number }[]): number {
+	return stored.reduce((m, l) => Math.max(m, l.seq), sealedHighOf(sid));
+}
 
 export interface LockApi {
 	request(

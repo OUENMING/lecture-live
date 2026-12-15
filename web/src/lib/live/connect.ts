@@ -21,7 +21,7 @@ import { startClassTelemetry } from './class-telemetry';
 import { marksOf, saveSessionTerms, sessionTermsOf, termsText } from '../env';
 import { personalTerms } from '../terms/personal';
 import { UNNAMED_COURSE } from '../course/naming';
-import { BEAT_MS, clearActive, pickResume, tryTakeClassLock, writeActive, holdClassLock, type LockApi } from './resume';
+import { BEAT_MS, clearActive, pickResume, tryTakeClassLock, writeActive, holdClassLock, noteSealed, resumeSeqBase, type LockApi } from './resume';
 
 /** 一节课是怎么结束的（遥测用）：user=点了下课 · back-*=离开回来那个弹窗 · auto-*=autoend 判据 ·
  *  leave=离开上课页（刷新 / 关页 / 跳走） */
@@ -144,9 +144,10 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 		store = await openStore();
 		await store.openSession(session_id, course);
 		if (resumed) {
-			// 页内句号从 1 重新数，服务端按 (session, seq) 先到先得 —— 不垫高会把接回后的句子全当重复丢掉
+			// 页内句号从 1 重新数，服务端按 (session, seq) 先到先得 —— 不垫高会把接回后的句子全当重复丢掉。
+			// 还要垫过「封口过的最大号」：刷新那刻在译的句子没落盘，只看库会重用它们的号（resume.noteSealed）
 			const have = await store.linesOf(session_id);
-			seqBase = have.reduce((m, l) => Math.max(m, l.seq), 0);
+			seqBase = resumeSeqBase(session_id, have);
 			const meta = (await store.listSessions()).find((m) => m.session_id === session_id);
 			if (meta) tBase = Math.max(0, Math.round((Date.now() - meta.started_at) / 1000));
 			ct.track('resumed', { seq_base: seqBase, t_base: tBase });
@@ -250,7 +251,8 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 			localMt,
 			onMt: (ev) => ct.track('local_mt', { reason: ev.reason, src: ev.src, lang: 'zh' }),
 			// 复读环自愈：识别流被主动重开一次就记一笔（2026-11-30 一节课冒 528 句 "Yeah."）
-			onLoopReset: () => ct.track('asr_loop_reset', {})
+			onLoopReset: () => ct.track('asr_loop_reset', {}),
+			onSealed: (seg) => noteSealed(session_id, seg + seqBase)
 		});
 
 		ct.attach({ session, mic, sync: () => syncer?.state() ?? null });

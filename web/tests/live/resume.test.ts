@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-	ACTIVE_KEY, RESUME_WINDOW_MS, clearActive, holdClassLock, pickResume, readActive, tryTakeClassLock, writeActive,
+	ACTIVE_KEY, RESUME_WINDOW_MS, clearActive, holdClassLock, noteSealed, pickResume, readActive, resumeSeqBase, tryTakeClassLock, writeActive,
 	type LockApi
 } from '../../src/lib/live/resume.ts';
 
@@ -115,4 +115,23 @@ test('刷新瞬间旧锁还没放：短等几次后拿到；一直占着则放�
 test('浏览器没有 Web Locks → 当作拿到（只靠心跳判据）', async () => {
 	assert.ok(await holdClassLock(null, SID));
 	assert.ok(await tryTakeClassLock(null, SID));
+});
+
+test('接回续号（12-15）：在译没落盘的句号不重用 —— 库里最大 3、封口到 5 → seq_base 5，新页第一句 6', () => {
+	mem();
+	for (let seq = 1; seq <= 5; seq++) noteSealed(SID, seq);
+	const stored = [1, 2, 3].map((seq) => ({ seq }));
+	assert.equal(resumeSeqBase(SID, stored), 5);
+	assert.equal(resumeSeqBase(SID2, stored), 3, '按会话分开；没记过就只看库');
+});
+
+test('接回续号：只增不减、坏值当没记、库比记录大时取库（老版本页面没记过）', () => {
+	const { raw } = mem();
+	noteSealed(SID, 7);
+	noteSealed(SID, 4);
+	assert.equal(resumeSeqBase(SID, []), 7);
+	raw.set(`cl.sealed.${SID2}`, 'x');
+	assert.equal(resumeSeqBase(SID2, [{ seq: 9 }]), 9);
+	noteSealed(SID2, Number.NaN);
+	assert.equal(resumeSeqBase(SID2, []), 0);
 });

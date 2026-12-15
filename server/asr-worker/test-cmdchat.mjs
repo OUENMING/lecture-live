@@ -6,7 +6,7 @@
 // OpenAI 兼容端收 thinking / reasoning_effort / response_format / max_tokens=16384，首字约 1.3 s）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import worker, { _leaseForTests, _resetFastLlm, _resetCmdChat, useCmdChat, cmdHeaderMs } from "./src/handler.js";
+import worker, { _leaseForTests, _resetFastLlm, _resetCmdChat, _resetRoutes, useCmdChat, cmdHeaderMs, cmdReasoningFor } from "./src/handler.js";
 
 const CODE = "cl-amy-0123456789abcdef";
 const INSTALL = "0123456789abcdef0123456789abcdef";
@@ -541,4 +541,75 @@ test("大预算 CC 50 ms 才回头：小预算档会超时，大预算档等得�
     await res.text(); await h.settle();
     assert.equal(h.calls.ae[0].blobs[3], "cmd:timeout>deepseek:200");
   } finally { h.restore(); }
+});
+
+// ---------- w. 按调用类给 CC 补 reasoning_effort（2026-12-15：实时总结改走 CC，chapter / merge 补 off） ----------
+// chapter / merge 默认走 DeepSeek；这里用 env CHAT_ROUTES 把它们切到 cc（同 `cl_admin route chapter cc` 的效果）。
+const CC_ROUTES = "chapter=cc,merge=cc";
+const viaCc = async (cls, env = {}) => {
+  _resetRoutes();
+  const h = harness({ env: { CMD_CHAT_KEY: "cmd-key", CHAT_ROUTES: CC_ROUTES, ...env } });
+  try {
+    const res = await h.call(BODY({ max_tokens: 1400, reasoning_effort: undefined }), "IE", cls);
+    assert.equal(res.status, 200);
+    await res.text();
+    await h.settle();
+    assert.equal(h.calls.cc.length, 1, `${cls} 应走 cc`);
+    assert.equal(h.calls.deepseek.length, 0);
+    return h.calls.cc[0].body;
+  } finally { h.restore(); _resetRoutes(); }
+};
+
+test("w1 chapter / merge 走 cc：body 带 reasoning_effort:off；note 走 cc：一个字不加", async () => {
+  assert.equal((await viaCc("chapter")).reasoning_effort, "off");
+  assert.equal((await viaCc("merge")).reasoning_effort, "off");
+  const note = await viaCc("note");
+  assert.equal("reasoning_effort" in note, false, "note 不在表里：不补");
+  assert.deepEqual(note.thinking, { type: "enabled" }, "其余字段照旧原样带过去");
+  // 客户端自己带了 reasoning_effort 的不在表里的类：原样，不改不删
+  _resetRoutes();
+  const h = harness({ env: { CMD_CHAT_KEY: "cmd-key" } });
+  try {
+    await (await h.call(BODY(), "IE", "note")).text();
+    await h.settle();
+    assert.equal(h.calls.cc[0].body.reasoning_effort, "low");
+  } finally { h.restore(); _resetRoutes(); }
+});
+
+test("w2 env CMD_REASONING 盖掉默认：换档 / 换类 / 空串 = 一个都不补", async () => {
+  assert.equal((await viaCc("chapter", { CMD_REASONING: "chapter:low" })).reasoning_effort, "low");
+  assert.equal("reasoning_effort" in (await viaCc("merge", { CMD_REASONING: "chapter:low" })), false, "env 整串覆盖，merge 不再补");
+  assert.equal((await viaCc("note", { CMD_REASONING: "note:off" })).reasoning_effort, "off");
+  assert.equal("reasoning_effort" in (await viaCc("chapter", { CMD_REASONING: "" })), false);
+  // 纯函数：大小写 / 空格容忍；写错的档当没写；没有调用类不补
+  assert.equal(cmdReasoningFor({}, "chapter"), "off");
+  assert.equal(cmdReasoningFor({}, " Merge "), "off");
+  assert.equal(cmdReasoningFor({}, "atom"), "");
+  assert.equal(cmdReasoningFor({}, ""), "");
+  assert.equal(cmdReasoningFor({ CMD_REASONING: " chapter : OFF , merge:none" }, "chapter"), "off");
+  assert.equal(cmdReasoningFor({ CMD_REASONING: "merge:none" }, "merge"), "", "none 不是 CC 认的档");
+});
+
+test("w3 DeepSeek 402 救援也按类补：chapter 救援带 off，atom 救援不带", async () => {
+  const rescue = async (cls) => {
+    _resetRoutes();
+    const h = harness({
+      deepseek: () => J(402, { error: "Insufficient Balance" }),
+      cc: () => completion("cc", 10, 5),
+      env: { CMD_CHAT_KEY: "cmd-key" },
+    });
+    try {
+      const res = await h.call(BODY({ max_tokens: 700, reasoning_effort: undefined }), "IE", cls);
+      assert.equal(res.status, 200);
+      await res.text();
+      await h.settle();
+      assert.equal(h.calls.deepseek.length, 1, `${cls} 默认走 DeepSeek`);
+      assert.equal(h.calls.cc.length, 1, "402 时用 CC 救一次");
+      assert.equal(h.calls.ae[0].blobs[3], "deepseek:402>cmd:200");
+      return h.calls.cc[0].body;
+    } finally { h.restore(); _resetRoutes(); }
+  };
+  assert.equal((await rescue("chapter")).reasoning_effort, "off");
+  assert.equal((await rescue("merge")).reasoning_effort, "off");
+  assert.equal("reasoning_effort" in (await rescue("atom")), false);
 });

@@ -171,6 +171,7 @@ export function _resetFastLlm() { fastLlmDownUntil = 0; }
 //    V4.1-Flash 因此默认开思考；推理 token 计入 `completion_tokens` 并吃 `max_tokens`。
 //    `response_format` 也不保证生效（issue #685 曾直接 400，仍 open）。所以走这条通道的调用
 //    **必须能在预算被吃掉时重来**，见 `routes.js` 的路由表与 `cmdContentTag`。
+//    2026-12-15 起：CC 认 `reasoning_effort:"off"`，按调用类补在 `cmdChatBody`（表 `CMD_REASONING`，默认只有 chapter / merge）。
 const CMD_CHAT_URL = "https://api.commandcode.ai/provider/v1/chat/completions";
 const CMD_CHAT_MODEL_DEFAULT = "deepseek/deepseek-v4.1-flash";
 const CMD_CHAT_HEADER_MS = 10_000;           // 只等响应头；正文另有「断流 = 失败」兜底（见 cmdChatAttempt）
@@ -386,8 +387,31 @@ export function cmdContentTag(body, j) {
   return "";
 }
 
-function cmdChatBody(env, body) {
-  return { ...body, model: env.CMD_CHAT_MODEL || CMD_CHAT_MODEL_DEFAULT };
+//: ⭐ 2026-12-15（Owen 定：实时总结改走 CommandCode）：**按调用类**给 CC 补 `reasoning_effort`。
+//    CC 不认 `thinking:{"type":"disabled"}`（issue #697），但认 `reasoning_effort:"off"`：12-15 直连实测
+//    reasoning_tokens = 0（经 magpie 转发时 off 会被吞掉；Worker 这里是直连，不受影响）。
+//    只给表里的类补；**不在表里的类一个字都不改**（note / note-build / polish / prep / recap / atom 的质量是
+//    开着思考做 A/B 验过的，要动得另跑 bench）。chapter / merge 原来走 DeepSeek 直连，本来就不思考 ——
+//    换到 CC 补 off = 同一个模型、同样不思考，只换服务商；不补的话 1400 预算的 chapter 以前 10/10 卡满 10 s 头超时。
+//    env `CMD_REASONING` 整串覆盖默认（格式同默认：`类:档`，逗号分隔；设成空串 = 一个都不补）。
+//    档只收 CC 认的 off / low / medium / high / xhigh / max，写错的那一项当没写。
+const CMD_REASONING_DEFAULT = "chapter:off,merge:off";
+const CMD_EFFORTS = new Set(["off", "low", "medium", "high", "xhigh", "max"]);
+export function cmdReasoningFor(env, callClass) {
+  const want = String(callClass || "").trim().toLowerCase();
+  if (!want) return "";
+  for (const part of String(env?.CMD_REASONING ?? CMD_REASONING_DEFAULT).split(",")) {
+    const [k, v] = part.split(":").map((x) => String(x ?? "").trim().toLowerCase());
+    if (k === want && CMD_EFFORTS.has(v)) return v;
+  }
+  return "";
+}
+
+function cmdChatBody(env, body, callClass = "") {
+  const out = { ...body, model: env.CMD_CHAT_MODEL || CMD_CHAT_MODEL_DEFAULT };
+  const effort = cmdReasoningFor(env, callClass);
+  if (effort) out.reasoning_effort = effort;
+  return out;
 }
 
 // opencode 的 body：模型换成 Go 的 ID；**`thinking` 原样转发**（2026-11-17 用真 key 实测：
@@ -423,12 +447,12 @@ async function fetchTwoPhase(url, headers, payload, headerMs, bodyMs) {
   }
 }
 
-async function fetchCmdChat(env, body) {
+async function fetchCmdChat(env, body, callClass = "") {
   return fetchTwoPhase(CMD_CHAT_URL, {
     authorization: `Bearer ${env.CMD_CHAT_KEY || env.JEV_CC_KEY}`,
     "content-type": "application/json",
     "user-agent": CMD_CHAT_UA,
-  }, cmdChatBody(env, body),
+  }, cmdChatBody(env, body, callClass),
   cmdHeaderMs(env, body),
   Number(env.CMD_CHAT_BODY_MS) || CMD_CHAT_BODY_MS);
 }
@@ -505,8 +529,9 @@ async function attemptLongChat({ body, prefix, state, send }) {
   }
 }
 
-const cmdChatAttempt = (env, body) =>
-  attemptLongChat({ body, prefix: "cmd", state: cmdState, send: () => fetchCmdChat(env, body) });
+// callClass 只用来按类补 `reasoning_effort`（见 cmdChatBody）；**每个调用处都要传**，救援那条也一样。
+const cmdChatAttempt = (env, body, callClass = "") =>
+  attemptLongChat({ body, prefix: "cmd", state: cmdState, send: () => fetchCmdChat(env, body, callClass) });
 
 const openCodeAttempt = (env, body, session, ver = "", deadlineS = 0) =>
   attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver, deadlineS) });
@@ -857,7 +882,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
     return a.r;
   };
   const tryCc = async () => {
-    const a = await cmdChatAttempt(env, body);
+    const a = await cmdChatAttempt(env, body, callClass);
     cmd = a.tag;
     chain.push(a.tag);
     return a.r;
@@ -932,7 +957,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
       const a = await cmdChatAttempt(env, {
         ...body,
         max_tokens: Math.min(LLM_MAX_TOKENS, body.max_tokens * 2),
-      });
+      }, callClass);   // 救援也按类补 reasoning_effort（chapter / merge 被 DeepSeek 402 时同样要关思考）
       cmd = `deepseek:${dsStatus}>${a.tag}`;
       up = a.r || new Response(dsText, {
         status: dsStatus,

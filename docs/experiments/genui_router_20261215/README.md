@@ -57,7 +57,7 @@ Jev 走 CommandCode（`typesafe/jev`，`~/.classlive/jev-token`）；路由描�
 
 ## 4. 第三轮：能不能关思考 / 用户等多久（12-15 晚，Owen 选「1」）
 
-- **CommandCode 关不掉 DeepSeek 的思考**：magpie 模型后缀 `:none` `:off` `:minimal` `:low` 和请求参数 `thinking:{type:disabled}` `reasoning_effort:none` `reasoning:{enabled:false}` `enable_thinking:false` `chat_template_kwargs` 九种写法都试了，`reasoning_tokens` 一直 > 0（同 CommandCode issue #697 那条已知问题）。
+- **关思考的唯一写法：直连 CommandCode 发 `reasoning_effort: "off"`**（它只认 off / low / medium / high / xhigh / max）。实测 `reasoning_tokens` = 0。`none` / `disabled` / `thinking:{type:...}` / `reasoning:{effort}` 都无效；**经 magpie 转发时 `off` 也不生效**（magpie 没把这个字段透传成功），所以要直连 `api.commandcode.ai/provider/v1/chat/completions`，模型名 `deepseek/deepseek-v4.1-flash`。
 - 所以改测**流式下用户实际等多久**（`genui-stream.mjs`，同 18 题，结果只放本机 `genui-stream.json`）：
 
 | 时刻（中位） | 毫秒 |
@@ -70,3 +70,20 @@ Jev 走 CommandCode（`typesafe/jev`，`~/.classlive/jev-token`）；路由描�
 
 - 思考约 720 token、吃掉约 7 秒；正文本身只要约 4 秒。**关掉思考估计首个组件约 2–3 秒、整套约 5–6 秒**（推算，未实测）。
 - 质量与上一轮一致：18/18 校验、引用 0 错。
+
+### 关思考后（`genui-off.mjs`，直连 + `reasoning_effort:"off"`，同 18 题，结果只放本机 `genui-off.json`）
+
+| 中位 | 开思考 | 关思考 |
+|---|---|---|
+| 第一个正文字 | 8.8 s | **1.7 s** |
+| 第一个组件 | 9.3 s | **2.1 s** |
+| 第一个数据组件 | 10.2 s | **4.3 s** |
+| 全部完成（p90） | 12.8 s（15.7） | **5.7 s（7.8）** |
+| 输出 token | 1 323 | 458 |
+
+逐条人工核对「标红数字」后的真问题（各跑一遍，n=18，差异不显著）：
+- 开思考 3 处：「seven by fifty」→ 7.50；弹性计算器自挑 P=10→20；`92 − 6Q` 斜率写成 +6。
+- 关思考 4 处：**r07 编了一整张图**（原文只有「MR = MC」无数字，模型给出需求 100 − Q、MC 20 + Q）；需求斜率自填 −1；两个弹性计算器填成退化值（q 全 0 / p1 = p2 = 0）。
+- 两边都是 18/18 校验、引用 0 错。
+
+**结论**：关思考快 4 倍，错误数相近但更「敢编」。上线必须加两道机械闸：① 组件里每个数都要能在原文找到（斜率 ±1、0 也不豁免，除非原文有对应措辞）；② 计算器 p1 ≠ p2 且 q > 0，否则降级成文字。

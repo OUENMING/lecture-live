@@ -48,10 +48,12 @@
 - **D3 能用全局假存储就不注入 Storage**（12-12）：测试统一用 `useFakeStorage()`。`live/resume` 和 `region-probe` 原来的 Storage 参数已删。
 - **D5 页面不按行数拆**（12-12）：四个大页的脚本现在是 227 / 248 / 344 / 519 行，其余是样式（290–564 行）。只把**有自己规则的那块**（状态机、接线、文件格式）搬进 `lib/`，配判据；剩下的模板 + 样式留在页里，不为了行数造组件。
 - **D6 桌面 PyObjC 只删不重构**（12-12，Owen 同意：前提是不影响网页端 —— 成立，网页端接 Tauri 只需在 `env.ts` 旁加一层平台判定，不跟着旧桌面改）：桌面壳要换 Tauri + 同一份 Svelte（`RESEARCH-desktop-shell-20261211.md`），`entry_panel.py` 这类 AppKit 界面代码不做结构重构（没有可复用的去处，也没法快照对照）；只做删功能（如 D4）和修 bug。链路逻辑（翻译 / 断句 / 笔记）走 `core-py` 共用，那部分按网页的同一套规矩治理。
-- **D7 重构代码由 Claude 写**（Owen 12-13）：这一阶段不派 pi，Claude 自己写、自己跑判据。
+- **D7 重构代码由 Claude 会话写**（Owen 12-13；12-15 补）：这一阶段不派 pi。总筹只排顺序、写任务单、验收合并、上线（每次先问 Owen）；实现由 Owen 安排的会话按「多会话接活」做。
+- **D8 客户端终局：Svelte + TS 一份 + 薄 Rust**（Owen 12-15 认可）：界面、链路、AI 引擎所有端共用一份 TS；Tauri 的 Rust 只做原生能力（系统声、悬浮窗盖全屏、权限、快捷键、截屏，以后本机模型）。服务端（Worker JS、runner Python）不在这次重构里。共用核心 `core-py` 在 Python 桌面退役后改 TS（不改 Rust），改时拿 Python 输出逐字对照。分水岭：Tauri spike 实测 webview 里链路被遮挡会不会降速掉字；会 → 只把那段挪进 Rust。
 - **D4 ICS 课表不再要**（Owen 12-12）：后面改成研究「用学校邮箱登录拿课表」。网页端本来就没有课表导入；`.ics` 只用在「一些事儿 → 加进日历」，与课表无关，保留。
 
 ## 任务池（价值高的在前）
+**12-15 总筹排的顺序**（D8 之后）：① 预热识别核心（182267e 已在 main，待上线）→ ② 合 `seq-reuse-fix` 与 `record-foundation`（rebase 后总筹验收）→ ③ F2：`meta.client_sid` + `PUT /v1/web/session/:id/marks`（Worker）→ ④ Tauri 悬浮窗 spike（独立目录，不进仓库；装 Rust 先问 Owen）→ ⑤ 课后 AI 中心 v0（P1 搜 + 问 + Ref；开工前 Owen 定 PLAN-ai-hub 的 4 件事）→ P3 生成式组件（「固定组件 + 填数」，见 `docs/experiments/genui_router_20261215/`）。
 顺序（Owen 定）：字幕层次设计（A 字体 + B 定稿版 + C 精简已合；12-14 Owen 真课录音验过，定稿版已是默认，`?cap=classic` 对照）✅→ 实时总结重构 → core-py（网页与桌面共用的翻译 / 断句 / 笔记）。
 1. ~~图标描边收口到两档~~ 12-14 已收（7 处 1.5 / 1.6 → 1.4），canon-contract 钉着。
 2. ~~shadcn / Tailwind 去留~~ 12-14 已删（Owen 授权零碎自行处理）：8 个依赖、`components.json`、`lib/utils.ts`；preflight 原样留在 `layout.css` 的 `@layer base`；CSS 129 → 115 KB；计算样式对照只差看不见的边框色（宽 0）和 body 底色（html 同色）；`--radius` 照线上定 10。

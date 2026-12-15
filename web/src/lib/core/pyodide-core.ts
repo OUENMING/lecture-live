@@ -19,8 +19,9 @@ export interface CoreWorker {
 export interface PyodideCoreOptions {
 	/** 换掉 Worker 的造法；默认是打包进 `./worker.ts` 的那个 */
 	makeWorker?: () => CoreWorker;
-	/** 课名（进 ViewState.course）；核心不知道课名，由调用方给一次 */
-	course?: string;
+	/** 课名（进 ViewState.course）；核心不知道课名，由调用方给。
+	 *  给函数 = 每版快照现读：开课前预热的核心造的时候还不知道课名（`lib/live/warm.ts`） */
+	course?: string | (() => string);
 }
 
 function defaultWorker(): CoreWorker {
@@ -84,7 +85,8 @@ export function createCore(opts: PyodideCoreOptions = {}): Core {
 		if (msg.type === 'snapshot') {
 			let next;
 			try {
-				next = project(proj, msg.snap, { course: opts.course });
+				const course = typeof opts.course === 'function' ? opts.course() : opts.course;
+				next = project(proj, msg.snap, { course });
 			} catch (e) {
 				failWith(`识别核心回了看不懂的数据：${e instanceof Error ? e.message : String(e)}`);
 				return;

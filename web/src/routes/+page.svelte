@@ -27,6 +27,7 @@
 	} from '#lib/env.ts';
 	import { ApiError, api, checkPasscode } from '#lib/api/index.ts';
 	import { startRegionProbe } from '#lib/live/region-probe.ts';
+	import { prewarmLive } from '#lib/live/warm.ts';
 	import { pullTerms, retryPendingTerms, saveTermsSynced, shareEnabled, setShareEnabled } from '#lib/terms/cloud.ts';
 
 	let verdict = $state<BrowserVerdict>('ok');
@@ -163,6 +164,16 @@
 			prepBusy = false;
 		}
 	}
+	/** 浏览器开了「省流量」（Chrome Data Saver / 系统低数据模式） */
+	function saveData(): boolean {
+		return (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
+	}
+	/** 首屏画完、主线程闲下来再做（最迟 3 s）；没有 requestIdleCallback 的浏览器（Safari）退 1.5 s */
+	function whenIdle(f: () => void): void {
+		const ric = (globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+		if (ric) ric(f, { timeout: 3000 });
+		else setTimeout(f, 1500);
+	}
 	const TERMS_PLACEHOLDER = '一行一个：人名、专有名词、课上常说的缩写\nCobb-Douglas\nMarginal rate of substitution';
 
 	onMount(() => {
@@ -178,6 +189,8 @@
 		if (!needPass) {
 			// Soniox 选区：后台量一次各区建连 + 往返（3 s 内，30 分钟有效），上课页只读结果、不等它
 			void startRegionProbe();
+			// 回访的人多半是来开课的：页面闲下来就预热识别核心（开了「省流量」的不预热，点开课时再热）
+			if (back && !saveData()) whenIdle(prewarmLive);
 			void retryPendingTerms(api).catch(() => {});
 			void pullTerms(api)
 				.then((r) => {
@@ -207,6 +220,8 @@
 			return;
 		}
 		starting = true;
+		// 验码、跳页这一两秒也拿来预热（幂等：开课台已经热着就只续期）
+		if (verdict === 'ok') prewarmLive();
 		// 第一次填码：先问一次 Worker 这个码能不能用（领一把临时 key，不花对话额度），不行就留在这页说清楚
 		if (needPass) {
 			try {

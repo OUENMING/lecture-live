@@ -15,6 +15,7 @@ import { newLocalSessionId } from '../store/session-id';
 import { Translator, createPrompt } from '../translate';
 import { appendTerms, mergeForContext, termsForClass } from '../terms/cloud';
 import { attachSync, type SyncView } from './sync';
+import { takeWarm } from './warm';
 import { probeSummary, regionChoice } from './region-probe';
 import { startClassTelemetry } from './class-telemetry';
 import { marksOf, saveSessionTerms, sessionTermsOf, termsText } from '../env';
@@ -206,8 +207,11 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 				.then(() => syncer?.push()) ?? writing;
 	};
 	try {
-		core = createCore({ course });
-		prompt = createPrompt();
+		// 开课台预热过就接手那一对（省掉下载 / 编译 / 装 Python），没有就现造（lib/live/warm.ts）
+		const warm = takeWarm(course);
+		core = warm?.core ?? createCore({ course });
+		prompt = warm?.prompt ?? createPrompt();
+		ct.track('core_warm', warm ? { hit: true, age_s: Math.round(warm.age_ms / 1000) } : { hit: false });
 		mic = createMicSource();
 		session = new LiveSession({
 			audio: mic,

@@ -54,6 +54,7 @@ ClassLive —— 作者自用的**实时英译中课堂字幕**工具：采音�
 | 整课二级精修 | `polish.py` |
 | 悬浮窗、字幕显示、滚动、槽位池化（字体唯一出口 `overlay._ui_font`＝显式等宽数字 tnum + 中文标点挤压 palt；译文超出档位行数 → 尾部截断 +「…」，只截显示） | `overlay.py`、`transcript_view.py`、`text_diff.py`（草稿"改字"的 token 对齐，纯函数） |
 | 磨砂面板配方（overlay 与 whatsnew 的唯一真源）/ ObjC 类名归属 | `panel.py`、`objc_own.py`（先读文件头） |
+| **上线**（Worker / 网页 / BLDdoc：查课 → 测试 → 回滚点 → 部署 → 冒烟 → 自动退回；每次先问 Owen） | `python3 tools/deploy.py`（文件头） |
 | `.app` 构建 / 装进 `/Applications` | `make-app.sh`、`install.sh`（先读注释） |
 | ⭐ 流式字幕量具（回改率 / 延迟 / WER）+ 现场采集 + 课堂报告 —— 改草稿 / ASR / 音源前读 | `docs/HANDOFF-20261009-stream-eval.md`、`scripts/stream_eval.py`、`livemetrics.py`、`scripts/class_report.py` |
 | ⭐ **模拟课堂语料**（阶梯教室 / 小班 · 人群噪声 + 远场 + 短时高噪事件；24 份带真值）—— 调 VAD / ASR / 增益 / 降噪前先拿它量 | `docs/experiments/classroom_sim_20261011/README.md`、`scripts/eval_corpus/{fetch,make}_classroom_sim.py`、`scripts/eval_corpus/acoustics.py` |

@@ -14,6 +14,9 @@
    应是 `200` + `content-type: application/wasm` + `cache-control: ... immutable`。
 6. 证书续期由 certbot 的 timer 负责，`systemctl list-timers | grep certbot` 确认。
 
+## 日常上线（2026-12-15 起）
+`python3 tools/deploy.py status | worker | web | doc | all [--dry-run]`（仓库根目录）：查有没有人在上课 → 代码和 origin/main 对得上 → 测试 → 记回滚点 → 部署 → 冒烟 → 冒烟不过自动退回。每次照旧先问 Owen。
+
 ## 回滚
 - `deploy/publish.sh --rollback` → `current` 切回上一版（静态文件，nginx 不用 reload）。
 - 手动：`ls ~/classlive-web/releases` 选一版，`ln -sfn ~/classlive-web/releases/<版> ~/classlive-web/current.tmp && mv -Tf ~/classlive-web/current.tmp ~/classlive-web/current`。

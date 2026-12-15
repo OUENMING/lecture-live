@@ -1,7 +1,8 @@
 // 我的课（笔记库）：服务器列表为准，并上这台电脑还没传完的课；按课名分组。纯函数，界面在 routes/after。
 //
 // 为什么要并：服务器列表跟着通行码走（换电脑也在），但刚下课、还没同步上的课只在本机；
-// 两边的会话 id 不一样 —— 本机 id 开课时生成，服务器 id 由 live/sync.ts 经 `env.linkServerId` 存在本机（读：`env.serverIdOf`）。
+// 两边的会话 id 不一样 —— 本机 id 开课时生成，服务器 id 由 live/sync.ts 经 `env.linkServerId` 存在本机（读：`env.serverIdOf`）；
+// Worker F2 起服务器列表也带开课那台的本机号 `client_sid`，以它为准（`srvOfWith`），本机映射降为兜底。
 
 import { decide } from '../course/decide';
 import { realCourse } from '../course/naming';
@@ -14,6 +15,8 @@ export interface ServerRow {
 	title?: string;
 	/** 下课认课时跳过、服务器存下的候选课名（最多 3 个；老 Worker 不给就是 undefined） */
 	course_suggest?: string[];
+	/** 开课那台浏览器的本机会话号（Worker F2 起；老课 = 空串 / undefined） */
+	client_sid?: string;
 }
 export interface LocalRow {
 	session_id: string;
@@ -48,6 +51,16 @@ export interface LibGroup {
 /** 本机 id → 服务器 id（`cl.srv.*`），读不到给 null */
 export type SrvOf = (local: string) => string | null;
 
+
+/**
+ * 本机 id → 服务器 id：先认服务器列表里记的 `client_sid`（开课那台浏览器的本机号，换了映射也对得上），
+ * 对不上再退回本机 `cl.srv.*`（离线、老课、列表没翻到那页）。
+ */
+export function srvOfWith(server: readonly ServerRow[], fallback: SrvOf): SrvOf {
+	const byClient = new Map<string, string>();
+	for (const s of server) if (s.client_sid) byClient.set(s.client_sid, s.session_id);
+	return (local) => byClient.get(local) ?? fallback(local);
+}
 
 export function libraryOf(server: readonly ServerRow[], local: readonly LocalRow[], srvOf: SrvOf): LibGroup[] {
 	const bySrv = new Map(server.map((s) => [s.session_id, s]));

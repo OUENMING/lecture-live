@@ -19,6 +19,7 @@ export { getSonioxKey, createKeySource, checkPasscode, type SonioxKey } from './
 export {
 	startSession,
 	putLines,
+	putMarks,
 	endSession,
 	getSession,
 	listSessions,
@@ -93,7 +94,7 @@ import type {
 	TermsAll,
 	WebTermsOptions
 } from './web-terms';
-import { startSession, putLines, endSession, getSession, listSessions, renameSession, getLines, deleteAll } from './web-session';
+import { startSession, putLines, putMarks, endSession, getSession, listSessions, renameSession, getLines, deleteAll } from './web-session';
 import type {
 	EndResult,
 	LinesPage,
@@ -120,6 +121,9 @@ export const api = {
 	/** PUT /v1/web/session/:id/lines → 已确认到的序号 */
 	putLines: (id: string, lines: WireLine[], opts?: WebSessionOptions): Promise<PutResult> =>
 		putLines(id, lines, opts),
+	/** PUT /v1/web/session/:id/marks —— 课上标记全量覆盖（F2；防抖在 live/sync） */
+	putMarks: (id: string, marks: readonly number[], opts?: WebSessionOptions): Promise<{ marks: number; dedupe: boolean }> =>
+		putMarks(id, marks, opts),
 	/** POST /v1/web/session/:id/end → 笔记任务 */
 	endSession: (
 		id: string,

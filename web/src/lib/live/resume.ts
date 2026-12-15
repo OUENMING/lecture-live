@@ -37,9 +37,11 @@ export function readActive(): Active | null {
 /** 存不住就退回「刷新开新课」，不影响上课 */
 export const writeActive = (a: Active): void => void storage.setJSON(ACTIVE_KEY, a);
 
-/** 只清自己的记录：别的标签页已经开了新一节，不能把人家的记录删了 */
+/** 只清自己的记录：别的标签页已经开了新一节，不能把人家的记录删了。
+ *  这节的「封口最大号」一并删：走到这里（下课 / 新开的课没开成）这节就不会再被接回，留着没用 */
 export function clearActive(session_id: string): void {
 	if (readActive()?.session_id === session_id) storage.remove(ACTIVE_KEY);
+	storage.remove(sealedKey(session_id));
 }
 
 /** 该接回哪一节：记录存在、同课名、心跳新鲜 → 它的会话号；否则 null */
@@ -57,7 +59,7 @@ export function pickResume(course: string, now: number): string | null {
 // 接回续号（12-15）：本节封口过的最大句号（服务端口径 = 页内句号 + seq_base），一句封口就记；落盘要等这句译完或放弃。
 // 接回时 seq_base 取「这个」和「本机库里最大句号」的较大值：刷新那一刻还在译的句子没落盘，只看库会让新页
 // 重用这些号，旧页打的标记 / 造的 Ref 就指到别的句子上。宁可留空号，不重用号。
-// shortcut: 每节课留一个小键（几个字节）不清，和 cl.srv.* 一样；要清时跟「删除本机全部记录」一起清。
+// 下课时 clearActive 顺手删掉（下课后不会再接回）。
 const sealedKey = (sid: string) => `cl.sealed.${sid}`;
 function sealedHighOf(sid: string): number {
 	const v = Number(storage.get(sealedKey(sid)));

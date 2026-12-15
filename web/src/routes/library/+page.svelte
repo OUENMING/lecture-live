@@ -14,6 +14,7 @@
 	import {
 		dayParts,
 		libraryOf,
+		srvOfWith,
 		searchLibrary,
 		suggestionsFor,
 		type LibGroup,
@@ -83,7 +84,7 @@
 	// 遥测（12-10 owen-60 D）：进页面、搜索、归课。只带计数 / 动作，不带课名、标题、搜的词
 	const tel = pageTracker();
 	onDestroy(() => tel.stop());
-	const groups = $derived<LibGroup[]>(ready ? libraryOf(server!, local!, serverIdOf) : []);
+	const groups = $derived<LibGroup[]>(ready ? libraryOf(server!, local!, srvOfWith(server!, serverIdOf)) : []);
 	const named = $derived(groups.filter((g) => g.course !== ''));
 	const loose = $derived(groups.find((g) => g.course === '') ?? null);
 	const everything = $derived(groups.flatMap((g) => g.items).sort((a, b) => b.at - a.at));

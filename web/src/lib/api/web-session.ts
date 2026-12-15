@@ -1,5 +1,5 @@
 // lib/api/web-session.ts —— 网页会话账本的六个接口（docs/API-web-v0-20261117.md §3）。
-// 对外：startSession / putLines / endSession / getSession / listSessions / getLines / deleteAll。
+// 对外：startSession / putLines / putMarks / endSession / getSession / listSessions / getLines / deleteAll。
 // 一律经 `lib/api/http.request`（唯一网络出口）+ `identity.headers('web')`，不自己 fetch；
 // 失败只抛 `ApiError`，kind 里带「这节课怎么了」（not_found / gone / too_large）由调用方决定退不退。
 // 时间在对外接口上是 epoch 毫秒（与本机 store 一致），在这里转服务端要的 ISO 字符串。
@@ -76,6 +76,8 @@ export interface SessionSummary {
 	course_suggest?: string[];
 	/** 第几讲（course-meta 存的；没有 = 空串或 undefined） */
 	lecture?: string;
+	/** 开课那台浏览器的本机会话号（Worker F2 起；老课 / 老 Worker = 空串或 undefined）—— 换浏览器也能和本机记录对上 */
+	client_sid?: string;
 }
 
 export interface ListResult {
@@ -165,6 +167,23 @@ export async function endSession(
 		base(opts)
 	);
 	return { job_id: res.job_id ?? '', status: res.status ?? 'queued', dedupe: res.dedupe ?? false };
+}
+
+/**
+ * 课上标记（F2）：**全量**覆盖服务端那份（服务端句号）。同一份重放服务端不写（`dedupe`）；
+ * 已下课回 409 session_ended（下课时 endSession 带的才是最终版）。防抖与重试在 live/sync.ts。
+ */
+export async function putMarks(
+	id: string,
+	marks: readonly number[],
+	opts: WebSessionOptions = {}
+): Promise<{ marks: number; dedupe: boolean }> {
+	const clean = [...new Set(marks.filter((x) => Number.isInteger(x) && x > 0))].sort((a, b) => a - b).slice(0, 500);
+	const res = await request<Partial<{ marks: number; dedupe: boolean }>>(`${sessionPath(id)}/marks`, { marks: clean }, {
+		...base(opts),
+		method: 'PUT'
+	});
+	return { marks: res.marks ?? clean.length, dedupe: res.dedupe ?? false };
 }
 
 /** 这节课的状态 / 笔记地址（只读）。 */

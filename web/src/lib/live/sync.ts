@@ -1,5 +1,7 @@
 // lib/live/sync.ts —— 一节课的「本机 → 服务端」同步：开课、按批推句子、下课、断网排队。
-// 对外：attachSync({ store, local_session_id, course, api, clock }) → { state, push, flush, end, stop }。
+// 对外：attachSync({ store, local_session_id, course, api, clock }) → { state, push, flush, marks, flushMarks, end, stop }。
+// 课上标记（F2）也从这里走：和句子共用「服务端会话号从哪来」，但不进句子那条队列（确认 / 重试语义不同）——
+// 改完防抖 3 s 发一次全量，页面隐藏时 flushMarks 立刻补；下课由 endSession 带最终版，之后不再单发。
 // 为什么把开课塞进发送端：推送与「服务端会话号从哪来」是同一件事的两面 —— 没会话号就先开课，
 // 开课失败即发送失败，于是节拍、退避（1 s→2→4…封顶 60 s）、下课补齐全都由 `lib/store/sync.ts`
 // 的 createSyncer 一处管，这里不再自己排定时器（那会多出一套节拍，也会把开课前的 push 折叠掉）。
@@ -37,6 +39,8 @@ export interface SyncApi {
 		info: { ended_at: number; lines_total: number; level?: 'std' | 'none'; marks?: number[] },
 		opts?: WebSessionOptions
 	): Promise<{ job_id: string }>;
+	/** 课上标记全量覆盖（F2）。可缺：老测试替身 / 不需要课上同步时不给，标记照旧只随下课交 */
+	putMarks?(id: string, marks: readonly number[], opts?: WebSessionOptions): Promise<unknown>;
 }
 
 export interface AttachParams {
@@ -57,12 +61,21 @@ export interface AttachedSync {
 	push(): void;
 	/** 不等节拍，现在推一轮（下课 / 关页面前） */
 	flush(): Promise<void>;
+	/** 课上标记变了（整节课的服务端句号，全量）：停 3 s 没再变就发一次；下课后 / 停了忽略 */
+	marks(seqs: readonly number[]): void;
+	/** 不等防抖，现在把待发的标记发出去（页面隐藏时）；没有待发就什么都不做 */
+	flushMarks(): Promise<void>;
 	/** 下课：flush → endSession；可重复调用，只发一次。`note: false` = 只收尾、不排笔记（下课弹窗选了「只要字幕」）。
 	 *  `marks` = 课上标记的服务端句号，随下课一起交给服务端（笔记里的 ❓ 没听懂那一节靠它） */
 	end(opts?: { note?: boolean; marks?: number[] }): Promise<void>;
 	/** 停掉所有定时器（不改服务端状态） */
 	stop(): void;
 }
+
+/** 课上标记防抖：最后一次改动后停这么久才发（连点几下只发一次） */
+export const MARKS_DEBOUNCE_MS = 3_000;
+/** 标记发失败（断网 / 服务器忙）后多久再试一次；其间再改标记会按防抖重排 */
+export const MARKS_RETRY_MS = 30_000;
 
 /** 下课前推不完时的补推间隔（毫秒）；合计最多多等 7 s */
 export const END_RETRY_MS = [1000, 2000, 4000] as const;
@@ -99,6 +112,14 @@ export function attachSync(p: AttachParams): AttachedSync {
 	let stopped = false;
 	let syncher: Syncer | null = null;
 	let ending: Promise<void> | null = null;
+
+	// 课上标记（F2）：待发的全量 / 服务端已确认的那份（JSON，用来去重）/ 防抖定时器 / 正在发的那一轮
+	let marksWant: number[] | null = null;
+	let marksSent = '';
+	let marksTimer: (() => void) | null = null;
+	let marksBusy: Promise<void> | null = null;
+	/** 下课了 / 服务端没这节了 / 已下课：标记不再单发 */
+	let marksDone = false;
 
 	const state = (): SyncView => ({ phase, acked, message, server_id: serverId });
 
@@ -218,11 +239,65 @@ export function attachSync(p: AttachParams): AttachedSync {
 		await attach().flush();
 	};
 
+	const armMarks = (ms: number) => {
+		marksTimer?.();
+		marksTimer = clock.setTimer(ms, () => {
+			marksTimer = null;
+			void flushMarks();
+		});
+	};
+
+	const marks = (seqs: readonly number[]) => {
+		if (marksDone || finished || stopped || ending || !p.api.putMarks) return;
+		marksWant = [...new Set(seqs.filter((x) => Number.isInteger(x) && x > 0))].sort((a, b) => a - b);
+		armMarks(MARKS_DEBOUNCE_MS);
+	};
+
+	/** 一轮发到底：发的途中又改了就接着发新的那份；失败排 MARKS_RETRY_MS 再试，不抛（标记丢了下课还会带最终版） */
+	const flushMarks = (): Promise<void> => {
+		marksTimer?.();
+		marksTimer = null;
+		// 正在发：等这一轮完再看一眼（这一轮收尾那一刻才改的标记，定时器刚被上面取消，不接着看就漏了）
+		if (marksBusy) return marksBusy.then(flushMarks);
+		// ⚠️ 不能在 async 体里的 finally 清 marksBusy：一轮没 await 就结束时（同一份不用发），finally 先于赋值跑完，
+		//    marksBusy 会永远停在一个已完成的 promise 上，之后的标记再也发不出去。在外面按身份清。
+		const run: Promise<void> = (async () => {
+			while (marksWant && !marksDone && !finished && !stopped && p.api.putMarks) {
+				const want = marksWant;
+				const key = JSON.stringify(want);
+				if (key === marksSent) {
+					marksWant = null;
+					break;
+				}
+				try {
+					await p.api.putMarks(await ensureStarted(), want);
+					marksSent = key;
+					if (marksWant === want) marksWant = null;
+				} catch (e) {
+					// 已下课 / 删了：下课那份是最终版，这里不再发；别的（断网、没开成课）过一会儿再试
+					if (kindOf(e) === 'gone' || reasonOf(e) === 'session_ended') {
+						marksDone = true;
+						marksWant = null;
+					} else armMarks(MARKS_RETRY_MS);
+					return;
+				}
+			}
+		})().finally(() => {
+			if (marksBusy === run) marksBusy = null;
+		});
+		marksBusy = run;
+		return run;
+	};
+
 	/** 本机还有没推上去的句子吗（读不了就当没有：别卡住下课） */
 	const hasPending = async () => (await p.store.pending(p.local_session_id).catch(() => [])).length > 0;
 
 	const end = (opts: { note?: boolean; marks?: number[] } = {}) => {
 		const note = opts.note !== false;
+		// 标记随下课一起交（最终版）：还没发的防抖不用再发
+		marksDone = true;
+		marksTimer?.();
+		marksTimer = null;
 		ending ??= (async () => {
 			await flush();
 			// flush 失败不抛（失败只排退避），这里看本机还剩没推上去的就再试几次：1 s / 2 s / 4 s，最多多等 7 s。
@@ -259,13 +334,15 @@ export function attachSync(p: AttachParams): AttachedSync {
 	const stop = () => {
 		stopped = true;
 		syncher?.stop();
+		marksTimer?.();
+		marksTimer = null;
 	};
 
 	// 开课一挂上就去开（不等人攒够 10 句）：`started_at` 才是真开课时刻；失败也一样不挡上课，
 	// 下一次 push / 退避重试会再来（`.catch` 健在这里，免得上层吞不掉的未处理拒绝）
 	if (!serverId) void ensureStarted().catch(() => {});
 
-	return { state, push, flush, end, stop };
+	return { state, push, flush, marks, flushMarks, end, stop };
 }
 
 /** 本机行 → 线上形状（服务端要 `t`；只推定稿句） */

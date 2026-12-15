@@ -227,6 +227,7 @@
 			// 页内句号 ↔ 整节序号的换算规则在 lib/class/marks.ts
 			const sid = live.session_id;
 			saveMarks(sid, mergeMarks(marksOf(sid), live.seq_base, rowOnScreen, marks.map((m) => m.id)));
+			live.marksChanged();
 		}
 	}
 	function markLatest() {

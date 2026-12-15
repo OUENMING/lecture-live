@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { ApiError } from '../../src/lib/api/http.ts';
-import { attachSync } from '../../src/lib/live/sync.ts';
+import { attachSync, MARKS_DEBOUNCE_MS, MARKS_RETRY_MS } from '../../src/lib/live/sync.ts';
 import type { SyncApi } from '../../src/lib/live/sync.ts';
 import { memoryStore } from '../../src/lib/store/memory.ts';
 import type { Line } from '../../src/lib/store/index.ts';
@@ -479,4 +479,118 @@ test('下课前推不完：1 s / 2 s / 4 s 再补推，推上了才报下课；�
 		assert.equal(ends.length, 1);
 		sync.stop();
 	}
+});
+
+// ---- 课上标记（F2）：防抖 3 s 发全量、隐藏立刻发、失败过一会儿重试、下课后不再单发 ----
+function marksApi(modes: ('ok' | 'offline' | 'ended')[] = []) {
+	const base = fakeApi();
+	const sent: { at: number; id: string; marks: number[] }[] = [];
+	let i = 0;
+	let now = () => 0;
+	const api: SyncApi = {
+		...base.api,
+		async putMarks(id, marks) {
+			sent.push({ at: now(), id, marks: [...marks] });
+			const mode = modes[i++] ?? 'ok';
+			if (mode === 'offline') throw netErr();
+			if (mode === 'ended') throw apiErr('server', 'session_ended', 409);
+			return { marks: marks.length, dedupe: false };
+		}
+	};
+	return { api, sent, ends: base.ends, setNow: (f: () => number) => (now = f) };
+}
+
+test('标记防抖：连点几下只在最后一次后 3 s 发一次全量（去重升序）；同一份不重发', async () => {
+	const store = memoryStore({ now: () => 0 });
+	const clk = fakeClock();
+	const m = marksApi();
+	m.setNow(clk.now);
+	const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api: m.api, clock: clk.clock });
+	await settle();
+	const t0 = clk.now();
+	sync.marks([5]);
+	await clk.advance(1000);
+	sync.marks([9, 5, 5]);
+	await clk.advance(MARKS_DEBOUNCE_MS - 1);
+	assert.equal(m.sent.length, 0, '还在防抖');
+	await clk.advance(1);
+	assert.deepEqual(m.sent, [{ at: t0 + 1000 + MARKS_DEBOUNCE_MS, id: SRV, marks: [5, 9] }]);
+	sync.marks([9, 5]);
+	await clk.advance(MARKS_DEBOUNCE_MS);
+	assert.equal(m.sent.length, 1, '和服务端已确认的一样：不发');
+	sync.marks([5]);
+	await clk.advance(MARKS_DEBOUNCE_MS);
+	assert.deepEqual(m.sent.at(-1)?.marks, [5], '取消一条：全量覆盖');
+	sync.stop();
+});
+
+test('页面隐藏 flushMarks：不等防抖立刻发；没有待发就不发', async () => {
+	const store = memoryStore({ now: () => 0 });
+	const clk = fakeClock();
+	const m = marksApi();
+	const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api: m.api, clock: clk.clock });
+	await settle();
+	await sync.flushMarks();
+	assert.equal(m.sent.length, 0);
+	sync.marks([3]);
+	await sync.flushMarks();
+	assert.deepEqual(m.sent.map((x) => x.marks), [[3]]);
+	await clk.advance(MARKS_DEBOUNCE_MS * 2);
+	assert.equal(m.sent.length, 1, '防抖定时器已被 flush 取消，不再补发');
+	sync.stop();
+});
+
+test('标记发失败：30 s 后重试；开课还没成也先排着，开成后发', async () => {
+	const store = memoryStore({ now: () => 0 });
+	const clk = fakeClock();
+	const m = marksApi(['offline']);
+	const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api: m.api, clock: clk.clock });
+	await settle();
+	sync.marks([4]);
+	await clk.advance(MARKS_DEBOUNCE_MS);
+	assert.equal(m.sent.length, 1);
+	await clk.advance(MARKS_RETRY_MS - 1);
+	assert.equal(m.sent.length, 1, '没到重试点');
+	await clk.advance(1);
+	assert.deepEqual(m.sent.map((x) => x.marks), [[4], [4]]);
+	sync.stop();
+});
+
+test('标记遇 409 session_ended：不再单发；下课后 marks() 也不再排（endSession 带最终版）', async () => {
+	const store = memoryStore({ now: () => 0 });
+	await store.append(line(1));
+	const clk = fakeClock();
+	const m = marksApi(['ended']);
+	const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api: m.api, clock: clk.clock });
+	await settle();
+	sync.marks([2]);
+	await clk.advance(MARKS_DEBOUNCE_MS);
+	sync.marks([2, 3]);
+	await clk.advance(MARKS_RETRY_MS);
+	assert.equal(m.sent.length, 1, '已下课：不重试、不再发');
+
+	const clk2 = fakeClock();
+	const m2 = marksApi();
+	const sync2 = attachSync({ store, local_session_id: LOCAL, course: 'X', api: m2.api, clock: clk2.clock });
+	await settle();
+	sync2.marks([7]);
+	await sync2.end({ marks: [7, 8] });
+	await clk2.advance(MARKS_RETRY_MS);
+	sync2.marks([9]);
+	await clk2.advance(MARKS_RETRY_MS);
+	assert.equal(m2.sent.length, 0, '下课取消防抖：标记只随 endSession 交');
+	assert.deepEqual(m2.ends[0]?.marks, [7, 8]);
+	sync.stop();
+	sync2.stop();
+});
+
+test('api 没给 putMarks（老替身）：marks / flushMarks 什么都不做也不抛', async () => {
+	const store = memoryStore({ now: () => 0 });
+	const clk = fakeClock();
+	const { api } = fakeApi();
+	const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api, clock: clk.clock });
+	sync.marks([1]);
+	await sync.flushMarks();
+	await clk.advance(MARKS_RETRY_MS);
+	sync.stop();
 });

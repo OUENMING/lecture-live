@@ -68,6 +68,8 @@ export interface LiveHandle {
 	 * 去重（不分大小写），总数到 CONTEXT_TERMS_MAX 为止；返回实际新加了几个。
 	 */
 	addTerms(list: readonly string[]): number;
+	/** 课上标记改了（本机已存进 `env.saveMarks`）：防抖约 3 s 后把整份发给服务端；页面隐藏时立刻补发（F2） */
+	marksChanged(): void;
 	/** 页面上的单次事件进本节课遥测（小窗开没开成之类；2026-12-02 加：12-01 小窗失败只有未捕获异常可查） */
 	track(type: string, data?: Record<string, unknown>): void;
 }
@@ -164,6 +166,11 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 	} catch {
 		store = null; // 存不了也照常上课；界面按 store=null 提示「关掉就没了」
 	}
+	// 课上标记（F2）：页面一隐藏（切走 / 关页 / 锁屏）就把防抖里没发的标记补发，不等 3 s
+	const onHidden = () => {
+		if (document.visibilityState === 'hidden') void syncer?.flushMarks();
+	};
+	if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onHidden);
 
 	// 术语：个人（本机）+ 同课共享池里个人没有的词，进 Soniox context（提高识别率）和翻译提示词的 user 段。
 	// 课名只进 Soniox 的 general，不进翻译 system（桌面的 domain 会改 system 提示词，服务端白名单只认三版原文）。
@@ -300,6 +307,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 				// 不等：录音最后一段 / 遥测尾批在后台收（≤4 s），下课跳课后页不被它拖住
 				void tele;
 			} finally {
+				if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onHidden);
 				// 每一件各自兜：一个抛了不能让其余留在原地
 				disposeQuiet({ dispose: () => stopBeat(true) });
 				disposeQuiet(core);
@@ -347,6 +355,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 			ct.track('terms_add_live', { n, total: terms.length });
 			return n;
 		},
+		marksChanged: () => syncer?.marks(marksSafe(session_id)),
 		track: (type, data) => ct.track(type, data ?? {}),
 		end
 	};

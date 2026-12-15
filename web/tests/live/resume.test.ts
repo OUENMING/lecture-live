@@ -135,3 +135,14 @@ test('接回续号：只增不减、坏值当没记、库比记录大时取库�
 	noteSealed(SID2, Number.NaN);
 	assert.equal(resumeSeqBase(SID2, []), 0);
 });
+
+test('clearActive 顺手删这节的封口最大号（下课后不会再接回）；别的会话的不动', () => {
+	const { raw } = mem();
+	noteSealed(SID, 7);
+	noteSealed(SID2, 3);
+	writeActive({ session_id: SID2, course: 'A', beat: 1 });
+	clearActive(SID);
+	assert.equal(raw.has(`cl.sealed.${SID}`), false);
+	assert.equal(resumeSeqBase(SID2, []), 3);
+	assert.equal(readActive()?.session_id, SID2, '别人的「正在上的课」照旧只清自己的');
+});

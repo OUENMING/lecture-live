@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { libraryOf, resolveSession } from '../../src/lib/library/library.ts';
+import { libraryOf, resolveSession, srvOfWith } from '../../src/lib/library/library.ts';
 
 const srv = (id: string, course: string, day: number, lines = 10, title?: string) => ({
 	session_id: id,
@@ -161,4 +161,20 @@ test('服务器占位课名「未命名」当没起名：进还没归课那组�
 			['L1', '', []]
 		]
 	);
+});
+
+test('srvOfWith：服务器列表带的 client_sid 优先，对不上再退本机 cl.srv；空串不算', () => {
+	const server = [
+		{ ...srv('S7', 'A', 3), client_sid: 'L7' },
+		{ ...srv('S8', 'A', 4), client_sid: '' },
+		{ ...srv('S9', 'A', 5), client_sid: 'L1' }
+	];
+	const f = srvOfWith(server, srvOf);
+	assert.equal(f('L7'), 'S7', '本机映射没有（换了浏览器 / 清过）也认得出');
+	assert.equal(f('L1'), 'S9', '两边不一致时以服务器为准');
+	assert.equal(f('L2'), null);
+	assert.equal(f(''), null, '空 client_sid 不当会话号');
+	// 并进笔记库：同一节只出一次
+	const g = libraryOf(server, [loc('L7', 'A', 3)], f);
+	assert.equal(g.flatMap((x) => x.items).filter((it) => it.server === 'S7').length, 1);
 });

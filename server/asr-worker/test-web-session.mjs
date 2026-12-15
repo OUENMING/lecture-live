@@ -11,12 +11,14 @@
 //   5. 缺通行码 401；非 web 客户端 / 来源不对 403；桌面原有路由行为不变
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import worker from "./src/handler.js";
 import { PassCore } from "./src/passes-core.js";
 import { QuotaCore } from "./src/quota-core.js";
 import { WebSessions } from "./src/web-session.js";
 import {
   MAX_LINES_PER_BATCH, SessionLedger, checkLines, codeHashHex, newSession, normalizeCourse,
+  marksUpdate, clientSidOf, LOCAL_SID_RE,
 } from "./src/web-session-core.js";
 
 const ORIGIN = "https://web.example.test";
@@ -345,6 +347,76 @@ test("S7b end 带标记：记进账本（去重升序、只留正整数）；不
   const c = await open();
   assert.equal((await end(c, { lines_total: 2 })).status, 202);
   assert.deepEqual((await state(c)).marks, [], "老网页不带 marks：空数组");
+});
+
+test("S7c 课上标记 PUT …/marks：全量覆盖、同一份回 dedupe（core 判 changed=false 时 DO 不写）、只收 live；下课后 409 不改 /end 那份", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const sid = (await (await h.send(h.web("/v1/web/session", { code, body: { course: "X" } }))).json()).session_id;
+  const put = (marks, c = code, id = sid) => h.send(h.web(`/v1/web/session/${id}/marks`, { code: c, method: "PUT", body: { marks } }));
+  const state = async () => (await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "GET" }))).json();
+  let r = await put([9, 3, 3, 0, 2.5]);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { session_id: sid, marks: 2, dedupe: false });
+  assert.deepEqual((await state()).marks, [3, 9]);
+  r = await put([3, 9]);
+  assert.equal((await r.json()).dedupe, true, "同一份重放：dedupe");
+  r = await put([3]);
+  assert.deepEqual((await state()).marks, [3], "全量覆盖：取消的那条没了");
+  r = await put([]);
+  assert.deepEqual((await state()).marks, [], "全取消 = 空数组");
+
+  assert.equal((await put("3")).status, 400, "不是数组");
+  assert.equal((await put(null)).status, 400, "全量接口：不带 marks 不当清空");
+  assert.equal((await h.send(h.web(`/v1/web/session/${sid}/marks`, { code, method: "POST", body: { marks: [1] } }))).status, 404, "只认 PUT");
+
+  const other = await h.addCode("bob");
+  assert.equal((await put([1], other)).status, 404, "别的码改不了这节");
+  assert.equal((await put([1], code, "s_000000000000")).status, 404);
+
+  await put([5, 7]);
+  assert.equal((await h.send(h.web(`/v1/web/session/${sid}/end`, { code, body: { lines_total: 9, marks: [5, 7, 8] } }))).status, 202);
+  r = await put([1]);
+  assert.equal(r.status, 409);
+  assert.equal((await r.json()).error, "session_ended");
+  assert.deepEqual((await state()).marks, [5, 7, 8], "下课那份是最终版，迟到的防抖请求改不动");
+});
+
+test("S7d 纯逻辑 marksUpdate / clientSidOf；服务端本机会话号正则与网页那条逐字相同", () => {
+  const live = { state: "live", marks: [2] };
+  assert.deepEqual(marksUpdate(live, [2]), { meta: live, changed: false, marks: [2] });
+  assert.deepEqual(marksUpdate(live, [4, 2]).meta.marks, [2, 4]);
+  assert.deepEqual(marksUpdate({ state: "live" }, []), { meta: { state: "live" }, changed: false, marks: [] }, "没记过 + 空 = 不写");
+  assert.equal(marksUpdate({ state: "ended" }, [1]).error, "session_ended");
+  assert.equal(marksUpdate({ state: "deleted" }, [1]).error, "session_deleted");
+  assert.equal(marksUpdate(live, undefined).error, "bad_body");
+
+  assert.equal(clientSidOf("web-20261215-093000-a1b2c3"), "web-20261215-093000-a1b2c3");
+  for (const bad of ["", null, undefined, "11111111-2222-3333-4444-555555555555", "web-20261215-093000-A1B2C3", "web-20261215-093000-a1b2c3x", " web-20261215-093000-a1b2c3"]) {
+    assert.equal(clientSidOf(bad), "", String(bad));
+  }
+  const src = readFileSync(new URL("../../web/src/lib/store/session-id.ts", import.meta.url), "utf8");
+  const m = src.match(/const LOCAL_SID = (\/.+\/);/);
+  assert.ok(m, "网页那条正则还在 session-id.ts（挪了就改这里）");
+  assert.equal(m[1], String(LOCAL_SID_RE), "两边本机会话号正则不一致：改一边要同步另一边");
+});
+
+test("S7e 开课记 client_sid：幂等键是本机会话号才记；单节 / 列表都回；老课为空串", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const open = async (idem) => (await (await h.send(h.web("/v1/web/session", { code, body: { course: "X" }, idem }))).json()).session_id;
+  const get = async (sid) => (await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "GET" }))).json();
+  const local = "web-20261215-093000-a1b2c3";
+  const a = await open(local);
+  const b = await open("11111111-2222-3333-4444-555555555555");
+  const c = await open(undefined);
+  assert.equal((await get(a)).client_sid, local);
+  assert.equal((await get(b)).client_sid, "", "UUID 形状的老幂等键不记");
+  assert.equal((await get(c)).client_sid, "");
+  assert.equal(await open(local), a, "幂等重放回同一节");
+  const list = (await (await h.send(h.web("/v1/web/sessions", { code, method: "GET" }))).json()).sessions;
+  const by = Object.fromEntries(list.map((s) => [s.session_id, s.client_sid]));
+  assert.deepEqual(by, { [a]: local, [b]: "", [c]: "" });
 });
 
 test("S8 列表：只列自己那枚码的会话；跨码隔离（A 读不到 B -> 404）；分页 next_before", async () => {

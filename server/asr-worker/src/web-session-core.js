@@ -1,6 +1,6 @@
 // 网页版会话账本的**纯逻辑**：不 import cloudflare:*、不碰 R2 / storage，Node 直接测得动。
 // 对外：codeHashHex() / normalizeCourse() / checkLines() / newSession() / newId() / SessionLedger / endDecision()
-//      / renameCourse()（课后改课名，W18）。
+//      / renameCourse()（课后改课名，W18）/ marksUpdate()、clientSidOf()（F2：课上同步标记、本机会话号）。
 // 判据全在这里（幂等、confirmed_seq、seq_too_far、批大小、状态机），DO 壳（web-session.js）只负责
 // 「读账本 → 调这里 → 写回 + 写 R2」，改规则只改这一处。契约：docs/API-web-v0-20261117.md §3.1–3.5、§5。
 // ⚠️ 两处偏离契约，**待 Owen 确认**：① `course` 放宽成 trim 后 1–80 字（网页让用户随手写课名）；
@@ -151,6 +151,28 @@ export function normalizeMarks(raw) {
   const ok = [...new Set(raw.filter((x) => Number.isInteger(x) && x >= 1 && x <= 1e6))].sort((a, b) => a - b);
   return { marks: ok.slice(0, MAX_MARKS) };
 }
+
+// 课上同步标记（F2，2026-12-15）：PUT /v1/web/session/:id/marks 每次带**全量**，整份覆盖 —— 网页防抖约 3 s 发一次、
+// 页面隐藏补一次，重放同一份不写 storage（幂等）。只收 live 的课：下课时 /end 带的那份是最终版，
+// 下课后才到的迟到请求回 session_ended，不许改它（runner 出笔记读的就是账本这份）。
+// 返回 {error} 或 {meta, changed, marks}；不做 I/O。
+export function marksUpdate(meta, raw) {
+  if (meta.state === "deleted") return { error: "session_deleted" };
+  if (meta.state !== "live") return { error: "session_ended" };
+  if (raw === undefined || raw === null) return { error: "bad_body" };   // 全量接口：不带 = 请求坏了，不当「清空」
+  const mk = normalizeMarks(raw);
+  if (mk.error) return mk;
+  const prev = Array.isArray(meta.marks) ? meta.marks : [];
+  const same = prev.length === mk.marks.length && prev.every((x, i) => x === mk.marks[i]);
+  return { meta: same ? meta : { ...meta, marks: mk.marks }, changed: !same, marks: mk.marks };
+}
+
+// 本机会话号（网页开课时造：`web-YYYYMMDD-HHMMSS-xxxxxx`）。开课的 Idempotency-Key 就是它，
+// #open 把它当 `client_sid` 记进账本（F2），列表 / 单节读回去 —— 换浏览器、清了本机映射也能把两边对上。
+// ⚠️ 与 web/src/lib/store/session-id.ts 的 LOCAL_SID 是同一条，test-web-session 逐字比对着；
+//    形状不对（老网页的 UUID 键、别的客户端）一律不记，不拿随便什么串当会话号。
+export const LOCAL_SID_RE = /^web-\d{8}-\d{6}-[0-9a-f]{6}$/;
+export const clientSidOf = (idem) => (LOCAL_SID_RE.test(String(idem ?? "")) ? String(idem) : "");
 
 // 任务状态同步（W22，契约 CONTRACT-runner-20261120.md §2）：全局 RunnerHub 在 complete / 变 failed 时
 // 回写每码账本。只改列出的这几个字段，别的一个都不动（queued_at / lines_total 不许被覆盖）；

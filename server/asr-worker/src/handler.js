@@ -1543,6 +1543,7 @@ async function route(request, env, ctx, ev, path, t0) {
 const WEB_ONE = /^\/v1\/web\/session\/(s_[0-9a-f]{12})$/;
 const WEB_LINES = /^\/v1\/web\/session\/(s_[0-9a-f]{12})\/lines$/;
 const WEB_END = /^\/v1\/web\/session\/(s_[0-9a-f]{12})\/end$/;
+const WEB_MARKS = /^\/v1\/web\/session\/(s_[0-9a-f]{12})\/marks$/;   // F2：课上标记全量覆盖
 const WEB_SIG = /^\/v1\/web\/session\/(s_[0-9a-f]{12})\/sig$/;
 const WEB_CMETA = /^\/v1\/web\/session\/(s_[0-9a-f]{12})\/course-meta$/;
 const WEB_GONE_MS = 12 * 3600000;   // tombstone 可读窗口（契约 §3.4）
@@ -1584,6 +1585,8 @@ function matchSessionPath(method, path) {
   }
   m = path.match(WEB_END);
   if (m) return method === "POST" ? { kind: "end", id: m[1] } : null;
+  m = path.match(WEB_MARKS);
+  if (m) return method === "PUT" ? { kind: "marks", id: m[1] } : null;
   m = path.match(WEB_SIG);
   if (m) return method === "PUT" ? { kind: "sig", id: m[1] } : null;
   m = path.match(WEB_CMETA);
@@ -1748,6 +1751,13 @@ async function webRoute(request, env, ctx, ev, path) {
     if (jb.status === "skipped") ctx?.waitUntil?.(hubSend(env, "/unregister", { hash, session_id: hit.id }));
     const { fallback: _fb, ...pub } = jb;
     return json(dr.status, pub);
+  }
+
+  // F2：课上标记（全量、幂等）。体积由 readWebBody 封顶；元素规则在 core.normalizeMarks（≤ 500 条）。
+  if (hit.kind === "marks") {
+    const body = await readWebBody(request);
+    if (body.error) return json(413, { error: body.error });
+    return relay(await call("/marks", { session_id: hit.id, marks: body.json?.marks }));
   }
 
   if (hit.kind === "state") {

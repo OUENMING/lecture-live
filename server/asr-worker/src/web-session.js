@@ -4,6 +4,7 @@
 //   POST /open   {hash, course, started_at, tz, install, idem}
 //   PUT  /lines  {session_id, lines}                         -> 只写 final（draft 留在浏览器）
 //   POST /end    {session_id, ended_at, lines_total, level}   -> 只入队（status=queued），不跑笔记
+//   POST /marks  {session_id, marks}                          -> 课上标记全量覆盖（F2；只收 live，同一份不写）
 //   POST /rename {session_id, course}                         -> 课后改课名（W18），账本只改 course 一个字段
 //   GET  /state?session_id=…   /  GET /list?limit=&before=
 //   GET  /recap                                                     -> 同课会话列表（findRecap 用）
@@ -18,7 +19,7 @@
 // 规则全在 web-session-core.js（幂等 / confirmed_seq / seq_too_far / 批大小 / 状态机），这里只做 I/O。
 // ⚠️ 30 天生命周期配在桶上（`wrangler r2 bucket lifecycle add …`），代码里不删 —— 未部署。
 import {
-  SessionLedger, endDecision, jobUpdate, newSession, newId, normalizeMarks, renameCourse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, looseCourseKey,
+  SessionLedger, endDecision, jobUpdate, newSession, newId, normalizeMarks, marksUpdate, clientSidOf, renameCourse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, looseCourseKey,
   checkSig, checkCourseMeta, courseNegKey, SIG_LIST_LIMIT, NEG_MAX_PER_SESSION,
 } from "./web-session-core.js";
 
@@ -73,6 +74,7 @@ export class WebSessions extends DurableObjectBase {
       case "/open": return this.#open(body);
       case "/lines": return this.#lines(body);
       case "/end": return this.#end(body);
+      case "/marks": return this.#marks(body);
       case "/rename": return this.#rename(body);
       case "/state": return this.#state(url.searchParams.get("session_id"));
       case "/list": return this.#list(url.searchParams);
@@ -99,6 +101,9 @@ export class WebSessions extends DurableObjectBase {
     }
     const session_id = newId("s_");
     const meta = { ...newSession({ session_id, course, now: started_at || new Date().toISOString(), tz, install }), hash: String(hash || "") };
+    // F2：幂等键是本机会话号时记进账本（形状不对就不记）；只在新建时写，之后不改
+    const client_sid = clientSidOf(idem);
+    if (client_sid) meta.client_sid = client_sid;
     await this.storage.put(`meta:${session_id}`, meta);
     if (idem) await this.storage.put(`idem:${idem}`, { sid: session_id, at: Date.now() });
     return json({ session_id, created_at: meta.created_at }, 201);
@@ -185,6 +190,16 @@ export class WebSessions extends DurableObjectBase {
     }, 202);
   }
 
+  // 课上标记（F2）：规则全在 core.marksUpdate；不存在 / 已删同 GET 的判据。同一份不写 storage。
+  async #marks({ session_id, marks }) {
+    const meta = await this.storage.get(`meta:${session_id}`);
+    if (!meta) return this.#gone();
+    const r = marksUpdate(meta, marks);
+    if (r.error) return json({ error: r.error }, r.error === "session_deleted" ? 410 : r.error === "session_ended" ? 409 : 400);
+    if (r.changed) await this.storage.put(`meta:${session_id}`, r.meta);
+    return json({ session_id, marks: r.marks.length, dedupe: !r.changed });
+  }
+
   // 改名：不存在 / 不属于这枚码 → 404；已删 → 410（同 GET 的 #gone）；body 不合法 → 400。
   // 幂等：同名再改回 200（写回同一份 meta 也只会发生一次实质变化）。
   async #rename({ session_id, course }) {
@@ -211,6 +226,7 @@ export class WebSessions extends DurableObjectBase {
       note: job ? { job_id: job.job_id, state: job.status, attempt: job.attempts || 0 } : null,
       note_skipped: !job && !!meta.note_skipped,
       marks: Array.isArray(meta.marks) ? meta.marks : [],
+      client_sid: meta.client_sid || "",
     });
   }
 
@@ -258,6 +274,7 @@ export class WebSessions extends DurableObjectBase {
         note: job ? { job_id: job.job_id, state: job.status } : null,
         course_suggest: Array.isArray(cm.course_suggest) ? cm.course_suggest : [],
         lecture: typeof cm.lecture === "string" ? cm.lecture : "",
+        client_sid: m.client_sid || "",   // F2：开课那台浏览器的本机会话号；老课 / 别的客户端开的 = ""
       });
     }
     const more = from + limit < metas.length;

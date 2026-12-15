@@ -1,0 +1,750 @@
+[
+ {
+  "arm": "A_default",
+  "id": "tx1",
+  "want": "text",
+  "grounded": true,
+  "ms": 10652,
+  "usage": {
+   "prompt_tokens": 4596,
+   "completion_tokens": 688,
+   "total_tokens": 5284,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 234
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Note",
+   "Note",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"note-oneliner\",\"note-definition\",\"note-example\",\"note-missing\"]}}\n{\"op\":\"add\",\"path\":\"/elements/note-oneliner\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"一句话解释：机会成本就是你为了做这件事而放弃的、价值最高的那个替代选择。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Opportunity cost is the value of the next best alternative you give up.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-definition\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"讲义原文定义：机会成本是“你放弃的次优选择的价值”（the value of the next best alternative you give up）。注意关键词是“次优”——不是所有放弃的东西，而是其中最有价值的那一个。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Opportunity cost is the value of the next best alternative you give up.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-example\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"讲义中的例子：如果你把晚上用来学习，那么机会成本就是那份你本可以去上的班（the shift you could have worked）。\",\"refs\":[{\"s\":\"s2\",\"quote\":\"If you spend the evening studying, the opportunity cost is the shift you could have worked.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-missing\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"说明：这段摘录只给出了机会成本的概念与一个文字例子，没有给出任何具体数值（如工资、价格、数量），因此这里不绘制供需图或计算类图表。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Opportunity cost is the value of the next best alternative you give up.\"},{\"s\":\"s2\",\"quote\":\"If you spend the evening studying, the opportunity cost is the shift you could have worked.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "sd1",
+  "want": "supply_demand",
+  "grounded": true,
+  "ms": 10863,
+  "usage": {
+   "prompt_tokens": 4618,
+   "completion_tokens": 830,
+   "total_tokens": 5448,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 420
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "SupplyDemand",
+   "Table",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title\",\"chart\",\"table\",\"note-eq\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"咖啡市场：需求与供给\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Let's write down the market for coffee.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/chart\",\"value\":{\"type\":\"SupplyDemand\",\"props\":{\"title\":\"咖啡市场：均衡点\",\"demand\":{\"a\":100,\"b\":2},\"supply\":{\"c\":20,\"d\":2},\"refs\":[{\"s\":\"s2\",\"quote\":\"Demand is Qd equals 100 minus 2P.\"},{\"s\":\"s3\",\"quote\":\"Supply is Qs equals 20 plus 2P.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"曲线\",\"方程\",\"截距\",\"斜率\"],\"rows\":[[\"需求\",\"Qd = 100 − 2P\",100,-2],[\"供给\",\"Qs = 20 + 2P\",20,2]],\"refs\":[{\"s\":\"s2\",\"quote\":\"Demand is Qd equals 100 minus 2P.\"},{\"s\":\"s3\",\"quote\":\"Supply is Qs equals 20 plus 2P.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-eq\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"均衡点就是需求曲线与供给曲线相交之处，图中已标出；均衡价格与数量由图表自动计算。\",\"refs\":[{\"s\":\"s4\",\"quote\":\"Where these two cross is the equilibrium.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "el1",
+  "want": "elasticity_calc",
+  "grounded": true,
+  "ms": 12133,
+  "usage": {
+   "prompt_tokens": 4609,
+   "completion_tokens": 900,
+   "total_tokens": 5509,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 437
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "ElasticityCalc",
+   "Table",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title-note\",\"elasticity-calc\",\"data-table\",\"supply-note\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"需求价格弹性：用中点法计算。拖动下面的滑块，自己改价格和数量，看看弹性怎么变。\",\"refs\":[{\"s\":\"s3\",\"quote\":\"We use the midpoint method to get the elasticity.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/elasticity-calc\",\"value\":{\"type\":\"ElasticityCalc\",\"props\":{\"p1\":10,\"p2\":12,\"q1\":50,\"q2\":40,\"refs\":[{\"s\":\"s1\",\"quote\":\"the price of tea rises from 10 euro to 12 euro\"},{\"s\":\"s2\",\"quote\":\"Quantity demanded falls from 50 to 40 boxes\"},{\"s\":\"s3\",\"quote\":\"We use the midpoint method to get the elasticity.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/data-table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"价格（欧元/箱）\",\"需求量（箱）\"],\"rows\":[[10,50],[12,40]],\"refs\":[{\"s\":\"s1\",\"quote\":\"the price of tea rises from 10 euro to 12 euro\"},{\"s\":\"s2\",\"quote\":\"Quantity demanded falls from 50 to 40 boxes\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/supply-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"这段材料只给出了需求方面的价格与数量，没有给出供给曲线的数字，所以这里不画供求均衡图；上面的弹性计算器可以自由调整这四个数。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Suppose the price of tea rises from 10 euro to 12 euro.\"},{\"s\":\"s2\",\"quote\":\"Quantity demanded falls from 50 to 40 boxes.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "di1",
+  "want": "distribution",
+  "grounded": true,
+  "ms": 12984,
+  "usage": {
+   "prompt_tokens": 4616,
+   "completion_tokens": 917,
+   "total_tokens": 5533,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 458
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Normal",
+   "Note",
+   "Table"
+  ],
+  "invented": [
+   "Note:1.5",
+   "Table:1.5"
+  ],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"heading\",\"normal-chart\",\"note-proportion\",\"table-z\"]}}\n{\"op\":\"add\",\"path\":\"/elements/heading\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"去年考试成绩的分布：均值 65，标准差 10。图中阴影部分为 80 分及以上的区域。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"The exam scores last year were roughly normally distributed.\"},{\"s\":\"s2\",\"quote\":\"The mean was 65 and the standard deviation was 10.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/normal-chart\",\"value\":{\"type\":\"Normal\",\"props\":{\"mean\":65,\"sd\":10,\"mark\":80,\"refs\":[{\"s\":\"s2\",\"quote\":\"The mean was 65 and the standard deviation was 10.\"},{\"s\":\"s3\",\"quote\":\"So a score of 80 is one and a half standard deviations above the mean.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-proportion\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"80 分位于均值之上 1.5 个标准差处，阴影面积就是 80 分以上考生所占的比例。但这段材料没有给出参加考试的总人数，因此无法算出 80 分以上具体有多少人——只能给出比例，不能给出人数。\",\"refs\":[{\"s\":\"s3\",\"quote\":\"So a score of 80 is one and a half standard deviations above the mean.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/table-z\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"分数\",\"高于均值的标准差个数\"],\"rows\":[[80,1.5]],\"refs\":[{\"s\":\"s2\",\"quote\":\"The mean was 65 and the standard deviation was 10.\"},{\"s\":\"s3\",\"quote\":\"So a score of 80 is one and a half standard deviations above the mean.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "di2",
+  "want": "distribution",
+  "grounded": true,
+  "ms": 6763,
+  "usage": {
+   "prompt_tokens": 4601,
+   "completion_tokens": 435,
+   "total_tokens": 5036,
+   "prompt_tokens_details": {
+    "cached_tokens": 4352
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 160
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Binomial"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"intro-note\",\"binom-chart\"]}}\n{\"op\":\"add\",\"path\":\"/elements/intro-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"抛一枚公平硬币 20 次，每次出现正面的概率为 0.5，正面朝上的次数服从二项分布。下图给出正面次数的概率分布。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Imagine flipping a fair coin 20 times.\"},{\"s\":\"s2\",\"quote\":\"Each flip has a probability of 0.5 of heads.\"},{\"s\":\"s3\",\"quote\":\"The number of heads follows a binomial distribution.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/binom-chart\",\"value\":{\"type\":\"Binomial\",\"props\":{\"n\":20,\"p\":0.5,\"refs\":[{\"s\":\"s1\",\"quote\":\"Imagine flipping a fair coin 20 times.\"},{\"s\":\"s2\",\"quote\":\"Each flip has a probability of 0.5 of heads.\"},{\"s\":\"s3\",\"quote\":\"The number of heads follows a binomial distribution.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "tb1",
+  "want": "table",
+  "grounded": true,
+  "ms": 9209,
+  "usage": {
+   "prompt_tokens": 4619,
+   "completion_tokens": 806,
+   "total_tokens": 5425,
+   "prompt_tokens_details": {
+    "cached_tokens": 4352
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 430
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Table",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title\",\"firm-table\",\"note-missing\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"三家公司并排对比：成本与收入\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Let's compare three firms.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/firm-table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"公司\",\"成本\",\"收入\"],\"rows\":[[\"Firm A\",10,15],[\"Firm B\",20,18],[\"Firm C\",5,9]],\"refs\":[{\"s\":\"s2\",\"quote\":\"Firm A has costs of 10 and revenue of 15.\"},{\"s\":\"s3\",\"quote\":\"Firm B has costs of 20 and revenue of 18.\"},{\"s\":\"s4\",\"quote\":\"Firm C has costs of 5 and revenue of 9.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-missing\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"摘录只给出了三家公司的成本与收入，没有给出利润、产量或价格，因此这里不计算利润，也不绘制供求图。\",\"refs\":[{\"s\":\"s2\",\"quote\":\"Firm A has costs of 10 and revenue of 15.\"},{\"s\":\"s3\",\"quote\":\"Firm B has costs of 20 and revenue of 18.\"},{\"s\":\"s4\",\"quote\":\"Firm C has costs of 5 and revenue of 9.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "sd2",
+  "want": "supply_demand",
+  "grounded": true,
+  "ms": 9234,
+  "usage": {
+   "prompt_tokens": 4610,
+   "completion_tokens": 469,
+   "total_tokens": 5079,
+   "prompt_tokens_details": {
+    "cached_tokens": 4352
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 200
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "ShiftDiagram",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title\",\"shift-supply\",\"note-result\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"成本上升时：供给曲线向左移动\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Now suppose the cost of inputs goes up.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/shift-supply\",\"value\":{\"type\":\"ShiftDiagram\",\"props\":{\"title\":\"供给曲线左移（成本上升）\",\"curve\":\"supply\",\"direction\":\"left\",\"refs\":[{\"s\":\"s2\",\"quote\":\"Firms are willing to supply less at every price.\"},{\"s\":\"s3\",\"quote\":\"So the supply curve shifts to the left, the price rises and quantity falls.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-result\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"结果：供给曲线左移后，价格上升，数量下降。\",\"refs\":[{\"s\":\"s3\",\"quote\":\"the price rises and quantity falls.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "el2",
+  "want": "elasticity_calc",
+  "grounded": false,
+  "ms": 18070,
+  "usage": {
+   "prompt_tokens": 4597,
+   "completion_tokens": 1160,
+   "total_tokens": 5757,
+   "prompt_tokens_details": {
+    "cached_tokens": 4352
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 807
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Note",
+   "Note"
+  ],
+  "invented": [
+   "Note:1",
+   "Note:2",
+   "Note:1",
+   "Note:2"
+  ],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"note-missing\",\"note-needed\",\"note-formula\"]}}\n{\"op\":\"add\",\"path\":\"/elements/note-missing\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"这段讲义只讲了 GDP 的定义与最终产品，没有给出茶叶的价格和数量数据，所以现在没法算出茶叶的供给价格弹性。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"GDP measures the market value of all final goods and services produced in a country in a year.\"},{\"s\":\"s2\",\"quote\":\"We count only final goods to avoid double counting.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-needed\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"要自己算，需要两组观测值：涨价前后的茶叶价格（P1、P2）和对应的供给量（Q1、Q2）。把这两组数字补上，就可以放进弹性计算器里算。\",\"refs\":[]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-formula\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"供给价格弹性用中点法：弹性 =（供给量变化 ÷ 平均供给量）÷（价格变化 ÷ 平均价格）。注意讲义里的 GDP 是最终产品的市场价值，不能当作茶叶的供给量来用。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"GDP measures the market value of all final goods and services produced in a country in a year.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "di3",
+  "want": "distribution",
+  "grounded": true,
+  "ms": 10460,
+  "usage": {
+   "prompt_tokens": 4591,
+   "completion_tokens": 571,
+   "total_tokens": 5162,
+   "prompt_tokens_details": {
+    "cached_tokens": 4352
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 180
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Note",
+   "Normal",
+   "Note"
+  ],
+  "invented": [
+   "Note:68",
+   "Note:162",
+   "Note:178"
+  ],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title\",\"note-intro\",\"normal-height\",\"note-outro\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"成人身高的钟形曲线（正态分布）\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Adult heights in this sample are normally distributed.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-intro\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"样本中成人身高服从正态分布，均值 170 厘米，标准差 8 厘米。下图即为对应的钟形曲线。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Adult heights in this sample are normally distributed.\"},{\"s\":\"s2\",\"quote\":\"The mean is 170 centimetres and the standard deviation is 8.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/normal-height\",\"value\":{\"type\":\"Normal\",\"props\":{\"mean\":170,\"sd\":8,\"refs\":[{\"s\":\"s1\",\"quote\":\"Adult heights in this sample are normally distributed.\"},{\"s\":\"s2\",\"quote\":\"The mean is 170 centimetres and the standard deviation is 8.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-outro\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"曲线以 170 厘米为中心左右对称，标准差 8 厘米决定曲线的胖瘦：约 68% 的人身高落在 162–178 厘米之间。\",\"refs\":[{\"s\":\"s2\",\"quote\":\"The mean is 170 centimetres and the standard deviation is 8.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "tb2",
+  "want": "table",
+  "grounded": true,
+  "ms": 11490,
+  "usage": {
+   "prompt_tokens": 4612,
+   "completion_tokens": 582,
+   "total_tokens": 5194,
+   "prompt_tokens_details": {
+    "cached_tokens": 4352
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 256
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Table",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"prod-table\",\"prod-note\"]}}\n{\"op\":\"add\",\"path\":\"/elements/prod-table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"国家\",\"布（单位/天）\",\"酒（单位/天）\"],\"rows\":[[\"爱尔兰\",10,5],[\"法国\",6,6]],\"refs\":[{\"s\":\"s1\",\"quote\":\"In one day Ireland can make 10 units of cloth or 5 units of wine.\"},{\"s\":\"s2\",\"quote\":\"France can make 6 units of cloth or 6 units of wine.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/prod-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"表中数字为两国在一天内可生产的最大产量：爱尔兰为 10 单位布或 5 单位酒，法国为 6 单位布或 6 单位酒。要判断谁在酒上具有比较优势，还需比较两国生产酒的机会成本。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"In one day Ireland can make 10 units of cloth or 5 units of wine.\"},{\"s\":\"s2\",\"quote\":\"France can make 6 units of cloth or 6 units of wine.\"},{\"s\":\"s3\",\"quote\":\"So who has the comparative advantage in wine?\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "sd1",
+  "want": "supply_demand",
+  "grounded": true,
+  "ms": 8795,
+  "usage": {
+   "prompt_tokens": 4477,
+   "completion_tokens": 736,
+   "total_tokens": 5213,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 324
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "SupplyDemand",
+   "Table",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"intro-note\",\"market-chart\",\"eq-table\",\"eq-note\"]}}\n{\"op\":\"add\",\"path\":\"/elements/intro-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"咖啡市场：需求与供给\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Let's write down the market for coffee.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/market-chart\",\"value\":{\"type\":\"SupplyDemand\",\"props\":{\"title\":\"咖啡市场：需求、供给与均衡\",\"demand\":{\"a\":100,\"b\":2},\"supply\":{\"c\":20,\"d\":2},\"refs\":[{\"s\":\"s2\",\"quote\":\"Demand is Qd equals 100 minus 2P.\"},{\"s\":\"s3\",\"quote\":\"Supply is Qs equals 20 plus 2P.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/eq-table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"曲线\",\"方程\"],\"rows\":[[\"需求\",\"Qd = 100 − 2P\"],[\"供给\",\"Qs = 20 + 2P\"]],\"refs\":[{\"s\":\"s2\",\"quote\":\"Demand is Qd equals 100 minus 2P.\"},{\"s\":\"s3\",\"quote\":\"Supply is Qs equals 20 plus 2P.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/eq-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"均衡点就是需求曲线与供给曲线相交的位置，图中已自动标出交点（均衡价格与均衡数量由图形计算）。\",\"refs\":[{\"s\":\"s4\",\"quote\":\"Where these two cross is the equilibrium.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "A_default",
+  "id": "sd3",
+  "want": "supply_demand",
+  "grounded": true,
+  "ms": 19693,
+  "usage": {
+   "prompt_tokens": 4621,
+   "completion_tokens": 1334,
+   "total_tokens": 5955,
+   "prompt_tokens_details": {
+    "cached_tokens": 4352
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 662
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "SupplyDemand",
+   "Note",
+   "Table"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title-note\",\"wedge-chart\",\"wedge-note\",\"eq-table\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"税收楔子：政府对卖者征收每单位 2 欧元的从量税，买者支付的价格与卖者得到的价格之间出现一个垂直缺口。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Now the government puts a tax of 2 euro per unit on sellers.\"},{\"s\":\"s4\",\"quote\":\"The tax drives a wedge between what buyers pay and what sellers receive.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/wedge-chart\",\"value\":{\"type\":\"SupplyDemand\",\"props\":{\"title\":\"税收楔子：Qd = 50 − P，Qs = P − 10，t = 2 欧元/单位\",\"demand\":{\"a\":50,\"b\":1},\"supply\":{\"c\":-10,\"d\":1},\"tax\":2,\"refs\":[{\"s\":\"s1\",\"quote\":\"Now the government puts a tax of 2 euro per unit on sellers.\"},{\"s\":\"s2\",\"quote\":\"Demand is Qd equals 50 minus P.\"},{\"s\":\"s3\",\"quote\":\"Supply is Qs equals P minus 10.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/wedge-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"读图方法：在征税后的数量处，需求曲线的高度是买者支付的价格，供给曲线的高度是卖者实际得到的价格，两者之间的垂直距离就是税收楔子，其长度等于每单位 2 欧元的税额。\",\"refs\":[{\"s\":\"s4\",\"quote\":\"The tax drives a wedge between what buyers pay and what sellers receive.\"},{\"s\":\"s1\",\"quote\":\"Now the government puts a tax of 2 euro per unit on sellers.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/eq-table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"项目\",\"方程 / 数值\",\"含义\"],\"rows\":[[\"需求\",\"Qd = 50 − P\",\"买者按支付价格决定需求量\"],[\"供给\",\"Qs = P − 10\",\"卖者按实际得到的价格决定供给量\"],[\"税额\",\"t = 2 欧元/单位\",\"对卖者征收的从量税\"],[\"税收楔子\",\"买者支付价格 − 卖者得到价格 = 2\",\"两条曲线在征税数量处的垂直距离\"]],\"refs\":[{\"s\":\"s1\",\"quote\":\"Now the government puts a tax of 2 euro per unit on sellers.\"},{\"s\":\"s2\",\"quote\":\"Demand is Qd equals 50 minus P.\"},{\"s\":\"s3\",\"quote\":\"Supply is Qs equals P minus 10.\"},{\"s\":\"s4\",\"quote\":\"The tax drives a wedge between what buyers pay and what sellers receive.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "el1",
+  "want": "elasticity_calc",
+  "grounded": true,
+  "ms": 9299,
+  "usage": {
+   "prompt_tokens": 4468,
+   "completion_tokens": 677,
+   "total_tokens": 5145,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 331
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "ElasticityCalc",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"intro-note\",\"elasticity-calc\",\"method-note\"]}}\n{\"op\":\"add\",\"path\":\"/elements/intro-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"需求价格弹性：拖动下面的滑块，自己调整价格与数量，看看中点法算出的弹性怎么变。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Suppose the price of tea rises from 10 euro to 12 euro.\"},{\"s\":\"s2\",\"quote\":\"Quantity demanded falls from 50 to 40 boxes.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/elasticity-calc\",\"value\":{\"type\":\"ElasticityCalc\",\"props\":{\"p1\":10,\"p2\":12,\"q1\":50,\"q2\":40,\"refs\":[{\"s\":\"s1\",\"quote\":\"the price of tea rises from 10 euro to 12 euro\"},{\"s\":\"s2\",\"quote\":\"Quantity demanded falls from 50 to 40 boxes\"},{\"s\":\"s3\",\"quote\":\"We use the midpoint method to get the elasticity.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/method-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"弹性由中点法计算：以价格和数量的中点作为分母，衡量需求对价格变化的敏感程度。\",\"refs\":[{\"s\":\"s3\",\"quote\":\"We use the midpoint method to get the elasticity.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "tx1",
+  "want": "text",
+  "grounded": true,
+  "ms": 8948,
+  "usage": {
+   "prompt_tokens": 4455,
+   "completion_tokens": 613,
+   "total_tokens": 5068,
+   "prompt_tokens_details": {
+    "cached_tokens": 4096
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 335
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Note",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"note-def\",\"note-example\",\"note-tip\"]}}\n{\"op\":\"add\",\"path\":\"/elements/note-def\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"一句话解释：机会成本，就是你为了做这件事而放弃的那个「次优选择」的价值。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Opportunity cost is the value of the next best alternative you give up.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-example\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"例子：晚上用来学习，机会成本就是本来可以去上的那个班。\",\"refs\":[{\"s\":\"s2\",\"quote\":\"If you spend the evening studying, the opportunity cost is the shift you could have worked.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-tip\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"要点：只算「放弃的最好那一个」，不是把所有放弃的选项加起来。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"the value of the next best alternative you give up\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "sd2",
+  "want": "supply_demand",
+  "grounded": true,
+  "ms": 3848,
+  "usage": {
+   "prompt_tokens": 4469,
+   "completion_tokens": 447,
+   "total_tokens": 4916,
+   "prompt_tokens_details": {
+    "cached_tokens": 4096
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 140
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "ShiftDiagram",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title\",\"shift\",\"explain\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"成本上升时：供给曲线向左移动\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Now suppose the cost of inputs goes up.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/shift\",\"value\":{\"type\":\"ShiftDiagram\",\"props\":{\"title\":\"投入成本上升 → 供给曲线左移\",\"curve\":\"supply\",\"direction\":\"left\",\"refs\":[{\"s\":\"s2\",\"quote\":\"Firms are willing to supply less at every price.\"},{\"s\":\"s3\",\"quote\":\"So the supply curve shifts to the left, the price rises and quantity falls.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/explain\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"在每一个价格上，企业愿意供给的数量都减少，因此整条供给曲线向左平移；结果是价格上升、数量下降。\",\"refs\":[{\"s\":\"s2\",\"quote\":\"Firms are willing to supply less at every price.\"},{\"s\":\"s3\",\"quote\":\"So the supply curve shifts to the left, the price rises and quantity falls.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "tb1",
+  "want": "table",
+  "grounded": true,
+  "ms": 4967,
+  "usage": {
+   "prompt_tokens": 4478,
+   "completion_tokens": 597,
+   "total_tokens": 5075,
+   "prompt_tokens_details": {
+    "cached_tokens": 4096
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 282
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Table",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title-note\",\"firm-table\",\"hint-note\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"三家公司成本与收入对比\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Let's compare three firms.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/firm-table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"公司\",\"成本\",\"收入\"],\"rows\":[[\"Firm A\",10,15],[\"Firm B\",20,18],[\"Firm C\",5,9]],\"refs\":[{\"s\":\"s2\",\"quote\":\"Firm A has costs of 10 and revenue of 15.\"},{\"s\":\"s3\",\"quote\":\"Firm B has costs of 20 and revenue of 18.\"},{\"s\":\"s4\",\"quote\":\"Firm C has costs of 5 and revenue of 9.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/hint-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"表中三行并列展示各公司的成本与收入，可逐行比较两者的差额。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Let's compare three firms.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "di1",
+  "want": "distribution",
+  "grounded": true,
+  "ms": 6272,
+  "usage": {
+   "prompt_tokens": 4475,
+   "completion_tokens": 849,
+   "total_tokens": 5324,
+   "prompt_tokens_details": {
+    "cached_tokens": 4096
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 391
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Normal",
+   "Table",
+   "Note"
+  ],
+  "invented": [
+   "Table:1.5"
+  ],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title-note\",\"normal-chart\",\"table-stated\",\"note-missing\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"去年考试成绩近似服从正态分布：均值 65 分，标准差 10 分。下图阴影部分为 80 分以上的比例。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"The exam scores last year were roughly normally distributed.\"},{\"s\":\"s2\",\"quote\":\"The mean was 65 and the standard deviation was 10.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/normal-chart\",\"value\":{\"type\":\"Normal\",\"props\":{\"mean\":65,\"sd\":10,\"mark\":80,\"refs\":[{\"s\":\"s2\",\"quote\":\"The mean was 65 and the standard deviation was 10.\"},{\"s\":\"s3\",\"quote\":\"So a score of 80 is one and a half standard deviations above the mean.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/table-stated\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"项目\",\"数值\"],\"rows\":[[\"均值\",\"65\"],[\"标准差\",\"10\"],[\"标记分数\",\"80\"],[\"80 分对应的标准差倍数\",\"1.5\"]],\"refs\":[{\"s\":\"s2\",\"quote\":\"The mean was 65 and the standard deviation was 10.\"},{\"s\":\"s3\",\"quote\":\"So a score of 80 is one and a half standard deviations above the mean.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-missing\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"注意：这段材料没有给出参加考试的总人数，因此无法算出 80 分以上的具体人数；只能由上图阴影面积得到 80 分以上的比例。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"The exam scores last year were roughly normally distributed.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "di2",
+  "want": "distribution",
+  "grounded": true,
+  "ms": 3906,
+  "usage": {
+   "prompt_tokens": 4460,
+   "completion_tokens": 447,
+   "total_tokens": 4907,
+   "prompt_tokens_details": {
+    "cached_tokens": 4096
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 92
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Binomial",
+   "Note"
+  ],
+  "invented": [
+   "Note:0",
+   "Note:10"
+  ],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title-note\",\"binomial-chart\",\"explain-note\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"抛硬币 20 次，正面朝上次数的二项分布（n = 20，p = 0.5）\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Imagine flipping a fair coin 20 times.\"},{\"s\":\"s3\",\"quote\":\"The number of heads follows a binomial distribution.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/binomial-chart\",\"value\":{\"type\":\"Binomial\",\"props\":{\"n\":20,\"p\":0.5,\"refs\":[{\"s\":\"s1\",\"quote\":\"Imagine flipping a fair coin 20 times.\"},{\"s\":\"s2\",\"quote\":\"Each flip has a probability of 0.5 of heads.\"},{\"s\":\"s3\",\"quote\":\"The number of heads follows a binomial distribution.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/explain-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"横轴为正面朝上的次数（0 到 20），柱高为该次数出现的概率；分布以 10 次为中心左右对称。\",\"refs\":[{\"s\":\"s2\",\"quote\":\"Each flip has a probability of 0.5 of heads.\"},{\"s\":\"s3\",\"quote\":\"The number of heads follows a binomial distribution.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "tb2",
+  "want": "table",
+  "grounded": true,
+  "ms": 5139,
+  "usage": {
+   "prompt_tokens": 4471,
+   "completion_tokens": 601,
+   "total_tokens": 5072,
+   "prompt_tokens_details": {
+    "cached_tokens": 4096
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 264
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Table",
+   "Note"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title-note\",\"prod-table\",\"follow-note\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"两国一天的产量（单位：单位/天）\",\"refs\":[{\"s\":\"s1\",\"quote\":\"In one day Ireland can make 10 units of cloth or 5 units of wine.\"},{\"s\":\"s2\",\"quote\":\"France can make 6 units of cloth or 6 units of wine.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/prod-table\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"国家\",\"布（单位/天）\",\"酒（单位/天）\"],\"rows\":[[\"爱尔兰\",10,5],[\"法国\",6,6]],\"refs\":[{\"s\":\"s1\",\"quote\":\"In one day Ireland can make 10 units of cloth or 5 units of wine.\"},{\"s\":\"s2\",\"quote\":\"France can make 6 units of cloth or 6 units of wine.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/follow-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"表中只列出产量数字；谁在酒上有比较优势，需要比较两国的机会成本。\",\"refs\":[{\"s\":\"s3\",\"quote\":\"So who has the comparative advantage in wine?\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "el2",
+  "want": "elasticity_calc",
+  "grounded": false,
+  "ms": 11514,
+  "usage": {
+   "prompt_tokens": 4456,
+   "completion_tokens": 1313,
+   "total_tokens": 5769,
+   "prompt_tokens_details": {
+    "cached_tokens": 4096
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 962
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Note",
+   "Note"
+  ],
+  "invented": [
+   "Note:1",
+   "Note:1",
+   "Note:2",
+   "Note:2",
+   "Note:2",
+   "Note:1",
+   "Note:1",
+   "Note:2",
+   "Note:2",
+   "Note:2",
+   "Note:1",
+   "Note:1",
+   "Note:2",
+   "Note:2"
+  ],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"note-intro\",\"note-gdp\",\"note-howto\"]}}\n{\"op\":\"add\",\"path\":\"/elements/note-intro\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"你问的是茶叶的供给价格弹性，但本节摘录只讨论 GDP 的核算，没有给出任何茶叶的价格与数量数据，所以这里无法直接算出弹性。\",\"refs\":[]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-gdp\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"摘录中唯一给出的内容是：GDP 衡量一国在一年内生产的所有最终产品和服务的市场价值；只计算最终产品以避免重复计算。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"GDP measures the market value of all final goods and services produced in a country in a year.\"},{\"s\":\"s2\",\"quote\":\"We count only final goods to avoid double counting.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-howto\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"要自己算供给价格弹性，需要两组价格—数量数据（P1, Q1）和（P2, Q2），再用中点法：[(Q2−Q1)/((Q1+Q2)/2)] ÷ [(P2−P1)/((P1+P2)/2)]。把这两组数字告诉我，我就能用弹性计算器帮你算。\",\"refs\":[]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "di3",
+  "want": "distribution",
+  "grounded": true,
+  "ms": 4400,
+  "usage": {
+   "prompt_tokens": 4450,
+   "completion_tokens": 524,
+   "total_tokens": 4974,
+   "prompt_tokens_details": {
+    "cached_tokens": 4096
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 205
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "Normal",
+   "Note"
+  ],
+  "invented": [
+   "Note:68",
+   "Note:162",
+   "Note:178",
+   "Note:1"
+  ],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title-note\",\"normal-chart\",\"read-note\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"成年身高分布：钟形正态曲线（均值 170 cm，标准差 8 cm）\",\"refs\":[{\"s\":\"s1\",\"quote\":\"Adult heights in this sample are normally distributed.\"},{\"s\":\"s2\",\"quote\":\"The mean is 170 centimetres and the standard deviation is 8.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/normal-chart\",\"value\":{\"type\":\"Normal\",\"props\":{\"mean\":170,\"sd\":8,\"refs\":[{\"s\":\"s1\",\"quote\":\"Adult heights in this sample are normally distributed.\"},{\"s\":\"s2\",\"quote\":\"The mean is 170 centimetres and the standard deviation is 8.\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/read-note\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"曲线以 170 cm 为中心左右对称，约 68% 的人落在 162–178 cm 之间（均值 ±1 个标准差）。\",\"refs\":[{\"s\":\"s2\",\"quote\":\"The mean is 170 centimetres and the standard deviation is 8.\"}]},\"children\":[]}}"
+ },
+ {
+  "arm": "B_patched",
+  "id": "sd3",
+  "want": "supply_demand",
+  "grounded": true,
+  "ms": 7513,
+  "usage": {
+   "prompt_tokens": 4480,
+   "completion_tokens": 1052,
+   "total_tokens": 5532,
+   "prompt_tokens_details": {
+    "cached_tokens": 4352
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 493
+   }
+  },
+  "ok": true,
+  "why": "",
+  "parseErr": 0,
+  "types": [
+   "Stack",
+   "Note",
+   "SupplyDemand",
+   "Note",
+   "Table"
+  ],
+  "invented": [],
+  "badRef": [],
+  "refless": [],
+  "usedState": false,
+  "raw": "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}\n{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{\"type\":\"Stack\",\"props\":{\"gap\":16},\"children\":[\"title\",\"chart-wedge\",\"note-wedge\",\"table-givens\"]}}\n{\"op\":\"add\",\"path\":\"/elements/title\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"税收楔子：对卖者每单位征税 2 欧元，买者支付的价格与卖者得到的价格之间出现缺口。\",\"refs\":[{\"s\":\"s1\",\"quote\":\"a tax of 2 euro per unit on sellers\"},{\"s\":\"s4\",\"quote\":\"drives a wedge between what buyers pay and what sellers receive\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/chart-wedge\",\"value\":{\"type\":\"SupplyDemand\",\"props\":{\"title\":\"税收楔子（每单位 2 欧元）\",\"demand\":{\"a\":50,\"b\":1},\"supply\":{\"c\":-10,\"d\":1},\"tax\":2,\"refs\":[{\"s\":\"s1\",\"quote\":\"a tax of 2 euro per unit on sellers\"},{\"s\":\"s2\",\"quote\":\"Qd equals 50 minus P\"},{\"s\":\"s3\",\"quote\":\"Qs equals P minus 10\"},{\"s\":\"s4\",\"quote\":\"drives a wedge between what buyers pay and what sellers receive\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/note-wedge\",\"value\":{\"type\":\"Note\",\"props\":{\"text\":\"图中两条水平虚线之间的垂直距离就是税收楔子：上方是买者支付的价格，下方是卖者实际得到的价格，差额等于税额 2 欧元。均衡价格与均衡数量由图形自动计算。\",\"refs\":[{\"s\":\"s4\",\"quote\":\"The tax drives a wedge between what buyers pay and what sellers receive\"},{\"s\":\"s1\",\"quote\":\"a tax of 2 euro per unit on sellers\"}]},\"children\":[]}}\n{\"op\":\"add\",\"path\":\"/elements/table-givens\",\"value\":{\"type\":\"Table\",\"props\":{\"columns\":[\"项目\",\"表达式/数值\"],\"rows\":[[\"需求\",\"Qd = 50 − P\"],[\"供给\",\"Qs = P − 10\"],[\"税额（对卖者）\",\"2 欧元/单位\"]],\"refs\":[{\"s\":\"s1\",\"quote\":\"a tax of 2 euro per unit on sellers\"},{\"s\":\"s2\",\"quote\":\"Qd equals 50 minus P\"},{\"s\":\"s3\",\"quote\":\"Qs equals P minus 10\"}]},\"children\":[]}}"
+ }
+]

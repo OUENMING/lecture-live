@@ -7,6 +7,8 @@ import { request, type FetchLike } from './http';
 import * as storage from '../store/local';
 
 const NICK_KEY = 'cl.nick';
+// 本页 setNick 过几次：GET 发出后又存过名字（慢网下 GET 比「改 → 存」晚回来），它带回的旧值就不进缓存
+let writes = 0;
 
 export interface MeOptions {
 	fetch?: FetchLike;
@@ -29,15 +31,17 @@ export function cachedNick(): string | null {
 	return n && n.trim() ? n : null;
 }
 
-/** GET /v1/web/me —— 服务端那份；顺手更新本机缓存。失败抛 ApiError（界面决定吞不吞） */
+/** GET /v1/web/me —— 服务端那份；顺手更新本机缓存（期间存过名字就不写）。失败抛 ApiError（界面决定吞不吞） */
 export async function getNick(opts: MeOptions = {}): Promise<string | null> {
+	const seen = writes;
 	const nick = asNick(await request<unknown>('/v1/web/me', undefined, { call: 'web_me', ...opts, method: 'GET' }));
-	remember(nick);
+	if (writes === seen) remember(nick);
 	return nick;
 }
 
 /** PUT /v1/web/me —— 写自己的昵称；空串 = 清掉。返回服务端归一后的结果（null = 已清掉） */
 export async function setNick(nick: string, opts: MeOptions = {}): Promise<string | null> {
+	writes++;
 	const out = asNick(await request<unknown>('/v1/web/me', { nick }, { call: 'web_me', ...opts, method: 'PUT' }));
 	remember(out);
 	return out;

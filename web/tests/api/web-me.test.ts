@@ -53,6 +53,20 @@ test('2xx 但不是 JSON / 没有 nick：当没有昵称，缓存清掉', async 
 	assert.equal(cachedNick(), null);
 });
 
+test('慢网：GET 比「改 → 存」晚回来，旧值不盖掉刚存的缓存', async () => {
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	const slow = async (): Promise<Response> => {
+		await gate;
+		return json({ nick: '旧名' });
+	};
+	const pending = getNick({ fetch: slow });
+	await setNick('新名', { fetch: fakeFetch(() => json({ nick: '新名' })).fetch });
+	release();
+	await pending;
+	assert.equal(cachedNick(), '新名');
+});
+
 test('输入框 maxlength 与服务端 NICK_MAX 是同一个数', () => {
 	const web = path.resolve(import.meta.dirname, '../..');
 	const server = fs.readFileSync(path.resolve(web, '../server/asr-worker/src/passes-core.js'), 'utf8');

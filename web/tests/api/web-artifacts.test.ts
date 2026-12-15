@@ -50,6 +50,35 @@ test('总结：字段收窄 + 按 idx 排 + 空章丢掉 + closed 缺省当已�
 	assert.deepEqual(out.chapters[1].points, []);
 });
 
+test('总结 v2：要点逐条收窄，Ref 认不出 = null，没 bullets 的老版 = []', async () => {
+	const ref = { kind: 'session', sid: SID, seq: [3, 4], quote: { exact: 'demand slopes down' } };
+	const body = {
+		v: 2,
+		session_id: SID,
+		chapters: [
+			{
+				idx: 1,
+				title: '弹性',
+				summary: '甲\n乙',
+				bullets: [
+					{ id: 'c0-1', text: ' 甲 ', refs: [ref] },
+					{ id: 'c0-2', text: '乙', refs: [{ kind: 'session', sid: SID, seq: [9, 2] }] },
+					{ id: 'c0-3', text: '' },
+					null
+				]
+			},
+			{ idx: 2, title: '老版', summary: '整段' }
+		]
+	};
+	const out = await getSummary(SID, { fetch: async () => res(200, JSON.stringify(body)) });
+	assert.ok(out);
+	assert.deepEqual(out.chapters[0].bullets, [
+		{ id: 'c0-1', text: '甲', ref },
+		{ id: 'c0-2', text: '乙', ref: null }
+	]);
+	assert.deepEqual(out.chapters[1].bullets, []);
+});
+
 test('总结：别的错照抛（界面要能说「连不上」）', async () => {
 	await assert.rejects(getSummary(SID, { fetch: async () => res(503, '{"error":"upstream"}') }), ApiError);
 });

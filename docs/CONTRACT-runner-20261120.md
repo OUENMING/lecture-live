@@ -78,14 +78,18 @@ runner 调模型：走 Worker 的 /v1/chat/completions、/v1/jev，用专用通�
 ## 5. summary.json 形状（W24 写、浏览器读）
 
 ```json
-{ "session_id": "s_…", "updated_at": "2026-11-20T10:00:00Z", "final": false,
+{ "v": 2, "session_id": "s_…", "updated_at": "2026-11-20T10:00:00Z", "final": false,
   "chapters": [ { "idx": 1, "title": "需求的价格弹性", "start_seq": 1, "end_seq": 48, "closed": true,
-                  "summary": "（中文首段 / 封章总结正文）", "points": ["…"] } ],
+                  "summary": "（要点一条一行；没要点时是整段）", "points": ["…"],
+                  "bullets": [ { "id": "c0-1", "text": "（中文要点）",
+                                 "refs": [ { "kind": "session", "sid": "s_…", "seq": [12, 14], "t": [301.5, 322.0],
+                                             "quote": { "exact": "…", "prefix": "…", "suffix": "…" } } ] } ] } ],
   "duties": [ { "id": "sha1(quote) 前 12 位", "type": "考试", "title": "（中文摘要）", "quote": "（原话或转述）",
                 "quote_kind": "verbatim|paraphrase", "date": "2026-12-04", "alt_date": "2026-11-27",
                 "time": "", "inferred": true, "phrase": "next Friday", "undecided": false } ] }
 ```
-字段名就这几个；`points` / `duties` 可为空数组；`closed=false` 的是正在讲的那一章（只有开章首段）。`final=true` = 下课后的最后一版。
+字段名就这几个；`points` / `duties` / `bullets` / `refs` 可为空数组；
+**2026-12-15 v2**（docs/PLAN-record-foundation-20261214.md F1）：`bullets` 只追加 —— 同一章后一版只在后面加新条，已有的 `id` / `text` 不变（拆章后旧章范围缩了，落到新章的那几条从旧章里拿掉）；`refs` 是 Ref 的 JSON 形（`record_ref.py` / `web/src/lib/record/ref.ts`），`quote` 是那几句原话，网页拿它核对原句还在不在。`summary` 改成要点一条一行（老版网页照旧能看）。逐段刷新同时打开（每章约 6–8 次调用）。`closed=false` 的是正在讲的那一章（只有开章首段）。`final=true` = 下课后的最后一版。
 `duties`（2026-12-08，docs/PLAN-web-recap-duties-20261208.md）：runner 的 `summary_job` 收 `live_summary` 的 deadline payload、过桌面 `duty.candidate` 那道闸门后的条目；`id` = `sha1(quote)` 前 12 位（同一条话只留一份）；`date` 按开课当天（job 的 tz）推算；`undecided=true` = 说到时间但没算出日期。浏览器「记下 / 忽略」按 `id` 写 `duties.json`，不回写 `summary.json`。**2026-12-10 加 `alt_date`**：原话另一种合理读法对应的日期（`duty_when.alternate`，只有 `next <星期几>` 与「裸星期几 = 上课当天」两种真歧义；没歧义 / 老条目 → `""`），网页「改成 <备选日期>」按钮用它，由 runner 算、网页不自己猜。
 
 ## 6. 计费接口（W22 实现「只记账」，W23 / W24 发头）

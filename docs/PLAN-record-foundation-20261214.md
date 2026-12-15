@@ -84,7 +84,7 @@ interface ClassEvent {
 | 期 | 做什么 | 落在哪件活上 | 大概多久 |
 |---|---|---|---|
 | **F0 ✅** | Ref 两份实现 + 共用判据（TS 5 条、Python 5 条；把 Python 的 `changed` 分支故意改坏，判据会红） | 本分支 | 已完成 |
-| **F1** | 实时总结要点挂 Ref：runner 的 `summary_job` 用 `record_ref.quote_for` 给每条要点造 Ref；`summary.json` 加 `v:2` 和 `bullets`；网页的要点点了能跳回原句。同时把调研 S1（打开逐段刷新）和 S11（只追加）一起做 | 任务池第 2 项「实时总结重构」 | 1–1.5 天（不算提示词 A/B） |
+| **F1** ✅ 12-15 写完（未合） | 实时总结要点挂 Ref：runner 的 `summary_job` 用 `record_ref.quote_for` 给每条要点造 Ref；`summary.json` 加 `v:2` 和 `bullets`；网页的要点点了能跳回原句。同时把调研 S1（打开逐段刷新）和 S11（只追加）一起做 | 任务池第 2 项「实时总结重构」 | 1–1.5 天（不算提示词 A/B） |
 | **F2** | 标记、一些事儿、课前回顾都带 Ref；标记课上就同步（§5.1 第 10 条）；meta 加 `client_sid`（第 8 条）；**先修句号重用**（第 9 条，只动网页，可以提前单独做） | 课后页 / 回顾卡；Worker 部署 1 次 | 约 1.5 天 |
 | **F3** | 事件真正落存储：服务端在 WebSessions DO 里用 `ctx.storage.sql` 建 `events` 表（照 LiveStore 的列）；本机 IndexedDB 升到 v2，加 `events` 库；同步复用现有的 `createSyncer` | 问答 P1 开工前 | 2–3 天 |
 | **F4** | 问答 P1：`ai.msg` 事件 + `UIMessage` parts；检索返回 `Hit{ref}`；引用逐字核对用 `resolveRef` | AI 中心 P1 | 按 P1 排 |
@@ -103,6 +103,11 @@ interface ClassEvent {
 8. **会话号**：不换主键（`s_` 已写进 R2 前缀和 5 处 `SESSION_ID_RE`，老课永远是 `s_`）。开课的 Idempotency-Key 本来就是本机号，但只在 DO 里存 24 h（`idem:` 键）。改法：`#open` 把它写进 meta 的 `client_sid`（入库前过 `LOCAL_SID` 正则），`list` / `get` 时一起返回；`resolveSession` 以服务端返回的为准，`cl.srv.*` 降为离线兜底。老课没有这个字段，只能靠本机映射。桌面会话号要不要进这张表：未核。
 9. **句号会被重用（真 bug，接回时）**：句号 = `finals.length + 1`（`core/project.ts`），同一页里单调不回退。但一句要译完或放弃才落盘（`connect.ts` 的 `persist`），刷新接回时 `seqBase` = 本机库里最大的句号，所以刷新那一刻已经封口、还在译的一两句会被新页**重用同一个号**。旧页对这些号打的标记、造的 Ref，接回后会指到别的句子。Ref 的原话核对能把这种情况报成 `changed`，但根子要修：每封口一句就把最大句号记进本机，接回时取 `max(记下的, 库里最大的)`，留空号，不重用。换浏览器接回同一节能不能接上：未核。
 10. **标记课上同步**：不塞进 `putLines`（两者的确认和重试语义不同）。单开一个幂等的全量接口 `PUT /v1/web/session/:id/marks`，标记变了防抖约 3 s 发一次，页面隐藏时再补发一次；下课的 `endSession` 照旧带上标记，当最终版。DO 请求量可以忽略（免费档 10 万/天，12-01 峰值 6.7 万）。
+
+### 5.2 F1 落地（12-15，Owen 同意三件一起做）
+- runner：逐段刷新用桌面默认；`summary.json` v2 的 `bullets` 只追加（「新内容」= 引用的最大句号 > 上一版覆盖到的；结论句只在第一版收），每条带 Ref（`record_ref.quote_for`）。`summary` 改成要点一条一行，老版网页照旧能看。
+- 网页：`asSessionRef` 收窄、`locateRow` 先按句号再核原话；侧栏要点核得上、在屏上才可点。顺手修了接回的课里章节时间 / 跳转差一个 `seq_base`。
+- 还没做：S12 逐条小闸、课后页要点可点、真课重放量「出现延迟 / 漏点率」（要花 test key，先问 Owen）。
 
 ## 6. 待 Owen 定
 1. F1 是否就按「要点挂 Ref + 打开逐段刷新 + 只追加」一起做（推荐），还是先只挂 Ref、不改总结行为？

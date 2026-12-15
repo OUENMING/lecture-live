@@ -37,6 +37,8 @@
 	import { Recap } from '#lib/class/recap.svelte.ts';
 	import { SlideDrop } from '#lib/class/slides.svelte.ts';
 	import { mergeMarks, priorMarks } from '#lib/class/marks.ts';
+	import { locateRow } from '#lib/record/locate.ts';
+	import type { SessionRef } from '#lib/record/ref.ts';
 	import { classStatus, syncTrouble, type Phase } from '#lib/class/status.ts';
 	import { TimedNote } from '#lib/class/timed-note.svelte.ts';
 
@@ -198,6 +200,10 @@
 	});
 	const rowTime = (seq: number) => (arrived.has(seq) ? mmss(arrived.get(seq) ?? 0) : null);
 	const rowOnScreen = (seq: number) => rows.some((r) => r.id === seq);
+	/** 实时总结用服务端句号；本页行号 = 它 − seq_base（接回的课；原来没减，接回后章节时间 / 跳转都错位） */
+	const seqBase = $derived(live?.seq_base ?? 0);
+	const toRow = (seq: number) => seq - seqBase;
+	const locate = (ref: SessionRef) => locateRow(ref, rows, seqBase);
 
 	/** 接回后把刷新前那页的字幕和标记放回屏幕（读不到就算了：课后页照样有全部） */
 	async function restorePrior(h: LiveHandle) {
@@ -806,6 +812,8 @@
 				{rowTime}
 				canJump={rowOnScreen}
 				onjump={jump}
+				{toRow}
+				{locate}
 				onunmark={toggleMark}
 				syncTrouble={trouble}
 				{pipSupported}

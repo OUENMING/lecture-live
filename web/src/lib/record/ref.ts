@@ -1,5 +1,5 @@
 // lib/record/ref.ts —— 「这句话出自哪里」的唯一写法（课记录地基 F0，docs/PLAN-record-foundation-20261214.md §3）。
-// 对外：Ref 类型；formatRef / parseRef（链接形 `cl:session/<sid>#seq=a-b`）；quoteFor（造引文）；resolveRef（找回原句）。
+// 对外：Ref 类型；formatRef / parseRef（链接形 `cl:session/<sid>#seq=a-b`）；asSessionRef（JSON 形收窄）；quoteFor（造引文）；resolveRef（找回原句）。
 // 为什么这样定：位置（seq）快但改了会静默指错，引文（quote）慢但改了会大声失败 —— 两样都存，先按位置找、
 // 再用引文核，核不上就在全节里找原话（照 Hypothesis 的锚定顺序，W3C Web Annotation 的 TextQuoteSelector 形状）。
 // Python 同一份在根目录 record_ref.py；两边都跑 contracts/record-ref.cases.json，结果必须一样。
@@ -24,6 +24,8 @@ export type Ref =
 			quote?: Quote;
 	  }
 	| { kind: 'doc'; doc: string; page: number; block?: number; quote?: Quote };
+
+export type SessionRef = Extract<Ref, { kind: 'session' }>;
 
 export type ResolveStatus = 'verified' | 'unverified' | 'moved' | 'changed' | 'missing';
 
@@ -100,6 +102,37 @@ export function parseRef(s: string): Ref | null {
 	return validRef(r) ? r : null;
 }
 
+const pair = (v: unknown): [number, number] | null =>
+	Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? [v[0], v[1]] : null;
+const optStr = (v: unknown, max: number): string | undefined =>
+	typeof v === 'string' && v.length <= max ? v : undefined;
+
+/** JSON 形（summary.json 的 `refs[]` 等服务端产物）→ 会话 Ref；形状不对回 null（不抛：产物坏了只当没引用） */
+export function asSessionRef(v: unknown): SessionRef | null {
+	if (!v || typeof v !== 'object') return null;
+	const o = v as Record<string, unknown>;
+	const seq = pair(o.seq);
+	if (o.kind !== 'session' || typeof o.sid !== 'string' || !seq) return null;
+	const r: SessionRef = { kind: 'session', sid: o.sid, seq };
+	if (o.t !== undefined) {
+		const t = pair(o.t);
+		if (!t) return null;
+		r.t = t;
+	}
+	if (o.quote && typeof o.quote === 'object') {
+		const q = o.quote as Record<string, unknown>;
+		const exact = optStr(q.exact, EXACT_MAX);
+		if (exact) {
+			r.quote = { exact };
+			const prefix = optStr(q.prefix, CONTEXT);
+			const suffix = optStr(q.suffix, CONTEXT);
+			if (prefix) r.quote.prefix = prefix;
+			if (suffix) r.quote.suffix = suffix;
+		}
+	}
+	return validRef(r) ? r : null;
+}
+
 const squash = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 const fold = (s: string) => squash(s).toLowerCase();
 
@@ -125,7 +158,7 @@ export function quoteFor(lines: ResolveLine[], a: number, b: number): Quote | nu
  * - missing：位置上一句都没有，也没有引文可找
  */
 export function resolveRef(
-	ref: Extract<Ref, { kind: 'session' }>,
+	ref: SessionRef,
 	lines: ResolveLine[]
 ): { status: ResolveStatus; seq: [number, number] } {
 	const [a, b] = ref.seq;

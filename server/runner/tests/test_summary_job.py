@@ -3,7 +3,8 @@
 
 钉住：
  H1 一节课全流程：出章 closed=false → 封章 closed=true；**模型调用次数写死**
-    （REFRESH_GAP_S=inf → 每章 2 次章节调用；只判「没抛」会假绿 —— W16 §2.1 的教训）
+    （12-15 起逐段刷新打开：这盘 = 首段 + 一次刷新 = 2 次章节调用，封章没新句不再调；只判「没抛」会假绿 —— W16 §2.1）
+ H4 要点只追加（S11）+ 每条带 Ref：刷新那版只收讲新内容的句子，旧要点一字不改；引文 = 那几句原话
  H2 两节课并行：游标各自推进、章不吃对方的句子
  H3 课被删（SessionGone）→ 直接丢，不写 final
 全程 HOME 指向临时目录；假 client / 假模型写在本文件里（契约 §7），不联网、不花钱。
@@ -37,8 +38,8 @@ CHAPTER_REPLY = {"title": "Elasticity", "title_zh": "弹性",
                                 "src": [1]}],
                  "para": {"lead": {"en": "Lead", "zh": "第一段结论", "src": [1]},
                           "body": []}}
-TOP_KEYS = {"session_id", "updated_at", "final", "chapters", "duties"}   # 契约 §5（2026-12-08 加 duties）
-CH_KEYS = {"idx", "title", "start_seq", "end_seq", "closed", "summary", "points"}
+TOP_KEYS = {"v", "session_id", "updated_at", "final", "chapters", "duties"}   # 契约 §5（12-08 加 duties，12-15 加 v）
+CH_KEYS = {"idx", "title", "start_seq", "end_seq", "closed", "summary", "points", "bullets"}
 DUTY_KEYS = {"id", "type", "title", "quote", "quote_kind", "date", "alt_date", "time",
               "inferred", "phrase", "undecided"}     # 契约 §5 duties 条目形状（2026-12-10 加 alt_date）
 
@@ -160,14 +161,18 @@ class TestLifecycle(TickBase):
             self.assertFalse(ch[0]["closed"])
             self.assertEqual(ch[0]["summary"], "第一段结论")
             self.assertEqual(ch[0]["points"], ["需求曲线向下"])
+            (b,) = ch[0]["bullets"]
+            self.assertEqual((b["id"], b["text"]), ("c0-1", "第一段结论"))
+            self.assertEqual(b["refs"][0]["seq"], [1, 1])
+            self.assertEqual(b["refs"][0]["quote"]["exact"], "w line 1")
             c.visible[(h, sid)] = 15
             summary_job.tick(c, st, 60.0)       # 第 3 批 → 入窗未闭合
             drained(s, 5)
             c.visible[(h, sid)] = 20
             summary_job.tick(c, st, 80.0)       # 第 4 批 → 窗 2 闭合，同章吸收
             poll(lambda: calls["atom"] == 2 and s.summ.pending == 0, what="第二窗")
-            # ⭐ 反证锚点：刷新已关（REFRESH_GAP_S=inf）→ 第二窗吸收后章节调用仍是 1
-            self.assertEqual(calls["chapter"], 1)
+            # ⭐ 反证锚点：逐段刷新打开 → 第二窗吸收后（隔 ≥60 s、新增 ≥3 句）多一次章节调用
+            poll(lambda: calls["chapter"] == 2, what="逐段刷新")
             c.live_now = []                      # 下课
             t0 = time.time()
             summary_job.tick(c, st, 100.0)
@@ -180,10 +185,13 @@ class TestLifecycle(TickBase):
             self.assertEqual((fch["start_seq"], fch["end_seq"]), (1, 20))
             self.assertEqual(fch["summary"], "第一段结论")
             # ⭐ 调用次数从桌面判据推出来写死（不是「没抛就算」）：
-            #    原子 2 窗 = 2 次；章节 = 首段 1 + 封章 1 = 每章 2 次
+            #    原子 2 窗 = 2 次；章节 = 首段 1 + 刷新 1 = 2 次 —— 刷新已经吃进全部 20 句，
+            #    封章句数没变，桌面那条「封章省一次调用」直接重写刷新那版（live_summary `_interim_ok_n`）
             self.assertEqual(calls["atom"], 2)
             self.assertEqual(calls["chapter"], 2)
             self.assertEqual(calls["all"], 4)
+            # 假模型每版回同一段（lead 引第 1 句、没有 body）→ 只追加：要点始终就第一版那一条
+            self.assertEqual([b["text"] for b in fch["bullets"]], ["第一段结论"])
             summary_job.tick(c, st, 120.0)      # 收尾完 → 从 state 移除
             self.assertEqual(st["sessions"], {})
             self.assertEqual(len([d for _, d in c.puts if not d["final"]]), 1)
@@ -405,3 +413,57 @@ class TestDirtyRace(unittest.TestCase):
             summary_job.tick(C(), st, time.time())
         self.assertEqual(C.puts, 1)
         self.assertTrue(made["s"].dirty, "put 期间的新章被抹掉了")
+
+
+class TestBullets(unittest.TestCase):
+    """H4：`_grow_bullets` / `_doc` 的只追加 + Ref（纯函数，不起线程）。"""
+
+    LINES = [{"seq": i, "en": f"Sentence {i} here.", "t": float(i * 10)} for i in range(1, 13)]
+
+    def _c(self, hi, lead, body, cid=1, lo=1):
+        return {"id": cid, "lo": lo, "hi": hi, "status": "interim",
+                "para": {"lead": lead, "body": body}}
+
+    def test_append_only_and_refs(self):
+        g = summary_job._grow_bullets
+        v1 = self._c(6, {"zh": "结论一", "src": [1, 6]}, [{"zh": "要点 A", "src": [2, 3]}])
+        b1 = g([], v1, None, "s_0123456789ab", self.LINES)
+        self.assertEqual([b["text"] for b in b1], ["结论一", "要点 A"])
+        self.assertEqual(b1[1]["refs"][0]["seq"], [2, 3])
+        self.assertEqual(b1[1]["refs"][0]["t"], [20.0, 30.0])
+        self.assertEqual(b1[1]["refs"][0]["quote"],
+                         {"exact": "Sentence 2 here. Sentence 3 here.",
+                          "prefix": "Sentence 1 here.", "suffix": "Sentence 4 here."})
+        # 第二版：结论重写、旧要点改了措辞、新内容一条 → 只追加新内容那条，旧的一字不动
+        v2 = self._c(12, {"zh": "结论一（改写）", "src": [1, 12]},
+                     [{"zh": "要点 A（改写）", "src": [2, 3]}, {"zh": "要点 B", "src": [8, 9]}])
+        b2 = g(b1, v2, 6, "s_0123456789ab", self.LINES)
+        self.assertEqual([b["text"] for b in b2], ["结论一", "要点 A", "要点 B"])
+        self.assertEqual([b["id"] for b in b2], ["c1-1", "c1-2", "c1-3"])
+        self.assertIs(b2[0], b1[0])
+        # 合成失败上层原样再发上一版：句号没涨 → 一条不加
+        self.assertEqual(len(g(b2, v2, 12, "s_0123456789ab", self.LINES)), 3)
+        # 没段落（空壳）→ 原样
+        self.assertIs(g(b2, {"id": 1, "para": None}, 12, "s_0123456789ab", self.LINES), b2)
+
+    def test_bad_sid_drops_ref_keeps_bullet(self):
+        b = summary_job._grow_bullets([], self._c(3, {"zh": "结论", "src": [1]}, []), None,
+                                      "bad sid!", self.LINES)
+        self.assertEqual((b[0]["text"], b[0]["refs"]), ("结论", []))
+
+    def test_doc_summary_is_bullets_and_split_filters(self):
+        s = summary_job._Session.__new__(summary_job._Session)
+        s.sid, s.lock = "s_0123456789ab", __import__("threading").Lock()
+        s.duties = {}
+        # 拆章后旧章缩到 1–6：引在 8–9 的那条不再算旧章的
+        s.chapters = {1: {"id": 1, "lo": 1, "hi": 6, "status": "final", "title_zh": "旧章",
+                          "para": {"lead": {"zh": "整段"}, "body": []}}}
+        mk = lambda t, a, b: {"id": t, "text": t, "refs": [{"kind": "session", "sid": s.sid, "seq": [a, b]}]}
+        s.bullets = {1: [mk("甲", 1, 6), mk("乙", 8, 9)]}
+        doc = summary_job._doc(s, True)
+        self.assertEqual(doc["v"], 2)
+        ch = doc["chapters"][0]
+        self.assertEqual([b["text"] for b in ch["bullets"]], ["甲"])
+        self.assertEqual(ch["summary"], "甲")
+        s.bullets = {}
+        self.assertEqual(summary_job._doc(s, True)["chapters"][0]["summary"], "整段")

@@ -7,6 +7,7 @@
 	// 实时总结的数据由上课页轮询好传进来；这里只管显示、新章进来时跟到底（往上翻着看就不拽）。
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import type { SummaryChapter } from '#lib/api/index.ts';
+	import type { SessionRef } from '#lib/record/ref.ts';
 	import type { CapRow } from '#lib/demo/player.svelte.ts';
 	import RecapCard from './RecapCard.svelte';
 	import Segmented, { type SegItem } from '#lib/ui/Segmented.svelte';
@@ -31,6 +32,10 @@
 		rowTime: (seq: number) => string | null;
 		canJump: (seq: number) => boolean;
 		onjump: (id: number) => void;
+		/** 服务端句号 → 本页行号（接回的课差一个 seq_base；章节、要点用服务端句号，rowTime / canJump / onjump 吃本页行号） */
+		toRow: (seq: number) => number;
+		/** 要点的出处 → 屏上那一行；原话核不上 / 不在屏上 = null */
+		locate: (ref: SessionRef) => number | null;
 		onunmark: (row: CapRow) => void;
 		/** 同步出岔子时的一句（正常 = 空，不占地方） */
 		syncTrouble: string;
@@ -50,6 +55,8 @@
 		rowTime,
 		canJump,
 		onjump,
+		toRow,
+		locate,
 		onunmark,
 		syncTrouble,
 		pipSupported
@@ -99,7 +106,17 @@
 			</div>
 		{:else}
 			<div class="sum-scroll" bind:this={sumBox} onscroll={onSumScroll}>
-				<ChapterList {chapters} timeOf={rowTime} {onjump} {canJump} />
+				<ChapterList
+					{chapters}
+					timeOf={(seq) => rowTime(toRow(seq))}
+					onjump={(seq) => onjump(toRow(seq))}
+					canJump={(seq) => canJump(toRow(seq))}
+					onref={(ref) => {
+						const id = locate(ref);
+						if (id !== null) onjump(id);
+					}}
+					refOk={(ref) => locate(ref) !== null}
+				/>
 			</div>
 			<p class="sum-foot" role="status">
 				{sumError ? '这会儿连不上服务器，显示的是上一版' : sumAge}

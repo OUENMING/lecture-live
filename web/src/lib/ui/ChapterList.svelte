@@ -2,7 +2,9 @@
 	// 实时总结的章节列表（上课页侧栏 + 课后页笔记出来之前都用它）。纯展示：数据、跳转都由外面给。
 	// 一条细竖线串起各章（时间顺序），正在讲的那章圆点在呼吸；封好的章默认收起成「标题 + 两行」，点开看全文和要点。
 	// 颜色只走 --cl-sum-* 三档（外面按玻璃 / 纸面各给一套），默认是玻璃面的值。
+	// 12-15 起正文是只追加的要点（summary.json v2 的 bullets）：一条一行、新的接在后面；带出处的那条点了跳回原句。
 	import type { SummaryChapter } from '#lib/api/index.ts';
+	import type { SessionRef } from '#lib/record/ref.ts';
 
 	interface Props {
 		chapters: SummaryChapter[];
@@ -11,10 +13,13 @@
 		/** 给了就在展开处出「跳到这段字幕」；canJump 判这一句还在不在屏上 */
 		onjump?: (seq: number) => void;
 		canJump?: (seq: number) => boolean;
+		/** 给了就让要点可点：跳到它引的那句；refOk 判原话还核不核得上、在不在屏上 */
+		onref?: (ref: SessionRef) => void;
+		refOk?: (ref: SessionRef) => boolean;
 		/** 课后：没有「正在讲」，所有章都按封好的画 */
 		ended?: boolean;
 	}
-	let { chapters, timeOf, onjump, canJump, ended = false }: Props = $props();
+	let { chapters, timeOf, onjump, canJump, onref, refOk, ended = false }: Props = $props();
 
 	let open = $state<Record<number, boolean>>({});
 	const toggle = (idx: number) => (open[idx] = !open[idx]);
@@ -38,7 +43,20 @@
 					{#if t}<span class="meta"><span class="t">{t}</span></span>{/if}
 				</button>
 			{/if}
-			{#if c.summary}
+			{#if expanded && c.bullets.length}
+				<ul class="bul">
+					{#each c.bullets as b (b.id)}
+						{@const ref = b.ref}
+						<li>
+							{#if ref && onref && (refOk?.(ref) ?? true)}
+								<button class="bl" type="button" title="跳到这句字幕" onclick={() => onref(ref)}>{b.text}</button>
+							{:else}
+								<span class="bl">{b.text}</span>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{:else if c.summary}
 				<p class="sum" class:clamp={!expanded}>{c.summary}</p>
 			{/if}
 			{#if expanded && c.points.length}
@@ -199,6 +217,52 @@
 	}
 	.live .sum {
 		color: var(--fg);
+	}
+	/* 要点：和整段同一身字，一条一行；新的一条淡入接在后面（已出的不动） */
+	.bul {
+		margin: 2px 0 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 6px;
+		font-size: var(--fs-s);
+		line-height: 1.7;
+		color: var(--fg-2);
+	}
+	.live .bul {
+		color: var(--fg);
+	}
+	.bul li {
+		animation: in var(--move) var(--ease) both;
+	}
+	.bl {
+		display: block;
+		overflow-wrap: anywhere;
+	}
+	button.bl {
+		width: calc(100% + 12px);
+		margin: 0 -6px;
+		padding: 0 6px;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+		transition: background-color var(--fast) var(--ease);
+	}
+	button.bl:hover {
+		background: var(--hover);
+	}
+	button.bl:focus-visible {
+		outline: 2px solid var(--fg);
+		outline-offset: 1px;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.bul li {
+			animation: none;
+		}
 	}
 	.sum.clamp {
 		display: -webkit-box;

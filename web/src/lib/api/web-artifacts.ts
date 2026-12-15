@@ -3,10 +3,18 @@
 // 「还没出」（404 not_ready）是正常状态，回 null，不抛；其余失败照常抛 ApiError，由界面决定怎么说。
 
 import { ApiError, request, type FetchLike, sessionPath } from './http';
+import { asSessionRef, type SessionRef } from '../record/ref';
 
 export interface ArtifactOptions {
 	fetch?: FetchLike;
 	deadlineMs?: number;
+}
+
+/** 一条要点（v2，只追加：同一章后一版只在后面加，已有的不改）；ref = 出自哪几句原话，认不出 = null */
+export interface SummaryBullet {
+	id: string;
+	text: string;
+	ref: SessionRef | null;
 }
 
 /** summary.json 里的一章（§5：字段名就这几个） */
@@ -19,6 +27,8 @@ export interface SummaryChapter {
 	closed: boolean;
 	summary: string;
 	points: string[];
+	/** v2 起有；老版 runner 写的 = [] */
+	bullets: SummaryBullet[];
 }
 
 /** summary.json 里的一项「要办的事」（§5：id = sha1(quote) 前 12 位） */
@@ -86,6 +96,20 @@ function normDuties(raw: unknown): SummaryDuty[] {
 	return out;
 }
 
+function normBullets(v: unknown): SummaryBullet[] {
+	if (!Array.isArray(v)) return [];
+	const out: SummaryBullet[] = [];
+	for (const b of v) {
+		if (!b || typeof b !== 'object') continue;
+		const o = b as Record<string, unknown>;
+		const text = str(o.text).trim();
+		if (!text) continue;
+		const refs = Array.isArray(o.refs) ? o.refs : [];
+		out.push({ id: str(o.id) || `b${out.length + 1}`, text, ref: asSessionRef(refs[0]) });
+	}
+	return out;
+}
+
 /** 服务端多给 / 少给字段都不让界面崩：逐字段收窄，章节按 idx 排 */
 function normalize(raw: unknown): LiveSummary | null {
 	if (!raw || typeof raw !== 'object') return null;
@@ -99,7 +123,8 @@ function normalize(raw: unknown): LiveSummary | null {
 			end_seq: num(c.end_seq),
 			closed: c.closed !== false,
 			summary: str(c.summary).trim(),
-			points: (Array.isArray(c.points) ? c.points : []).map(str).map((p) => p.trim()).filter(Boolean)
+			points: (Array.isArray(c.points) ? c.points : []).map(str).map((p) => p.trim()).filter(Boolean),
+			bullets: normBullets(c.bullets)
 		}))
 		.filter((c) => c.title || c.summary)
 		.sort((a, b) => a.idx - b.idx);

@@ -3,7 +3,7 @@
 
 在子进程里把 AppKit / Foundation / objc / mlx 塞成 None（import 即 ImportError，
 模拟没装 PyObjC / mlx 的 Linux）后 import summary_job 必须成功，且逐段刷新确实关掉
-（`REFRESH_GAP_S == inf`）。全程 HOME 指向临时目录；不联网、不花钱。
+（12-15 起是打开的：`REFRESH_GAP_S` 用桌面默认 60）。全程 HOME 指向临时目录；不联网、不花钱。
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ for m in ("AppKit", "Foundation", "objc", "PyObjCTools", "mlx", "mlx.core"):
 sys.path.insert(0, {_REPO!r})
 sys.path.insert(0, {_RUNNER!r})
 import summary_job
-assert summary_job._live.REFRESH_GAP_S == float("inf"), "REFRESH_GAP_S 没关"
+assert summary_job._live.REFRESH_GAP_S == 60.0, "逐段刷新该用桌面默认（12-15 F1 打开）"
 print("IMPORT_OK")
 """
 

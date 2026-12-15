@@ -56,7 +56,8 @@ export {
 	type ArtifactOptions,
 	type LiveSummary,
 	type SummaryDuty,
-	type SummaryChapter
+	type SummaryChapter,
+	type SummaryBullet
 } from './web-artifacts';
 import { getSummary, getNote } from './web-artifacts';
 import type { ArtifactOptions, LiveSummary } from './web-artifacts';

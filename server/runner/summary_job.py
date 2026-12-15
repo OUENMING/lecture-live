@@ -5,8 +5,12 @@
 桌面状态机（每课一个实例 + 自己的 worker 线程，模型调用不占 tick）→ 章节有变化才 `put_summary`
 （契约 §5）→ 课消失（下课 / 3 h 没动静）时收尾后写回 `final=true`。永不抛。
 对外接口：只有 `tick`。为什么：桌面 0 行改动、依赖全注入（`main.py:4335` 是接线样板）；
-`REFRESH_GAP_S=inf` 只关逐段刷新，每章 ≈2 次调用（W16 §K 实测）；计费头与 W23 同一 seam ——
-包一层 `llm_client.headers`（全仓唯一头出口），contextvar 带 `X-ClassLive-Bill-To: <hash16>`。
+计费头与 W23 同一 seam —— 包一层 `llm_client.headers`（全仓唯一头出口），contextvar 带
+`X-ClassLive-Bill-To: <hash16>`。
+2026-12-15 F1（docs/PLAN-record-foundation-20261214.md §4）：
+· 逐段刷新打开，和桌面同一套闸（≥60 s 且新增 ≥3 句；原来 `REFRESH_GAP_S=inf`，每章只有开章和封章两版）。
+· 段落改成**只追加**的要点 `bullets`：每版只收「讲新内容」的那几条，已出的不改写（`_grow_bullets`）；
+  每条带一个 Ref（句号区间 + 原话引文，`record_ref`），网页点了能跳回原句、能核对原话还在不在。
 """
 from __future__ import annotations
 
@@ -30,14 +34,13 @@ except ImportError:                  # 脚本式 import（server/runner 在 sys.
             pass
 
 import live_summary as _live
+import record_ref as _ref
 # 2026-12-08 一些事儿：复用桌面的纯函数（识别 / 日期换算），一条不另写
 import duty as _duty
 #: summary.json 里一条「一些事儿」的字段（契约 §5）：就这几个 —— zh / src 那些留在桌面那条路
 _DUTY_KEYS = ("type", "title", "quote", "quote_kind", "date", "alt_date", "time",
               "inferred", "phrase", "undecided")
-# W16 §K：只关「逐段刷新」这一支（`_maybe_interim` 运行时读模块全局），
-# 首段（FIRST_INTERIM_AFTER_S=0）与封章照旧 → 每章 ≈2 次模型调用。
-_live.REFRESH_GAP_S = float("inf")
+# 逐段刷新用桌面默认（`_live.REFRESH_GAP_S` / `REFRESH_MIN_NEW`）：每章调用从 ≈2 次变 ≈6–8 次（Owen 12-15 同意）。
 
 MAX_SESSIONS = 20                      # 契约：同时进行的课最多 20 节
 FINISH_TIMEOUT_S = 110.0               # 收尾 ≤120 s（契约），跑在它自己的线程里
@@ -117,6 +120,9 @@ class _Session:
         self.done = False              # 可从 state 移除
         self.lock = threading.Lock()
         self.chapters = {}             # 章 id → 最新 emit 记录（worker 线程写）
+        self.lines = []                # 已喂的句子 {seq, en, t}（seq 升序）：造 Ref 的引文用
+        self.bullets = {}              # 章 id → 只追加的要点（`_grow_bullets`）
+        self.seen_hi = {}              # 章 id → 上一版要点覆盖到的最大句号
         self.duties = {}               # id → 一些事儿条目（先到先占，同 id 只留第一份）
         self.running = threading.Event()
         self.running.set()
@@ -138,7 +144,13 @@ class _Session:
         if kind == "chapter":
             c = p.get("chapter") or {}
             with self.lock:
-                self.chapters[c.get("id")] = c
+                cid = c.get("id")
+                self.chapters[cid] = c
+                got = _grow_bullets(self.bullets.get(cid, []), c, self.seen_hi.get(cid),
+                                    self.sid, self.lines)
+                self.bullets[cid] = got
+                if c.get("para"):
+                    self.seen_hi[cid] = max(self.seen_hi.get(cid) or 0, int(c.get("hi") or 0))
                 self.dirty = True
         elif kind == "deadline":
             self._offer_duty(p)
@@ -165,6 +177,52 @@ class _Session:
             pass
 
 
+def _ref_for(sid: str, lines: list, src: list):
+    """一条要点的 Ref（JSON 形，带引文）：区间 = src 的首尾句号；句子还没喂到 → 不带引文。"""
+    a, b = min(src), max(src)
+    ref = {"kind": "session", "sid": sid, "seq": [a, b]}
+    ts = [float(ln["t"]) for ln in lines if a <= ln["seq"] <= b]
+    if ts:
+        ref["t"] = [min(ts), max(ts)]
+    q = _ref.quote_for(lines, a, b)
+    if q:
+        ref["quote"] = q
+    try:
+        _ref.format_ref(ref)               # 形状闸：坏 sid / 坏句号 → 不带 Ref，要点照出
+    except ValueError:
+        return None
+    return ref
+
+
+def _grow_bullets(old: list, c: dict, seen_hi, sid: str, lines: list) -> list:
+    """S11 只追加：这一版段落里「讲新内容」的句子接到旧要点后面，旧的一条不动。
+
+    新内容 = 引用的最大句号 > 上一版覆盖到的句号（`seen_hi`；第一版 = 整段都算新）。
+    `lead`（结论句）每版都会重写，只在第一版收；之后只收 `body` 里的新句。
+    段落合成失败时上层原样再发上一版 —— 句号没涨，这里自然什么都不加。
+    """
+    para = c.get("para")
+    if not isinstance(para, dict):
+        return old
+    first = seen_hi is None and not old
+    items = ([para.get("lead")] if first else []) + list(para.get("body") or ())
+    floor = 0 if first else int(seen_hi or 0)
+    out = list(old)
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        src = [x for x in (it.get("src") or ()) if isinstance(x, int)]
+        text = str(it.get("zh") or it.get("en") or "").strip()
+        if not src or not text or max(src) <= floor:
+            continue
+        b = {"id": f"c{c.get('id')}-{len(out) + 1}", "text": text, "refs": []}
+        ref = _ref_for(sid, lines, src)
+        if ref:
+            b["refs"].append(ref)
+        out.append(b)
+    return out
+
+
 def _para_zh(para) -> str:
     if not isinstance(para, dict):
         return ""
@@ -179,22 +237,31 @@ def _para_zh(para) -> str:
 
 
 def _doc(s: _Session, final: bool) -> dict:
-    """契约 §5 的形状 —— 字段一个不多一个不少。"""
+    """契约 §5 的形状（v2：顶层 `v`、每章 `bullets`）—— 字段一个不多一个不少。"""
     with s.lock:
         chs = sorted(s.chapters.values(), key=lambda c: c.get("id") or 0)
-    chapters = [{
-        "idx": i + 1,
-        "title": str(c.get("title_zh") or c.get("title") or ""),
-        "start_seq": int(c.get("lo") or 0),
-        "end_seq": int(c.get("hi") or 0),
-        "closed": c.get("status") == "final",
-        "summary": _para_zh(c.get("para")),
-        "points": [z for z in (str(x.get("zh") or x.get("en") or "")
-                               for x in (c.get("sentences") or ())) if z.strip()],
-    } for i, c in enumerate(chs)]
+        bullets = {k: list(v) for k, v in s.bullets.items()}
+    chapters = []
+    for i, c in enumerate(chs):
+        lo, hi = int(c.get("lo") or 0), int(c.get("hi") or 0)
+        # 拆章后旧章的范围缩了：落到新章那边的要点不再算这一章的（新章自己会重新收）
+        bl = [b for b in bullets.get(c.get("id"), ())
+              if not b["refs"] or lo <= b["refs"][0]["seq"][0] <= hi]
+        chapters.append({
+            "idx": i + 1,
+            "title": str(c.get("title_zh") or c.get("title") or ""),
+            "start_seq": lo,
+            "end_seq": hi,
+            "closed": c.get("status") == "final",
+            # 老版网页只读 summary：给它同一份只追加的要点，一条一行（没要点时退回整段）
+            "summary": "\n".join(b["text"] for b in bl) or _para_zh(c.get("para")),
+            "points": [z for z in (str(x.get("zh") or x.get("en") or "")
+                                   for x in (c.get("sentences") or ())) if z.strip()],
+            "bullets": bl,
+        })
     with s.lock:
         duties = list(s.duties.values())
-    return {"session_id": s.sid,
+    return {"v": 2, "session_id": s.sid,
             "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "final": bool(final), "chapters": chapters, "duties": duties}
 
@@ -221,7 +288,10 @@ def _feed(client, s: _Session) -> None:
     newest = s.vbase
     for l in lines:
         seq, t = int(l.get("seq") or 0), float(l.get("t") or 0.0)
-        s.summ.feed((seq, _hms(t), str(l.get("en") or ""), str(l.get("zh") or "")))
+        en = str(l.get("en") or "")
+        with s.lock:                   # 先记下原文再喂：章节回来时引文一定找得到
+            s.lines.append({"seq": seq, "en": en, "t": t})
+        s.summ.feed((seq, _hms(t), en, str(l.get("zh") or "")))
         s.after = max(s.after, seq)
         newest = max(newest, t)
     # ⚠️ 先喂完再推时钟：窗口边界只由「批与批之间 ≥75 s 的内容差」决定，批内不裂。

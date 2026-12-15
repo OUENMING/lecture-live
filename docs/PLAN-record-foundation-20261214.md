@@ -85,19 +85,24 @@ interface ClassEvent {
 |---|---|---|---|
 | **F0 ✅** | Ref 两份实现 + 共用判据（TS 5 条、Python 5 条；把 Python 的 `changed` 分支故意改坏，判据会红） | 本分支 | 已完成 |
 | **F1** | 实时总结要点挂 Ref：runner 的 `summary_job` 用 `record_ref.quote_for` 给每条要点造 Ref；`summary.json` 加 `v:2` 和 `bullets`；网页的要点点了能跳回原句。同时把调研 S1（打开逐段刷新）和 S11（只追加）一起做 | 任务池第 2 项「实时总结重构」 | 1–1.5 天（不算提示词 A/B） |
-| **F2** | 标记、一些事儿、课前回顾都带 Ref；标记课上就同步到服务端（不再只存本机） | 课后页 / 回顾卡 | 约 1 天 |
+| **F2** | 标记、一些事儿、课前回顾都带 Ref；标记课上就同步（§5.1 第 10 条）；meta 加 `client_sid`（第 8 条）；**先修句号重用**（第 9 条，只动网页，可以提前单独做） | 课后页 / 回顾卡；Worker 部署 1 次 | 约 1.5 天 |
 | **F3** | 事件真正落存储：服务端在 WebSessions DO 里用 `ctx.storage.sql` 建 `events` 表（照 LiveStore 的列）；本机 IndexedDB 升到 v2，加 `events` 库；同步复用现有的 `createSyncer` | 问答 P1 开工前 | 2–3 天 |
 | **F4** | 问答 P1：`ai.msg` 事件 + `UIMessage` parts；检索返回 `Hit{ref}`；引用逐字核对用 `resolveRef` | AI 中心 P1 | 按 P1 排 |
 | **F5**（看情况） | 桌面换 Tauri 时评估迁到 LiveStore（Tauri 适配器 + Cloudflare 同步）；事件格式不用改 | 桌面重构 | 到时候再调研 |
 
 ## 5. 重构时要小心的
-1. **会话号三种并存**：所有新代码都按「Ref 里存什么号就认什么号，读时用 `resolveSession` 互认」来写，不要在页面里自己拼 `cl.srv.*`。（canon-contract 已经钉住了本机号的正则只许出现在一处。）
+1. **会话号三种并存**（改法见 §5.1 第 8 条）：所有新代码都按「Ref 里存什么号就认什么号，读时用 `resolveSession` 互认」来写，不要在页面里自己拼 `cl.srv.*`。（canon-contract 已经钉住了本机号的正则只许出现在一处。）
 2. **句号不连续**：区间语义是「范围内真有的句子」，不要用 `seq - 1` 当数组下标。runner 转桌面 Markdown 时的 `n` 是位置，**不能当句号写进 Ref**（同一行里的 `seq` 才是）。F1 要从 runner 拿真句号（`summary_job` 喂进去的就是 `seq`）。
 3. **桌面笔记流水线会改原文**（碎句合并、整课精修）：Ref 的引文要从**直播定稿的 EN** 取，不从精修后的文本取，否则一核对就是 `changed`。
 4. **`summary.json` 有老读者**（已上线的网页 1.4.0）：新字段只加不改，`v:2` 并存，等老版本没人用了再删老字段。
 5. **R2 前缀**：新产物（事件、问答线程）一律放在 `web/<hash>/sessions/<sid>/` 下面，这样「删光我的数据」`DELETE /v1/web/data` 能一并删掉（有测试钉着）。
 6. **提示词白名单**：F1 如果改了网页端走 Worker 的提示词，要重新生成并校验 `gen-prompt-allow.py --check`；runner 自己调模型，不经过这道闸。
-7. **main 上还有 19 个提交等 BLDdoc 审查完一起上线**：地基分支不碰 Worker 和部署，等那批上线后再 rebase。
+7. **合并走「多会话接活」**：交回总筹验收后才进 main；F2 要改 Worker（下面 §5.1 的 8–10 条），部署前先跑 `tools/clweb.py` 看有没有人在上课。
+
+### 5.1 与总筹（Soniox WebSocket 会话）12-15 对过的结论（main c369b4b 现查，我回源抽查了 project.ts / connect.ts / web-session.js）
+8. **会话号**：不换主键（`s_` 已写进 R2 前缀和 5 处 `SESSION_ID_RE`，老课永远是 `s_`）。开课的 Idempotency-Key 本来就是本机号，但只在 DO 里存 24 h（`idem:` 键）。改法：`#open` 把它写进 meta 的 `client_sid`（入库前过 `LOCAL_SID` 正则），`list` / `get` 时一起返回；`resolveSession` 以服务端返回的为准，`cl.srv.*` 降为离线兜底。老课没有这个字段，只能靠本机映射。桌面会话号要不要进这张表：未核。
+9. **句号会被重用（真 bug，接回时）**：句号 = `finals.length + 1`（`core/project.ts`），同一页里单调不回退。但一句要译完或放弃才落盘（`connect.ts` 的 `persist`），刷新接回时 `seqBase` = 本机库里最大的句号，所以刷新那一刻已经封口、还在译的一两句会被新页**重用同一个号**。旧页对这些号打的标记、造的 Ref，接回后会指到别的句子。Ref 的原话核对能把这种情况报成 `changed`，但根子要修：每封口一句就把最大句号记进本机，接回时取 `max(记下的, 库里最大的)`，留空号，不重用。换浏览器接回同一节能不能接上：未核。
+10. **标记课上同步**：不塞进 `putLines`（两者的确认和重试语义不同）。单开一个幂等的全量接口 `PUT /v1/web/session/:id/marks`，标记变了防抖约 3 s 发一次，页面隐藏时再补发一次；下课的 `endSession` 照旧带上标记，当最终版。DO 请求量可以忽略（免费档 10 万/天，12-01 峰值 6.7 万）。
 
 ## 6. 待 Owen 定
 1. F1 是否就按「要点挂 Ref + 打开逐段刷新 + 只追加」一起做（推荐），还是先只挂 Ref、不改总结行为？

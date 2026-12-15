@@ -1,10 +1,12 @@
 """路由判据：同一批 15 题 × 中英两种问法，四个 Clef（Workers AI 免费池，经本机 wrangler dev）+ DeepSeek V4.1（CommandCode）。"""
 import json, sys, time, concurrent.futures as cf, urllib.request
 D = "/private/tmp/claude-501/s/989277198049/scratchpad/aitest/"
-items = json.load(open(D + "items.json"))
+import os
+items = json.load(open(os.environ.get("ITEMS", D + "items.json")))
+LANGS = os.environ.get("LANGS", "en,zh").split(",")
 ROUTES = {
     "text": "A short written answer is enough; no visual or interactive component is needed",
-    "supply_demand": "Needs a supply and demand chart (curves, equilibrium, shifts, tax wedges)",
+    "supply_demand": "Needs a market chart: demand / supply / marginal revenue / marginal cost curves, equilibrium, surplus areas, shifts or tax wedges",
     "elasticity_calc": "Needs an interactive elasticity calculator where the student changes prices and quantities",
     "distribution": "Needs a probability distribution chart (normal, binomial, ...)",
     "table": "Needs a table that lays out numbers side by side",
@@ -33,6 +35,22 @@ def clef(model, it, lang):
     return {"route": a["route"]["choice"], "grounded": a["grounded"]["noul"] >= 0.5, "p_ground": a["grounded"]["noul"],
             "ms": r["ms"], "tok": r["out"].get("usage", {}).get("input_tokens")}
 
+JEV_TOK = open(os.path.expanduser("~/.classlive/jev-token")).read().split()[0]
+def jev(it, lang):
+    body = {"model": "typesafe/jev", "state": state(it, lang), "questions": {
+        "route": {"type": "choice", "instructions": "How should the assistant answer this student's question?", "criteria": ROUTES},
+        "grounded": GROUND}}
+    t = time.time()
+    req = urllib.request.Request("https://api.commandcode.ai/provider/v1/systemone", json.dumps(body).encode(),
+        {"content-type": "application/json", "authorization": "Bearer " + JEV_TOK, "user-agent": "ClassLive/0.0 (+https://github.com/OUENMING/lecture-live)"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            a = json.load(r)["answers"]
+    except urllib.error.HTTPError as e:
+        return {"err": f"{e.code} {e.read()[:200]!r}"}
+    return {"route": a["route"]["choice"], "grounded": a["grounded"]["noul"] >= 0.5, "p_ground": a["grounded"]["noul"],
+            "ms": int((time.time() - t) * 1000), "tok": None}
+
 def deepseek(it, lang):
     sys_p = ("You route a student's question about a lecture. Answer with JSON only: "
              '{"route": one of ' + json.dumps(list(ROUTES)) + ', "grounded": true|false}.\n'
@@ -50,13 +68,12 @@ def deepseek(it, lang):
     except Exception as e:
         return {"err": repr(e)[:200], "ms": ms}
 
-import os
 MODELS = os.environ.get("MODELS", "clef-flash,clef,clef-2,clef-omni,deepseek-v4.1").split(",")
-jobs = [(m, it, lang) for m in MODELS for it in items for lang in ("en", "zh")]
+jobs = [(m, it, lang) for m in MODELS for it in items for lang in LANGS]
 def run(j):
     m, it, lang = j
     try:
-        out = deepseek(it, lang) if m == "deepseek-v4.1" else clef(m, it, lang)
+        out = deepseek(it, lang) if m == "deepseek-v4.1" else jev(it, lang) if m == "jev" else clef(m, it, lang)
     except Exception as e:
         out = {"err": repr(e)[:200]}
     return {"model": m, "id": it["id"], "lang": lang, "want_route": it["route"], "want_ground": it["grounded"], **out}

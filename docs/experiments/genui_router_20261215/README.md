@@ -54,3 +54,19 @@ Jev 走 CommandCode（`typesafe/jev`，`~/.classlive/jev-token`）；路由描�
 - 真问题 2 个：① ASR 错字被「理解」成数 —— 原文 "seven by fifty" 写成「均衡数量 7.50」；② 弹性计算器缺起点时自己挑了 `p1=0, p2=1`。其余标红的数字核过是误报（表头里的「个人 2」「P1」、步骤编号）。
 - 定性图（MR=MC 示意、横向加总）没有合适组件，模型全用文字说明 —— 目录缺「示意图」类组件。
 - 慢：中位 12.6 s（输出约 1.3k token，其中思考约 700）；要上线得流式渲染，或关思考再测一轮。
+
+## 4. 第三轮：能不能关思考 / 用户等多久（12-15 晚，Owen 选「1」）
+
+- **CommandCode 关不掉 DeepSeek 的思考**：magpie 模型后缀 `:none` `:off` `:minimal` `:low` 和请求参数 `thinking:{type:disabled}` `reasoning_effort:none` `reasoning:{enabled:false}` `enable_thinking:false` `chat_template_kwargs` 九种写法都试了，`reasoning_tokens` 一直 > 0（同 CommandCode issue #697 那条已知问题）。
+- 所以改测**流式下用户实际等多久**（`genui-stream.mjs`，同 18 题，结果只放本机 `genui-stream.json`）：
+
+| 时刻（中位） | 毫秒 |
+|---|---|
+| 第一个思考 token | 1 563 |
+| 第一个正文字（思考结束） | 8 808（p90 11 690） |
+| 第一个组件出现 | 9 263 |
+| 第一个数据组件（图 / 表 / 计算器） | 10 204 |
+| 全部完成 | 12 822（p90 15 740） |
+
+- 思考约 720 token、吃掉约 7 秒；正文本身只要约 4 秒。**关掉思考估计首个组件约 2–3 秒、整套约 5–6 秒**（推算，未实测）。
+- 质量与上一轮一致：18/18 校验、引用 0 错。

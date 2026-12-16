@@ -754,3 +754,50 @@ test("⑱ AI_ASK_PRIMARY=or：先打 OpenRouter、cc 当备；OpenRouter 慢 →
     assert.equal(up.calls.length, 0);
   } finally { up.restore(); }
 });
+
+test("⑲ 主为 or：cc（对冲备用）那份带乱字不许胜出 → 继续等 OpenRouter；OpenRouter 也失败才退回用 cc 那份（标未核实、kept_garbled）；主为 cc 时不变", async () => {
+  const garbled = chatJson({ found: true, segments: [{ text: "央行压低zia长期利率。", cites: [] }] });
+  const clean = chatJson({ found: true, segments: [{ text: "弹性衡量反应。", cites: [] }] });
+  const noDs = (up) => assert.equal(up.calls.filter((c) => c.url.includes("api.deepseek.com")).length, 0, "api.deepseek.com 0 次");
+
+  const h = harness({ env: { AI_ASK_PRIMARY: "or", AI_ASK_HEDGE_MS: "40" } });
+  const code = await h.addCode();
+  const sid = await endedSession(h, code);
+
+  // OpenRouter 慢（300 ms）但干净、cc 先回却带乱字：等到 OpenRouter，OpenRouter 胜出
+  let up = fakeUpstreams((u) => (u === OR ? { ...clean, delay: 300 } : garbled));
+  try {
+    const r = await h.ask(code, sid);
+    assert.deepEqual(up.calls.map((c) => c.url), [OR, CC]);
+    assert.equal(r.meta.winner, "or");
+    assert.equal(r.meta.hedged, true);
+    assert.match(r.meta.upstream, /cmd:200:garble/);
+    assert.equal(r.meta.kept_garbled, undefined);
+    assert.equal(r.events.find((e) => e.type === "text").text, "弹性衡量反应。");
+    noDs(up);
+  } finally { up.restore(); }
+
+  // OpenRouter 失败、cc 带乱字：退回用 cc 那份，这段标未核实
+  up = fakeUpstreams((u) => (u === OR ? { status: 500, json: {} } : garbled));
+  try {
+    const r = await h.ask(code, sid);
+    assert.equal(r.meta.winner, "cc");
+    assert.equal(r.meta.kept_garbled, true);
+    assert.equal(r.meta.garble_hits, 1);
+    assert.equal(r.events.find((e) => e.type === "text").verified, false);
+    noDs(up);
+  } finally { up.restore(); }
+
+  // 主为 cc（默认）：cc 带乱字照常胜出（只标未核实），不去问 OpenRouter
+  const h2 = harness({ env: { AI_ASK_HEDGE_MS: "40" } });
+  const code2 = await h2.addCode();
+  const sid2 = await endedSession(h2, code2);
+  up = fakeUpstreams(() => garbled);
+  try {
+    const r = await h2.ask(code2, sid2);
+    assert.deepEqual(up.calls.map((c) => c.url), [CC]);
+    assert.equal(r.meta.winner, "cc");
+    assert.equal(r.meta.kept_garbled, undefined);
+    noDs(up);
+  } finally { up.restore(); }
+});

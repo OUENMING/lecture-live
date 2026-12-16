@@ -116,8 +116,10 @@ cc 走订阅额度；退到 OpenRouter 时按它的现价算，上线前现查�
 | 乱字检查 | — | 回答段落里出现「3 个字母以上、不是全大写、整节转录里没有」的英文词 → 这段标未核实（灰字 + 标签，不删内容），data-meta `garble_hits` 计数（总筹 12-16 批） | v0-d 36 个回答里 4 个夹英文碎片（zia / hund / Simple / Tower）。离线量 5 轮 191 个回答：命中 11、误伤 1（domiciled 那种转录拼写不同的真术语）、漏 1。**查不出**：中文乱字（「此时收敛时」「抵押抓住机会」）和数字碎片（「386」，像漏出来的句号）—— 留到 OpenRouter 对照跑完再定上游 |
 | 正文等待 | 固定 3 s | 每一跳的总预算 = 等头 + 等正文；头到了以后正文能等这一跳剩下的全部时间 | 12-16 线上冒烟第 1 次：点名 openrouter，200 头约 3 s 到、正文 3 s 后被判 bodytimeout（OpenRouter 非流式先回头、写完才给正文；cc 写完才回头，所以 v0 本机一直没暴露） |
 | 失败诊断 | — | 问答失败时错误 data-meta 带 `diag`：失败那一跳 hop / budget_ms / head_ms / body_wait_ms / abort_by（header_timer · body_timer · signal · 空）/ fail_ms / err | 12-16 线上冒烟第 2 次（9c3fc3c 已部署，线上脚本核过含修复）仍 `or:200:bodytimeout` 约 6.06 s；本机 Node 和 workerd（wrangler dev）+ 真 OpenRouter（头约 3 s、之后每 3 s 一段空白保活）同一份代码都能等到 10–30 s 成功 —— 线上复现不了，靠这条时间线定因 |
-| 主上游可配 | cc 固定为主 | env `AI_ASK_PRIMARY` = or / cc（默认 cc，等 Owen 拍板）：主为 or 时 OpenRouter 先打、截断在 OpenRouter 上加倍、慢 `AI_ASK_HEDGE_MS` 并发 cc；预热只在主为 cc 时做；两种都不打直连 | or-1（12-16）：OpenRouter 召回 93%（cc 94%）、错指 0、乱字 0/39（cc 4/36）、p50 2.1 s（cc 5.9 s）、超时 0（cc 3） |
+| 主上游可配 | cc 固定为主 | env `AI_ASK_PRIMARY` = or / cc（代码默认 cc；**Owen 12-16 定 or**，写在 wrangler.toml [vars]，回滚改回 cc）：主为 or 时 OpenRouter 先打、截断在 OpenRouter 上加倍、慢 `AI_ASK_HEDGE_MS` 并发 cc；预热只在主为 cc 时做；两种都不打直连 | or-1（12-16）：OpenRouter 召回 93%（cc 94%）、错指 0、乱字 0/39（cc 4/36）、p50 2.1 s（cc 5.9 s）、超时 0（cc 3） |
 | 金额单位 | 「数字照原话」 | prompt 第 5 条加：金额和数量保留原文数字和单位，可括号给中文换算（「290 billion（2900 亿）」），拿不准只写原文 | or-1 b1 把 290 billion 写成「290（亿欧元）」；golden b1 的问题本身写的是「250 亿」（原文 250 billion），模型照搬了问题的单位 |
+| cc 乱字不许胜出 | — | 主为 or 时，cc（对冲备用）那份乱字检查命中 → 不算赢、继续等 OpenRouter 到截止；OpenRouter 也没出合法答案才退回用它（标未核实，data-meta `kept_garbled`） | 温度对照 236 次 cc：乱字 17–18%、与温度无关，garble_hits 只抓到一半左右 |
+| 计价 | 保守占位 200 / 50 / 800 分每百万 | 210 / 6 / 810（输入 / 缓存 / 输出）：FAST_LLM_ORDER 三家里最贵一档 × 6.7，往上取整；只按 inference-net 是 69 / 6 / 402 | 12-16 现查 OpenRouter endpoints；缓存价原占位高了 8 倍 |
 | `max_tokens` | 未定 | 2000（回答 ~600 + 引文 JSON ~300，留 2 倍） | v0-a 1500 截断 1 题 |
 | prompt | — | 转录包进 `<transcript>` 信封（原文里伪造的标签换全角）；「讲没讲过」= 有解释 / 推导 / 举例才算讲过；先答所问，题外最多 1 段「延伸：」；每条论断引 1–2 句 | 调研打包 §9.5 信封；v0-a：f6 顺口提过判成讲过、回答是基线 3 倍长 |
 

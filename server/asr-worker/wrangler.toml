@@ -224,3 +224,5 @@ FAST_LLM_HEDGE_MS = "800"
 PROBE_ARMS = "or:inference-net/fp8,or:alibaba,or:baidu/fp8,or:wafer/us,deepseek"
 PROBE_RATE = "0.25"
 PROBE_UNTIL = "2026-12-22"
+# 课后问答主上游（Owen 12-16 定：OpenRouter 为主，cc 当对冲备用；cc 乱字 17–18%、与温度无关）。回滚：改回 "cc" 重新部署
+AI_ASK_PRIMARY = "or"

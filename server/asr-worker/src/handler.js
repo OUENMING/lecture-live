@@ -119,7 +119,7 @@ import { adminTail } from "./admin-tail.js";
 import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, coursePoolRoute, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { docRoute } from "./doc-routes.js";
-import { askRoute, askUpstream } from "./ai-ask.js";
+import { askRoute, askUpstream, _resetAskWarm } from "./ai-ask.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
 import { RECAP_KINDS, attachSessionTitles, matchRecapPath, webRecapRoute } from "./web-recap.js";
 import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, webLinesGetRoute, withTimeout } from "./runner-routes.js";
@@ -607,7 +607,7 @@ const orChatAttempt = (env, body, callClass = "", probe = {}) =>
 //    测试码点名档位 / 头等待照认（状态用完即扔）；点名 X-ClassLive-Route: cc 时不给 OpenRouter（A/B 要的就是 cc）。
 const askCcState = { down: 0, bad: 0 };
 const askOrState = { down: 0, bad: 0 };
-export function _resetAsk() { askCcState.down = 0; askCcState.bad = 0; askOrState.down = 0; askOrState.bad = 0; }
+export function _resetAsk() { askCcState.down = 0; askCcState.bad = 0; askOrState.down = 0; askOrState.bad = 0; _resetAskWarm(); }
 function askTransport(env, request, ev) {
   const probe = testProbe(env, ev.name, (k) => request.headers.get(k));
   const forcedCc = request.headers.get("x-classlive-route") === "cc" && routeOverrideAllowed(env, ev.name);
@@ -633,12 +633,36 @@ function askTransport(env, request, ev) {
     cc: (body, ms, signal) => run(ccState, () => attemptLongChat({ body, prefix: "cmd", state: ccState, send: () => fetchTwoPhase(CMD_CHAT_URL, {
       authorization: `Bearer ${ccKey}`, "content-type": "application/json", "user-agent": CMD_CHAT_UA,
     }, cmdChatBody(env, body, "ask", probe), ms, 3000, signal) }), signal),
+    // 预热专用：直接要 cc 的回包和 usage（max_tokens 1 必然 length，这里不当失败、不碰冷却）
+    ccRaw: async (body, ms) => {
+      let ph;
+      try {
+        ph = await fetchTwoPhase(CMD_CHAT_URL, {
+          authorization: `Bearer ${ccKey}`, "content-type": "application/json", "user-agent": CMD_CHAT_UA,
+        }, cmdChatBody(env, body, "ask", probe), ms, 3000);
+        const { r } = ph;
+        if (!r.ok) { await r.body?.cancel(); return { ok: false, up: `cmd:${r.status}` }; }
+        const j = await r.json().catch(() => null);
+        return { ok: !!j, usage: j?.usage, up: "cmd:200" };
+      } catch (e) {
+        return { ok: false, up: `cmd:${e?.name === "AbortError" ? "timeout" : "err"}` };
+      } finally {
+        ph?.done();
+      }
+    },
     or: (body, ms, signal) => run(askOrState, () => attemptLongChat({ body, prefix: "or", state: askOrState, send: () => fetchTwoPhase(OPENROUTER_URL, {
       authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json",
     }, fastLlmBody(env, body), ms, 3000, signal) }), signal),
   };
 }
 const askModel = (env, body, opts) => askUpstream(askTransport(env, opts.request, opts.ev), body, opts);
+const askWarm = async (env, body, { request, ev, ms }) => {
+  const t = askTransport(env, request, ev);
+  if (!t.ccReady()) return { ok: false, up: "cmd:cooldown" };
+  const r = await t.ccRaw(body, ms);
+  ev.up = r.up;
+  return r;
+};
 
 const openCodeAttempt = (env, body, session, ver = "", deadlineS = 0) =>
   attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver, deadlineS) });
@@ -1792,7 +1816,7 @@ async function webRoute(request, env, ctx, ev, path) {
   // 码在不在 / 吊销 / 过期 / 每分钟限流 / 钱包由 Passes 的 /ai/ask-gate 一次判完（ai-ask.js）。
   if (hit.kind === "ask") {
     ev.name = code.split("-")[1];
-    return askRoute(request, env, ctx, ev, { hash, code, install }, { passes, callModel: askModel });
+    return askRoute(request, env, ctx, ev, { hash, code, install }, { passes, callModel: askModel, warmModel: askWarm });
   }
   const terms = TERMS_KINDS.includes(hit.kind);
   const data = DATA_KINDS.includes(hit.kind);

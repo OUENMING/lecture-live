@@ -88,6 +88,8 @@ const AI_FIELDS = {
   ask: ["fen", "asks", "tokens_in", "tokens_out", "cache_hit"],
   // 问答对冲输掉、被取消的那一路（ai-ask.js hedgeBill）：拿不到真用量，按输入估
   ask_hedge: ["fen", "calls", "tokens_in"],
+  // 问答首问预热（ai-ask.js ③'）：max_tokens 1 那一次的真用量
+  ask_warm: ["fen", "calls", "tokens_in", "cache_hit"],
 };
 const month = (now) => new Date(now).toISOString().slice(0, 7);
 const day = (now) => new Date(now).toISOString().slice(0, 10);

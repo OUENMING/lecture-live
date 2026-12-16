@@ -96,6 +96,7 @@ export function parseAskBody(b) {
   if (!b || typeof b !== "object" || b.v !== 1) return { error: "bad_body" };
   const sc = b.scope;
   if (!sc || sc.kind !== "session" || !SESSION_ID_RE.test(String(sc.session_id || ""))) return { error: "bad_body", detail: "scope" };
+  if (b.warm === true) return { sid: sc.session_id, warm: true, q: "", history: [] };
   const q = typeof b.q === "string" ? b.q.trim() : "";
   if (!q) return { error: "bad_body", detail: "q" };
   if (q.length > ASK_Q_MAX) return { error: "bad_body", detail: "q_too_long" };
@@ -107,6 +108,23 @@ export function parseAskBody(b) {
     history.push({ role: h.role, text: h.text.slice(0, ASK_HISTORY_TEXT_MAX) });
   }
   return { sid: sc.session_id, q, history };
+}
+
+// ---------------------------------------------------------------- 首问预热（v0-d，总筹 12-16 批）
+// 用户把光标放进「问」框时，网页发 {warm:true}：Worker 拼**同一份** system（规则 + 整节转录）+ 一句占位问题，
+// max_tokens 1 只打 cc（OpenRouter 的缓存是另一家的，预热它没用）。12-16 实测（SOC10020，9.5k 输入，2 组随机前缀）：
+//   预热 4.1–4.7 s（cc 回 200 + length）→ 之后真问 cached 9216 / 9460、1.8–2.0 s；预热完等 5 s 或立刻问都命中。
+// 预热在 waitUntil 里跑、马上回 202（网页不等它）；同一枚码同一节 5 分钟内只预热一次（本 isolate 内存，网页也自己去重）。
+// 花费照记钱包 by.ask_warm（cc 回的真用量）。
+export const ASK_WARM_Q = "（预热）";
+const WARM_TTL_MS = 5 * 60_000;
+const warmAt = new Map();
+export function _resetAskWarm() { warmAt.clear(); }
+function warmRecent(key, now) {
+  for (const [k, t] of warmAt) if (now - t > WARM_TTL_MS) warmAt.delete(k);
+  if (warmAt.has(key)) return true;
+  warmAt.set(key, now);
+  return false;
 }
 
 /** 模型正文 → {found, segments:[{text, cites:[{seq, quote}]}]}；形状不对回 null。 */
@@ -384,6 +402,23 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
   if (c.status === 410) return jres(410, { error: "session_deleted" });
   if (c.status === 413) return jres(413, { error: "too_long" });
   if (c.status !== 200) return jres(502, { error: "upstream", detail: "lines" });
+
+  // ③' 预热：只打 cc、max_tokens 1，后台跑，马上回 202
+  if (b.warm) {
+    ev.call_class = "ask_warm";
+    if (warmRecent(`${who.hash}:${b.sid}`, now())) return jres(200, { ok: true, warm: "recent" });
+    if (!deps.warmModel) return jres(200, { ok: true, warm: "off" });
+    const wbody = { model: "deepseek-chat", temperature: 0, max_tokens: 1, messages: buildMessages(c.lines, [], ASK_WARM_Q) };
+    const job = deps.warmModel(env, wbody, { request, ev, ms: ASK_CC_MS }).then(async (r) => {
+      const u = usageOf(r?.usage);
+      if (!u.tokens_in) return;
+      const fen = priceFen(env, { ...u, tokens_out: u.tokens_out || 1 });
+      const res = await deps.passes(env, "/ai/usage", { code: who.code, product: "ask_warm", fen, calls: 1, tokens_in: u.tokens_in, cache_hit: u.cache_hit });
+      await res.body?.cancel?.();
+    }).catch((e) => console.log(JSON.stringify({ ask: "warm_failed", msg: String(e).slice(0, 120) })));
+    ctx?.waitUntil?.(job);
+    return jres(202, { ok: true, warm: "started" });
+  }
 
   // ③ 一次结构化调用
   const id = `a_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;

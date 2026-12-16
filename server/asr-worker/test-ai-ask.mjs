@@ -541,3 +541,34 @@ test("⑪ 对冲：cc 慢 → 到点并发 OpenRouter、先回合法答案的胜
     assert.deepEqual(up.calls.map((c) => c.url), [CC]);
   } finally { up.restore(); }
 });
+
+test("⑫ 首问预热：202 马上回、只打 cc 一次（max_tokens 1、system 与真问逐字相同）、5 分钟内不重复、记 by.ask_warm；api.deepseek.com 0 次", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const sid = await endedSession(h, code);
+  const warmBody = { v: 1, scope: { kind: "session", session_id: sid }, warm: true };
+  const up = fakeUpstreams((u, body) => (body.max_tokens === 1
+    ? { status: 200, json: { choices: [{ message: { content: "{" }, finish_reason: "length" }], usage: { prompt_tokens: 3000, completion_tokens: 1, prompt_cache_hit_tokens: 0 } } }
+    : chatJson({ found: true, segments: [{ text: "x", cites: [] }] })));
+  try {
+    const r = await h.send(h.web("/v1/ai/ask", { code, body: warmBody }));
+    assert.equal(r.status, 202);
+    assert.equal((await r.json()).warm, "started");
+    await new Promise((res) => setTimeout(res, 20));
+    assert.deepEqual(up.calls.map((c) => [c.url, c.body.max_tokens]), [[CC, 1]], "只打 cc 一次");
+    const r2 = await h.send(h.web("/v1/ai/ask", { code, body: warmBody }));
+    assert.equal((await r2.json()).warm, "recent", "5 分钟内不重复");
+    assert.equal(up.calls.length, 1);
+    const w = await h.wallet(code);
+    assert.equal(w.by.ask_warm?.calls, 1);
+    assert.equal(w.by.ask_warm?.tokens_in, 3000);
+    assert.ok(w.used_fen > 0, "预热也扣钱包");
+    // 真问的 system 与预热那次逐字相同（前缀缓存只认从头逐字相同）
+    await h.ask(code, sid);
+    assert.equal(up.calls[1].body.messages[0].content, up.calls[0].body.messages[0].content);
+    assert.equal(up.calls.filter((c) => c.url.includes("api.deepseek.com") || c.url === OR).length, 0, "不打 DeepSeek 直连、不预热 OpenRouter");
+    // 坏 body：warm 之外的字段照旧校验 scope
+    const bad = await h.send(h.web("/v1/ai/ask", { code, body: { v: 1, scope: { kind: "course" }, warm: true } }));
+    assert.equal(bad.status, 400);
+  } finally { up.restore(); }
+});

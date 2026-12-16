@@ -176,6 +176,6 @@ cc 回答命中乱字检查（`garble_hits > 0`）时，用同一份请求在 Op
 | 实时翻译 | 不变：OpenRouter v4.1-flash（inference-net 优先）+ 800 ms 对冲 DeepSeek 官方 | 1214·Together spot 30 句：首字 p50 打平、p90 +240 ms（不显著）、0 乱字、便宜 57%；草稿句更短 prompt 未测。Owen：先不换 |
 
 - 价格（$/百万 token，入/缓存/出，12-16 现查）：Together spot 0.06/0.0012/0.24；DeepInfra 1214 促销 0.098/0.003/0.294（fp8，零留存）；InferenceNet v4.1-flash 0.103/0.008/0.60；DeepSeek 官方 0.30/0.006/1.20，闲时半价。
-- 待测：DeepInfra 1214 作 ask 稳定退路（Together spot 可能被抢占）。
+- DeepInfra 1214 直连（12-16，39 题）：0 乱字、召回 97%，但 p50 4.9 s、$0.00038/问（慢 3 倍、贵 3.5 倍）→ 不进 order。Owen 的 DeepInfra 余额约 $4.87。
 - 不用：fp4 当主路（回答偏短、召回 −4 点）；1214 短 prompt + 温度 0 有已知乱码（我们 ask 12k prompt 未触发）。
 - 实测数据：aieval 分支 README（runs/oA–oD、tA/tB、tr1214）。

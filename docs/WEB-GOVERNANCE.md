@@ -54,7 +54,7 @@
     48 kHz/16 bit「音源 → AudioWorklet → WS」10 分钟：默认 webview 在被挡 / 最小化 / 切桌面实收 / 期望 = 1.000，最长间隔 ≤ 0.19 s，0 断线。
     三条硬约束写进以后的桌面壳：① 分块与发送**由 AudioWorklet 驱动**，不靠定时器（无音频时隐藏页定时器对齐 1 s、默认策略约 8 分钟后整页停摆约 120 s）；
     ② 悬浮条用 **NSPanel**（tauri-nspanel，约 13 行 Rust；Safari / Edge 全屏盖得住、不抢焦点、点击穿透）；
-    ③ 对方**先全屏、悬浮条后建**时盖不住 → activeSpaceDidChange 补救（约 16 行，已编译待测）。
+    ③ 对方**先全屏、悬浮条后建**时默认盖不住 → 12-16 补测：收到 activeSpaceDidChange 后把面板改成 MoveToActiveSpace + FullScreenAuxiliary、先 hide 再 orderFrontRegardless → 盖得住、点击穿透（悬浮条合计约 34 行 Rust）；⚠️ 改了桌面行为后「先有悬浮条、对方后进全屏」没重测，接入时补一眼。
     `backgroundThrottling: disabled` **暂不开**：有音频时它反而丢帧（被挡 0.960 / 最小化 0.884 / 切桌面 0.922，原因未明、单次数据，待复测）；但没音频时（暂停中）默认策略会停摆，做「暂停」时要重新评估。WebKit 私有接口不需要。Zoom 未测。
 - **D4 ICS 课表不再要**（Owen 12-12）：后面改成研究「用学校邮箱登录拿课表」。网页端本来就没有课表导入；`.ics` 只用在「一些事儿 → 加进日历」，与课表无关，保留。
 

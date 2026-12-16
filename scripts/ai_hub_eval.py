@@ -217,8 +217,8 @@ class Hub:
         from cloud_translator import load_test_key
         self.key = load_test_key()
         self.url = os.environ.get("CLASSLIVE_AI_ASK_URL") or (llm_client.base_for(self.key).rsplit("/v1", 1)[0] + "/v1/ai/ask")
-        import final_asr
-        self.install = final_asr.install_id()
+        # 与灌课脚本同一个安装号，不多占 test1 的设备名额
+        self.install = os.environ.get("AI_HUB_INSTALL", "a1b05eed0000000000000000000a1b05")
         self.effort = os.environ.get("AI_HUB_EFFORT", "")          # 测试码可点名 off / low
         mp = data / "server_map.json"
         if not mp.exists():
@@ -369,20 +369,29 @@ def report(rows: list[dict], scored: list[dict], name: str) -> str:
              f"| 每问输出 token 中位 | {med(pout)} |",
              f"| 总耗时 中位 / p90 | {med(ms)} / {p90(ms)} ms |",
              f"| 首字延迟 中位 | {med(tt)} ms |" if tt else "| 首字延迟 | 非流式，= 总耗时 |", ""]
+    from collections import Counter
+    rowby = {r["id"]: r for r in rows}
     by = {}
     for s in ok:
         by.setdefault(s["type"], []).append(s)
-    lines += ["| 类型 | 题数 | 错指 | 召回 | 要点覆盖 | 答非所问 / 没讲过答对 |", "|---|---|---|---|---|---|"]
+    lines += ["| 类型 | 题数 | 错指 / 引文 | 召回 | found 准确 | 答到 / 部分 / 没答到 | 输入 token 中位 | 输出 token 中位 | 耗时 p50 / p90 |",
+              "|---|---|---|---|---|---|---|---|---|"]
     for t in TYPES:
         ss = by.get(t, [])
         if not ss:
             continue
-        gn, h = sum(s["gold_n"] for s in ss), sum(s["hit"] for s in ss)
-        cv = [s["cov"] for s in ss if s["cov"] is not None]
-        last = (f"没讲过答对 {sum(s['nc_ok'] for s in ss)}/{len(ss)}" if t == "not_covered"
-                else f"答非所问 {sum(s['offtopic'] for s in ss)}/{len(ss)}")
-        lines.append(f"| {t} | {len(ss)} | {sum(len(s['wrong']) for s in ss)} | "
-                     f"{f'{h}/{gn}' if gn else '—'} | {f'{100 * statistics.mean(cv):.0f}%' if cv else '—'} | {last} |")
+        rr = [rowby[x["id"]] for x in ss]
+        gn, h = sum(x["gold_n"] for x in ss), sum(x["hit"] for x in ss)
+        nci = sum(len(r.get("cites") or []) for r in rr if not r.get("not_covered"))
+        tr = [x["tier"] for x in ss]
+        tiers_s = "—" if t == "not_covered" else " / ".join(str(tr.count(k)) for k in ("答到", "部分", "没答到"))
+        u_in = [r["usage"].get("prompt", 0) for r in rr if r.get("usage")]
+        u_out = [r["usage"].get("completion", 0) for r in rr if r.get("usage")]
+        tms = [r["total_ms"] for r in rr]
+        lines.append(f"| {t} | {len(ss)} | {sum(len(x['wrong']) for x in ss)} / {nci} | {f'{h}/{gn}' if gn else '—'} | "
+                     f"{sum(x['found_ok'] for x in ss)}/{len(ss)} | {tiers_s} | {med(u_in)} | {med(u_out)} | {med(tms)} / {p90(tms)} ms |")
+    ups = Counter((r.get("upstream") or "无") for r in rows)
+    lines += ["", "上游分布（全部题，含不计分）：" + "，".join(f"`{k}` {v}" for k, v in ups.most_common())]
     det = [f"- {s['id']}：{w}" for s in ok for w in s["wrong"]]
     if det:
         lines += ["", "错指明细：", *det]

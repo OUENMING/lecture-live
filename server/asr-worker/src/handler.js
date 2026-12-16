@@ -556,7 +556,7 @@ async function attemptLongChat({ body, prefix, state, send }) {
 const cmdChatAttempt = (env, body, callClass = "", probe = {}) =>
   // 测试码点名档位 / 头等待的 A/B 请求：失败**不进**共享冷却（2026-12-16）——开思考的小预算会故意撞 length / 超时，
   //   要是记进 cmdState，同一 isolate 里真用户的 cc 会被一起关 1–10 分钟。用一份用完即扔的状态。
-  attemptLongChat({ body, prefix: "cmd", state: (probe.effort || probe.headerMs || probe.stream) ? { down: 0, bad: 0 } : cmdState,
+  attemptLongChat({ body, prefix: "cmd", state: (probe.forced || probe.effort || probe.headerMs || probe.stream) ? { down: 0, bad: 0 } : cmdState,
     send: () => fetchCmdChat(env, body, callClass, probe) });
 
 const openCodeAttempt = (env, body, session, ver = "", deadlineS = 0) =>
@@ -894,6 +894,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   // 测试码点名上游 = A/B 要的就是**那一家**：不换备用通道（主通道不可用就照旧退 DeepSeek）。
   const forced = !!(override && UPSTREAMS.includes(override) && routeOverrideAllowed(env, ev.name));
   const probe = testProbe(env, ev.name, (k) => request.headers.get(k));
+  if (forced) probe.forced = true;   // 只点名上游的测试请求也算 A/B：失败不进共享冷却（见 cmdChatAttempt）
   // ⭐ 2026-12-16 测试码专用：流式请求点名 cc → 原样发给 CC（stream:true）、原样流回，不对冲、不退、不记用量。
   //    生产里流式永远不走 cc（`chatUpstream` 第一道闸），这条只为量 CC 流式首字；真用户带这个头也不认。
   if (probe.stream && forced && override === "cc" && body.stream && ccReady(env)) {

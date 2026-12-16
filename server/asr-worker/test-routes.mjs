@@ -792,3 +792,17 @@ test("12e 测试码点名档位的 cc 失败不进共享冷却：之后真用户
     assert.equal(h.calls.cc.length, 2, "429 是测试请求吃的，真用户不该被冷却挡到 deepseek");
   } finally { h.restore(); }
 });
+
+test("12f 测试码只点名上游（X-ClassLive-Route: cc、不带档位头）连坏两次也不进共享长冷却", async () => {
+  let n = 0;
+  const h = harness({ env: { CMD_CHAT_KEY: "cc-key", CHAT_ROUTES: "chapter=cc" },
+    cc: () => (++n <= 2 ? J(200, { choices: [{ message: { content: "" }, finish_reason: "length" }] }) : completion("cc")) });
+  try {
+    await h.call(BODY(), { cls: "chapter", code: TEST1, route: "cc" });
+    await h.call(BODY(), { cls: "chapter", code: TEST1, route: "cc" });
+    const r = await h.call(BODY(), { cls: "chapter" });
+    await h.settle();
+    assert.equal(r.status, 200);
+    assert.equal(h.calls.cc.length, 3, "两次坏内容是测试请求吃的，真用户照样走 cc");
+  } finally { h.restore(); }
+});

@@ -13,7 +13,7 @@
 - `baseline`：整节课（范围内所有节）当上下文，单轮，经 Worker 走 CommandCode（`X-ClassLive-Route: cc`
   + `X-ClassLive-Effort: off` + body `reasoning_effort: off`），只用 test key。Worker 若退回 DeepSeek
   （回头 `x-classlive-up` 不是 cmd:200），这一题记「上游不对」、不计分 —— 不在客户端换 DeepSeek 直连。
-- `hub`：AI 中心将来的 `POST /v1/ai/ask`（占位，接口定了再填）。
+- `hub`：AI 中心 `POST /v1/ai/ask`（默认线上；`CLASSLIVE_AI_ASK_URL` 指本机；`AI_HUB_ROUTE` 点名上游）。
 - `oracle` / `replay`：不调模型。oracle 按 golden 造满分回答（自检判分器）；replay 读旧结果重打分。
 
 判据（不用 LLM 当裁判）：
@@ -211,7 +211,7 @@ class Baseline:
 
 
 class Hub:
-    """AI 中心 v0：`POST /v1/web/ask`（12-16 由 /v1/ai/ask 改名；docs/PLAN-ai-hub-v0-slice-20261216.md §3，分支 ai-hub-v0-20261216）。
+    """AI 中心 v0：`POST /v1/ai/ask`（12-16 曾短暂叫 /v1/web/ask，已改回；docs/PLAN-ai-hub-v0-slice-20261216.md §3，分支 ai-hub-v0-20261216）。
 
     只收单节 `session` 范围，会话要在服务器上有逐句：本机 sid → 服务器 `s_…` 的对照放
     `<data>/server_map.json`（`{"<本机 sid>": "s_…"}`），上传时句号保持 1..N 不变。
@@ -224,7 +224,7 @@ class Hub:
         import llm_client
         from cloud_translator import load_test_key
         self.key = load_test_key()
-        self.url = os.environ.get("CLASSLIVE_AI_ASK_URL") or (llm_client.base_for(self.key).rsplit("/v1", 1)[0] + "/v1/web/ask")
+        self.url = os.environ.get("CLASSLIVE_AI_ASK_URL") or (llm_client.base_for(self.key).rsplit("/v1", 1)[0] + "/v1/ai/ask")
         # 与灌课脚本同一个安装号，不多占 test1 的设备名额
         self.install = os.environ.get("AI_HUB_INSTALL", "a1b05eed0000000000000000000a1b05")
         self.effort = os.environ.get("AI_HUB_EFFORT", "")          # 测试码可点名 off / low

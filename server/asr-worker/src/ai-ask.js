@@ -278,7 +278,8 @@ export async function askUpstream(t, body, { deadline, ccMs, orMinMs, hedgeMs = 
   // 「合法」= 上游 200 且正文过得了调用方的形状判据（ask 用 parseAnswer）：形状坏的不算赢，换另一家
   const good = (r) => r.ok && valid(contentOf(r));
   const win = (r, who, hedged) => ({ ok: true, content: contentOf(r), usage: r.json?.usage, up: [...tags, r.tag].join(","), winner: who, hedged });
-  const lose = (hedged, extra = []) => ({ ok: false, up: [...tags, ...extra].join(","), hedged });
+  let diag;   // 最后一次失败那一跳的时间线（传输给了才有）：进错误 data-meta，查线上超时用
+  const lose = (hedged, extra = []) => ({ ok: false, up: [...tags, ...extra].join(","), hedged, diag });
   let orBody = body;   // cc 截断后加倍的 max_tokens 也带给 OpenRouter（同一份回答长度）
   const ccChain = async (signal) => {
     let b = body;
@@ -287,6 +288,7 @@ export async function askUpstream(t, body, { deadline, ccMs, orMinMs, hedgeMs = 
       const r = await t.cc(b, ms, signal);
       if (good(r)) return r;
       tags.push(r.ok ? `${r.tag}:invalid` : r.tag);
+      if (r.diag) diag = { ...r.diag, hop: "cc", budget_ms: ms };
       if (signal?.aborted || !/:length$/.test(r.tag) || attempt === 1 || left() < 2000) break;
       b = { ...b, max_tokens: b.max_tokens * 2 };
       orBody = b;
@@ -294,9 +296,11 @@ export async function askUpstream(t, body, { deadline, ccMs, orMinMs, hedgeMs = 
     return null;
   };
   const orRun = async (signal) => {
-    const r = await t.or(orBody, Math.max(1000, left()), signal);
+    const ms = Math.max(1000, left());
+    const r = await t.or(orBody, ms, signal);
     if (good(r)) return r;
     tags.push(r.ok ? `${r.tag}:invalid` : r.tag);
+    if (r.diag) diag = { ...r.diag, hop: "or", budget_ms: ms };
     return null;
   };
 
@@ -479,7 +483,8 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
   const meta = { ctx_ms: c.ms, ctx_objects: c.objects, ctx_cached: c.cached, lines: c.lines.length };
   if (!ans) {
     return new Response(sse([{ type: "start", id }, { type: "error", code: "upstream" },
-      { type: "data-meta", upstream: ev.up, hedged: !!res.hedged, ms: now() - t0, ...meta }, { type: "done" }]),
+      { type: "data-meta", upstream: ev.up, hedged: !!res.hedged, ms: now() - t0, ...meta, ...(res.diag ? { diag: res.diag } : {}) },
+      { type: "done" }]),
       { status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
   }
 

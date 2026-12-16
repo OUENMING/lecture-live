@@ -464,18 +464,24 @@ async function fetchTwoPhase(url, headers, payload, headerMs, bodyMs, signal) {
     if (signal.aborted) ac.abort();
     else signal.addEventListener("abort", () => ac.abort(), { once: true });
   }
+  // info：这一跳的时间线（诊断用，问答失败时进 data-meta.diag）—— 头几 ms 到、正文计划等多久、是谁 abort 的
+  const t0 = Date.now();
+  const info = { head_ms: -1, body_wait_ms: -1, abort_by: "" };
+  if (signal) signal.addEventListener("abort", () => { info.abort_by ||= "signal"; }, { once: true });
   let phase = "header";
-  let timer = setTimeout(() => { phase = "header"; ac.abort(); }, headerMs);
+  let timer = setTimeout(() => { phase = "header"; info.abort_by ||= "header_timer"; ac.abort(); }, headerMs);
   const done = () => clearTimeout(timer);
   const toBodyPhase = () => {
     clearTimeout(timer);
     phase = "body";
-    timer = setTimeout(() => ac.abort(), typeof bodyMs === "function" ? bodyMs() : bodyMs);
+    info.head_ms = Date.now() - t0;
+    info.body_wait_ms = typeof bodyMs === "function" ? bodyMs() : bodyMs;
+    timer = setTimeout(() => { info.abort_by ||= "body_timer"; ac.abort(); }, info.body_wait_ms);
   };
   try {
     const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload), signal: ac.signal });
     toBodyPhase();
-    return { r, done, phase: () => phase };
+    return { r, done, phase: () => phase, info };
   } catch (e) {
     done();
     throw e;
@@ -541,9 +547,10 @@ function downFor(state, ms) { state.down = Math.max(state.down, Date.now() + ms)
 //   正文断流 / 不是 JSON / 没有 choices / `cmdContentTag` 不合格都当失败（退回 DeepSeek）。
 // 回 `{ r, tag }`：`r === null` 表示这次别用；`tag` 进 `ev.up`（`opencode:200:bad` 这种能看出哪一段坏的）。
 async function attemptLongChat({ body, prefix, state, send }) {
-  let r, done = () => {}, phase = () => "header";
+  let r, done = () => {}, phase = () => "header", info = null;
+  const t0 = Date.now();
   try {
-    ({ r, done, phase } = await send());
+    ({ r, done, phase, info = null } = await send());
   } catch (e) {
     if (e?.name === "AbortError") {
       downFor(state, CMD_CHAT_SHORT_COOLDOWN_MS);        // 超时多半是抖动：短冷却，别把好通道一起关掉
@@ -564,7 +571,8 @@ async function attemptLongChat({ body, prefix, state, send }) {
       text = await r.text();                            // 正文断流 / 正文超时都会在这里 reject
     } catch (e) {
       downFor(state, CMD_CHAT_SHORT_COOLDOWN_MS);
-      return { r: null, tag: `${prefix}:${r.status}:${e?.name === "AbortError" ? "bodytimeout" : "body"}` };
+      return { r: null, tag: `${prefix}:${r.status}:${e?.name === "AbortError" ? "bodytimeout" : "body"}`,
+        diag: info && { ...info, fail_ms: Date.now() - t0, err: `${e?.name || "?"}: ${String(e?.message || e).slice(0, 80)}` } };
     }
     let j;
     try {
@@ -634,7 +642,7 @@ function askTransport(env, request, ev) {
       return { ok: false, tag: `${a.tag.split(":")[0]}:cancel` };
     }
     if (!a.r && /:length$/.test(a.tag)) Object.assign(state, snap);
-    return a.r ? { ok: true, json: await a.r.json(), tag: a.tag } : { ok: false, tag: a.tag };
+    return a.r ? { ok: true, json: await a.r.json(), tag: a.tag } : { ok: false, tag: a.tag, diag: a.diag };
   };
   return {
     forcedCc,

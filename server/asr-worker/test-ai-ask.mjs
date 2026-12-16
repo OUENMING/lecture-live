@@ -84,6 +84,10 @@ function fakeUpstreams(reply) {
     });
     const text = JSON.stringify(r.json ?? {});
     // 头快、正文慢（OpenRouter 非流式：先回 200 头，写完才给正文）：正文等 r.bodyDelay 毫秒；调用方 abort 就让正文报 AbortError
+    if (r.bodyError) {   // 头到了、正文读到一半断（非 abort）
+      const stream = new ReadableStream({ start(c) { setTimeout(() => c.error(new TypeError("Network connection lost.")), 20); } });
+      return new Response(stream, { status: r.status ?? 200, headers: { "content-type": "application/json" } });
+    }
     if (r.bodyDelay) {
       const stream = new ReadableStream({
         start(c) {
@@ -668,5 +672,23 @@ test("⑮ 乱字检查：3 个字母以上、非全大写、转录里没有的�
     assert.deepEqual(texts.map((e) => e.verified), [true, false]);
     assert.equal(r.meta.garble_hits, 1);
     assert.equal(r.events.filter((e) => e.type === "cite")[1].refs.length, 1, "引文不删");
+  } finally { up.restore(); }
+});
+
+test("⑯ 失败那一跳的时间线进错误 data-meta.diag：头几 ms 到、正文计划等多久（按剩余预算，远大于 3 s）、错误名", async () => {
+  const h = harness();
+  const t = await h.addCode("test1");
+  const sid = await endedSession(h, t);
+  const up = fakeUpstreams(() => ({ ...chatJson({ found: true, segments: [] }), bodyError: true }));
+  try {
+    const r = await h.ask(t, sid, "q", { headers: { "x-classlive-route": "openrouter" } });
+    assert.equal(r.meta.upstream, "or:200:body");
+    const d = r.meta.diag;
+    assert.equal(d.hop, "or");
+    assert.ok(d.head_ms >= 0 && d.head_ms < 1000, `head_ms ${d.head_ms}`);
+    assert.ok(d.body_wait_ms > 30_000, `body_wait_ms ${d.body_wait_ms}`);
+    assert.ok(d.budget_ms > 30_000);
+    assert.equal(d.abort_by, "");
+    assert.match(d.err, /^TypeError: Network connection lost/);
   } finally { up.restore(); }
 });

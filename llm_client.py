@@ -11,7 +11,10 @@
 """
 from __future__ import annotations
 
+import contextvars
 import json
+import re
+import threading
 
 #: DeepSeek 的 OpenAI 兼容地址（流式翻译 `cloud_translator.DEFAULT_BASE` 也用它）。
 BASE = "https://api.deepseek.com/v1"
@@ -58,6 +61,36 @@ def headers(key: str, call_class: str = "", deadline: float | None = None) -> di
     return h
 
 
+#: ---------------------------------------------------------------- 「这份是谁写的」记录器
+#: 2026-12-16（总筹）：Worker 每次都回 `x-classlive-up`（实际上游的 tag 链，如 `cmd:timeout>openrouter:200`）。
+#: VPS runner 设一个 list 当记录器 → 每次 `chat_json` 收到响应就追加 `(调用类, tag)`，进产物 meta.ups。
+#: **桌面不设记录器 → 不读这个头、什么都不记，行为逐字节不变**（`tests/test_llm_client.py` 钉着）。
+#: 线程里设了用线程的（runner 实时总结每课一个线程），否则用进程级默认（runner 笔记任务一次一条）。
+UP_LOG: contextvars.ContextVar = contextvars.ContextVar("classlive_up_log", default=None)
+_up_default: list | None = None
+_tl = threading.local()
+_UP_SAFE = re.compile(r"[^A-Za-z0-9:>,_-]")   # 只留 tag 字符：不让内容 / 密钥 / URL 混进来
+
+
+def set_up_log_default(log: list | None) -> None:
+    """进程级记录器（None = 关）。"""
+    global _up_default
+    _up_default = log
+
+
+def _up_log() -> list | None:
+    log = UP_LOG.get()
+    return log if log is not None else _up_default
+
+
+def _take_up(call_class: str) -> None:
+    """把 `_post_deadline` 刚记下的那个头记进记录器（没设记录器就什么都不做）。"""
+    up, _tl.up = getattr(_tl, "up", None), None
+    log = _up_log()
+    if log is not None and up:
+        log.append((str(call_class or "")[:20], up))
+
+
 #: **每次调用的硬墙钟上限**（秒，从发出请求算起）。
 #:
 #: ⚠️ 为什么不能只信 `httpx` 的 `timeout`（F13 实测，2026-10-18）：那是**每次读**的超时。
@@ -91,6 +124,8 @@ def _post_deadline(url: str, *, headers: dict, payload: dict, timeout: float,
     t0 = time.monotonic()
     with httpx.stream("POST", url, headers=headers, json=payload,
                       timeout=timeout) as r:
+        if _up_log() is not None:            # 只在 runner 设了记录器时才读（桌面照旧）
+            _tl.up = _UP_SAFE.sub("", str(r.headers.get("x-classlive-up") or ""))[:120]
         buf = bytearray()
         for chunk in r.iter_bytes():
             buf += chunk
@@ -149,6 +184,7 @@ def chat_json(key: str, model: str, system: str, user: str, *, max_tokens,
         status, body = _post_deadline(
             url, headers=headers(key, call_class, deadline), payload=payload, timeout=timeout,
             deadline=CALL_DEADLINE_S if deadline is None else deadline)
+        _take_up(call_class)
         resp = httpx.Response(status, content=body,
                               request=httpx.Request("POST", url))
         resp.raise_for_status()                 # 与旧路径同一种异常（带 status/body）

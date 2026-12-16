@@ -16,7 +16,9 @@ import hashlib
 import shutil
 import sys
 import tempfile
+import threading
 import time
+import types
 import unittest
 from datetime import date
 from unittest import mock
@@ -38,7 +40,7 @@ CHAPTER_REPLY = {"title": "Elasticity", "title_zh": "弹性",
                                 "src": [1]}],
                  "para": {"lead": {"en": "Lead", "zh": "第一段结论", "src": [1]},
                           "body": []}}
-TOP_KEYS = {"v", "session_id", "updated_at", "final", "chapters", "duties"}   # 契约 §5（12-08 加 duties，12-15 加 v）
+TOP_KEYS = {"v", "session_id", "updated_at", "final", "chapters", "duties", "meta"}   # 契约 §5（12-08 加 duties，12-15 加 v，12-16 加 meta.ups）
 CH_KEYS = {"idx", "title", "start_seq", "end_seq", "closed", "summary", "points", "bullets"}
 DUTY_KEYS = {"id", "type", "title", "quote", "quote_kind", "date", "alt_date", "time",
               "inferred", "phrase", "undecided"}     # 契约 §5 duties 条目形状（2026-12-10 加 alt_date）
@@ -301,6 +303,33 @@ class TestDuties(TickBase):
         with mock.patch("build_notes._chat_json", fake):
             summary_job.tick(c, st, 0.0)
             return st["sessions"][(h, sid)]
+
+    def test_chat_records_ups_and_session_into_doc_meta(self):
+        """2026-12-16（总筹）：每课的 chat 把 (调用类, 上游 tag) 记进这节课的 ups、带会话号头；
+        summary.json 顶层 meta.ups 只有调用类 / tag / 次数。没设记录器的别处不受影响。"""
+        import llm_client
+        sid = "s_0123456789ab"
+        ups: list = []
+        heads = []
+
+        def fake(key, model, system, user, max_tokens, temperature=0.2, timeout=180.0, call_class=""):
+            heads.append(llm_client.headers(key, call_class).get("X-ClassLive-Session"))
+            llm_client._tl.up = "cmd:200" if call_class == "atom" else "cmd:timeout>openrouter:200"
+            llm_client._take_up(call_class)
+            return {}
+        chat = summary_job._chat_for("dddd00000000000d", sid, ups)
+        with mock.patch("build_notes._chat_json", fake), \
+                mock.patch.object(summary_job, "_load_key", lambda: "cl-runner-0123456789abcdef"):
+            chat("s", "b", 700, 0.2)
+            chat("s", "b", 700, 0.2)
+            chat("s", "b", 5000, 0.2)
+        self.assertEqual(heads, [sid, sid, sid])
+        self.assertEqual(ups, [("atom", "cmd:200"), ("atom", "cmd:200"), ("chapter", "cmd:timeout>openrouter:200")])
+        self.assertIsNone(llm_client._up_log(), "调用完记录器复位（别的线程 / 桌面看不到）")
+        fake_s = types.SimpleNamespace(sid=sid, lock=threading.Lock(), chapters={}, bullets={}, duties={}, ups=ups)
+        meta = summary_job._doc(fake_s, False)["meta"]
+        self.assertEqual(meta, {"ups": [{"call": "atom", "up": "cmd:200", "n": 2},
+                                        {"call": "chapter", "up": "cmd:timeout>openrouter:200", "n": 1}]})
 
     def test_day_for_tz(self):
         # 开课当天按 job 的 tz：都柏林 09:00 UTC = 当天；坏 tz / 空 started_at 兑底不炸

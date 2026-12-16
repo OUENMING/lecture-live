@@ -281,6 +281,46 @@ class NoteJobTest(unittest.TestCase):
         self.assertEqual(list(jobs.iterdir()) if jobs.exists() else [], [], "work 删干净")
         self.assertFalse((self.home / ".classlive" / "courses").exists())
 
+    def test_ups_into_note_and_recap_meta(self):
+        """2026-12-16（总筹）：每次模型调用的 (调用类, 上游 tag) 进 meta.ups —— 回顾那几类进回顾、其余进笔记；
+        只有调用类 / tag / 次数；会话号头带上；任务完就清（桌面路径不受影响）。"""
+        base = llm_client.chat_json
+        seen_session = []
+
+        def rec_chat(key, model, system, user, **kw):
+            cls = kw.get("call_class") or ""
+            seen_session.append(llm_client.headers(key, cls).get("X-ClassLive-Session"))
+            llm_client._tl.up = "cmd:timeout>openrouter:200" if cls.startswith("recap") else "cmd:200"
+            llm_client._take_up(cls)
+            return base(key, model, system, user, **kw)
+        llm_client.chat_json = rec_chat
+        ctx = {"course": "ECON10770", "terms": {"personal": [], "shared": []}, "materials": [],
+               "duties": [{"id": "aaa111bbb222", "type": "作业截止", "title": "Problem set 6",
+                           "quote": "problem set 6 due next Monday", "quote_kind": "verbatim",
+                           "date": "2026-11-23", "time": "18:00", "inferred": True,
+                           "phrase": "next Monday", "undecided": False, "decision": "keep"}]}
+        c = FakeClient(rows=fakes.sample_lines(), ctx=ctx)
+        job = self._job(session_id="s_0123456789ab")
+        note_job.run_note(c, job, home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.oks), 1, self.logs)
+        ups = c.oks[0]["meta"]["ups"]
+        self.assertTrue(ups, "笔记 meta.ups 要有记录")
+        for u in ups:
+            self.assertEqual(set(u), {"call", "up", "n"})
+            self.assertFalse(u["call"].startswith("recap"))
+            self.assertEqual(u["up"], "cmd:200")
+        self.assertEqual(sum(u["n"] for u in ups),
+                         sum(1 for x in self.calls if not x["call_class"].startswith("recap")))
+        self.assertTrue(c.recaps, self.logs)
+        rups = c.recaps[0][2]["meta"]["ups"]      # 回顾那份单独记（本用例回顾没调模型 → 空列表，但字段在）
+        self.assertTrue(all(u["call"].startswith("recap") for u in rups), rups)
+        self.assertEqual(sum(u["n"] for u in rups),
+                         sum(1 for x in self.calls if x["call_class"].startswith("recap")))
+        sid = job["input"]["session_id"]
+        self.assertTrue(seen_session and all(x == sid for x in seen_session), seen_session)
+        self.assertIsNone(llm_client._up_log(), "任务完就清记录器")
+        self.assertNotIn("X-ClassLive-Session", llm_client.headers(_TEST_KEY, "note"), "任务完就清会话号")
+
     def test_duties_jsonl_and_recap_roundtrip(self):
         # 2026-12-08：context 的 duties → 旁路文件（先 item 再 decision，keep→saved / ignore→ignored）；
         # recap_fn 合并 prev_recap 交回 —— 忽略的不算、按开课当天过滤。

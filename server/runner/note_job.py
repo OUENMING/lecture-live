@@ -66,6 +66,15 @@ def install_bill_to(bill_to: str, log=None) -> None:
         _say(log, f"bill_to 不是 16 hex（{bill_to!r}），不加计费头")
 
 
+#: 课前回顾那几类调用（回顾正文 / 挂原句）：记进 recap 的 meta.ups，其余记进笔记的
+_RECAP_CALLS = frozenset({"recap", "recap-ref"})
+
+
+def _ups(entries: list, *, recap: bool) -> list:
+    from server.runner import billing
+    return billing.ups_of(entries, keep=lambda c: (c in _RECAP_CALLS) == recap)
+
+
 def _prepare_env(home: Path, log) -> None:
     """HOME 指到隔离家（必须在 import 任何桌面模块**之前**）+ 拔掉真 Obsidian 库。
 
@@ -416,6 +425,7 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
     raw = str(inp.get("level") or "") == "raw"
     jid = str((job or {}).get("job_id") or "?")
     work: Path | None = None
+    job_ups: list = []
     try:
         _check_cancel(job)
         key = _runner_key(home)
@@ -431,6 +441,12 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
                 "（不放 key 就只能出纯转录，见 README）")
         if not raw and key:
             install_bill_to(hash16, log)
+            # 「谁写的」（2026-12-16 总筹）：这条任务的每次模型调用记 (调用类, 上游 tag) → 笔记 / 回顾的 meta.ups；
+            # 会话号头进 Worker AE。进程级默认，同 bill-to（runner 笔记并发 = 1）；finally 清掉。
+            from server.runner import billing
+            import llm_client                         # noqa: PLC0415  _prepare_env 之后才许 import 桌面模块
+            llm_client.set_up_log_default(job_ups)
+            billing.set_session_default(session_id)
 
         lines = client.lines(hash16, session_id)
         _say(log, f"[{jid}] 拉到 {len(lines)} 句（{course} · {tz}）")
@@ -503,13 +519,17 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
                 "review_total": int(stats.get("review_total") or 0),
                 "review_ok": int(stats.get("review_ok") or 0),
                 "degraded": bool(stats.get("degraded")),
-                "msg": str(out.get("msg") or "")[:200]}
+                "msg": str(out.get("msg") or "")[:200],
+                "ups": _ups(job_ups, recap=False)}
         client.complete_ok(job, md, html, meta)
         _say(log, f"[{jid}] 完成：md {len(md)} 字 · html {len(html)} 字"
                   f"（复习层 {meta['review_ok']}/{meta['review_total']}）")
         if recap_capture:
             # R1 收尾（12-16）：要点挂本节原句（0–3 句，挑不出就空）。额外 ≤ 1 次调用，失败只是「没出处」。
             _attach_recap_refs(recap_capture[0], lines, session_id=session_id, key=key, raw=raw, log=log)
+            if isinstance(recap_capture[0], dict):
+                m = recap_capture[0].get("meta")
+                recap_capture[0]["meta"] = {**(m if isinstance(m, dict) else {}), "ups": _ups(job_ups, recap=True)}
             # 交回顾失败只记日志：笔记已经交了，回顾是下一节的加分项，不许倒过来挡任务。
             try:
                 client.put_recap(hash16, session_id, recap_capture[0])
@@ -543,6 +563,9 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
         try:
             from server.runner import billing
             billing.clear_default()   # 任务结束就清：下一条 hash 非法时不许沿用这条的计费头、记到这位用户名下（OCR 11-22）
+            billing.set_session_default("")
+            if "llm_client" in sys.modules:
+                sys.modules["llm_client"].set_up_log_default(None)
         except Exception:                                 # noqa: BLE001
             pass
         if work is not None:

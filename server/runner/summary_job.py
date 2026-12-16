@@ -63,9 +63,11 @@ def _load_key():
         return None
 
 
-def _chat_for(hash16: str):
+def _chat_for(hash16: str, sid: str = "", ups: list | None = None):
     """每课一个 chat callable —— 同 `main._summ_chat`：按预算分调用类、20 s 短超时
-    （攥 `_step_lock` 的路不许卡 180 s）。真出口 `build_notes._chat_json`。"""
+    （攥 `_step_lock` 的路不许卡 180 s）。真出口 `build_notes._chat_json`。
+    2026-12-16：每次调用前后同时 set/reset 会话号头和「谁写的」记录器（`ups` → summary.json 的 meta.ups）。"""
+    import llm_client
     import atom
     import build_notes
     import chapter as ch
@@ -76,11 +78,16 @@ def _chat_for(hash16: str):
             return None
         cls = "chapter" if max_tokens >= ch.MAX_TOKENS else "atom"
         tok = _BILL.set(hash16)
+        tok_s = billing.SESSION.set(sid if billing.SESSION_RE.fullmatch(sid or "") else "")
+        tok_u = llm_client.UP_LOG.set(ups) if ups is not None else None
         try:
             return build_notes._chat_json(key, atom.MODEL, sys_p, block,
                                           max_tokens, temperature,
                                           timeout=20.0, call_class=cls)
         finally:
+            if tok_u is not None:
+                llm_client.UP_LOG.reset(tok_u)
+            billing.SESSION.reset(tok_s)
             _BILL.reset(tok)
 
     return chat
@@ -124,9 +131,10 @@ class _Session:
         self.bullets = {}              # 章 id → 只追加的要点（`_grow_bullets`）
         self.seen_hi = {}              # 章 id → 上一版要点覆盖到的最大句号
         self.duties = {}               # id → 一些事儿条目（先到先占，同 id 只留第一份）
+        self.ups = []                  # 「谁写的」：(调用类, 上游 tag)，worker 线程追加 → meta.ups
         self.running = threading.Event()
         self.running.set()
-        self.summ = _live.LiveSummarizer(chat=_chat_for(hash16),
+        self.summ = _live.LiveSummarizer(chat=_chat_for(hash16, session_id, self.ups),
                                          append_atoms=None,   # runner 不落盘，全在内存
                                          chapter_path=None,
                                          emit=self._emit, clock=self._clock)
@@ -237,7 +245,7 @@ def _para_zh(para) -> str:
 
 
 def _doc(s: _Session, final: bool) -> dict:
-    """契约 §5 的形状（v2：顶层 `v`、每章 `bullets`）—— 字段一个不多一个不少。"""
+    """契约 §5 的形状（v2：顶层 `v`、每章 `bullets`；12-16 加顶层 `meta.ups`「谁写的」）—— 字段一个不多一个不少。"""
     with s.lock:
         chs = sorted(s.chapters.values(), key=lambda c: c.get("id") or 0)
         bullets = {k: list(v) for k, v in s.bullets.items()}
@@ -263,7 +271,9 @@ def _doc(s: _Session, final: bool) -> dict:
         duties = list(s.duties.values())
     return {"v": 2, "session_id": s.sid,
             "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "final": bool(final), "chapters": chapters, "duties": duties}
+            "final": bool(final), "chapters": chapters, "duties": duties,
+            # 2026-12-16：这份总结是哪家写的（只有调用类 / 上游 tag / 次数）
+            "meta": {"ups": billing.ups_of(getattr(s, "ups", ()))}}
 
 
 def _gone(e) -> bool:

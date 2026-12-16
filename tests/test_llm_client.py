@@ -148,6 +148,56 @@ class Deadline(unittest.TestCase):
             restore()
         self.assertEqual(cm.exception.response.status_code, 500)
 
+    def _with_up(self, up):
+        """一次正常返回，响应带 `x-classlive-up`；记下发出的请求（比对「设没设记录器发的一样」）。"""
+        body = json.dumps({"choices": [{"message": {"content": '{"ok": 3}'}}]}).encode()
+        sent = []
+
+        def handler(request):
+            sent.append((request.method, str(request.url), dict(request.headers), request.content))
+            return httpx.Response(200, content=body, headers={"x-classlive-up": up})
+        return handler, sent
+
+    def test_不设记录器_结果与请求逐字节照旧(self):
+        """桌面路径（2026-12-16 总筹）：不设记录器 → 不读那个头、不记任何东西、不报错；结果和请求都和设了记录器时一样。"""
+        self.assertIsNone(llm_client._up_log())
+        handler, sent = self._with_up("cmd:200")
+        restore = self._patch_stream(handler)
+        try:
+            got = llm_client.chat_json("cl-amy-x", "m", "s", "u", max_tokens=1, call_class="atom")
+            self.assertEqual(got, {"ok": 3})
+            self.assertIsNone(getattr(llm_client._tl, "up", None), "没设记录器就不该读头")
+            log: list = []
+            tok = llm_client.UP_LOG.set(log)
+            try:
+                got2 = llm_client.chat_json("cl-amy-x", "m", "s", "u", max_tokens=1, call_class="atom")
+            finally:
+                llm_client.UP_LOG.reset(tok)
+        finally:
+            restore()
+        self.assertEqual(got2, got)
+        self.assertEqual(sent[0][3], sent[1][3], "请求体逐字节相同")
+        self.assertEqual(sent[0][2], sent[1][2], "请求头相同")
+        self.assertEqual(log, [("atom", "cmd:200")])
+
+    def test_记录器只收_tag_字符(self):
+        """meta.ups 只许上游 tag：响应头里混进来的 URL / 内容字符一律去掉，最长 120。"""
+        handler, _ = self._with_up("cmd:timeout>openrouter:200 https://x.y/?k=sk-123 \"x\"")
+        restore = self._patch_stream(handler)
+        log: list = []
+        llm_client.set_up_log_default(log)
+        try:
+            llm_client.chat_json("cl-amy-x", "m", "s", "u", max_tokens=1, call_class="note")
+        finally:
+            llm_client.set_up_log_default(None)
+            restore()
+        call, up = log[0]
+        self.assertEqual(call, "note")
+        self.assertNotIn("/", up)
+        self.assertNotIn(".", up)
+        self.assertNotIn("\"", up)
+        self.assertTrue(up.startswith("cmd:timeout>openrouter:200"))
+
     def test_默认墙钟写在常量里(self):
         self.assertEqual(llm_client.CALL_DEADLINE_S, 300.0)
         self.rec = Rec()

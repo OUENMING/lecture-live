@@ -77,8 +77,8 @@ function harness({ cc, deepseek, openrouter, env: extraEnv = {} } = {}) {
   const ctx = { waitUntil: (p) => pending.push(p) };
   // ⭐ 调用类走显式 header（2026-11-07 起 Worker 按它选路，不再看 max_tokens）。
   //    默认 "note"；传 "" 模拟不发 header 的老客户端。第三个参数是 country。
-  const call = (body, country = "IE", cls = "note") => {
-    const headers = { authorization: `Bearer ${CODE}`, "x-classlive-install": INSTALL, "content-type": "application/json" };
+  const call = (body, country = "IE", cls = "note", extra = {}) => {
+    const headers = { authorization: `Bearer ${CODE}`, "x-classlive-install": INSTALL, "content-type": "application/json", ...extra };
     if (cls) headers["x-classlive-call"] = cls;
     const r = new Request("https://asr.bldcam.page/v1/chat/completions", {
       method: "POST", headers, body: JSON.stringify(body),
@@ -614,4 +614,42 @@ test("w3 DeepSeek 402 救援也按类补：chapter 救援带 off，atom 救援�
   assert.equal((await rescue("chapter")).reasoning_effort, "off");
   assert.equal((await rescue("merge")).reasoning_effort, "off");
   assert.equal("reasoning_effort" in (await rescue("atom")), false);
+});
+
+// ---------- 「实际由谁写的」（总筹 12-16）：所有码、所有出口都回 x-classlive-up；会话号进 AE blob16；OR 供应商进 blob12 ----------
+test("w 真码也回 x-classlive-up（成功 / 退回 / 两家都挂）；会话号 s_<hex> 进 AE blob16，形状不对留空", async () => {
+  const sid = "s_0123456789ab";
+  let h = harness({ env: { CMD_CHAT_KEY: "cmd-key" } });
+  try {
+    const res = await h.call(BODY(), "IE", "note", { "x-classlive-session": sid });
+    await res.text(); await h.settle();
+    assert.equal(res.headers.get("x-classlive-up"), "cmd:200");
+    assert.equal(h.calls.ae[0].blobs[15], sid);
+    assert.equal(h.calls.ae[0].blobs[3], "cmd:200");
+    assert.equal(h.calls.ae[0].blobs[9], "note");
+  } finally { h.restore(); }
+
+  // cc 超时 → OpenRouter 接住：头里是完整退回链，OpenRouter 实际供应商进 blob12
+  h = harness({
+    cc: () => J(500, {}),
+    openrouter: () => J(200, { provider: "InferenceNet", choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2 } }),
+    env: { CMD_CHAT_KEY: "cmd-key", OPENROUTER_KEY: "or-key" },
+  });
+  try {
+    const res = await h.call(BODY(), "IE", "note", { "x-classlive-session": "../etc" });
+    await res.text(); await h.settle();
+    assert.equal(res.headers.get("x-classlive-up"), "cmd:500>openrouter:200");
+    assert.equal(h.calls.ae[0].blobs[15], "", "形状不对的会话号不记");
+    assert.equal(h.calls.ae[0].blobs[11], "InferenceNet");
+  } finally { h.restore(); }
+
+  // 两家都挂（不退直连）：502 也带头
+  h = harness({ cc: () => J(500, {}), openrouter: () => J(500, {}), env: { CMD_CHAT_KEY: "cmd-key", OPENROUTER_KEY: "or-key" } });
+  try {
+    const res = await h.call(BODY());
+    await res.text(); await h.settle();
+    assert.equal(res.status, 502);
+    assert.equal(res.headers.get("x-classlive-up"), "cmd:500>openrouter:500");
+    assert.equal(h.calls.deepseek.length, 0);
+  } finally { h.restore(); }
 });

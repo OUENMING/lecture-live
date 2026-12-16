@@ -824,7 +824,7 @@ test("12b cmdChatBody：点名档压过表；none 去掉客户端带来的档；
   assert.equal(cmdChatBody({}, b, "chapter", { effort: "low" }).reasoning_effort, "low");
 });
 
-test("12c 端到端：test1 带档位头 -> cc 收到该档 + 回 x-classlive-up；真用户带同样的头 -> 照旧、不回", async () => {
+test("12c 端到端：test1 带档位头 -> cc 收到该档 + 回 x-classlive-up；真用户带同样的头 -> 档位照旧不认（上游 tag 12-16 起照回）", async () => {
   const h = harness({ env: { CMD_CHAT_KEY: "cc-key", CHAT_ROUTES: "chapter=cc" } });
   try {
     const body = () => BODY({ max_tokens: 14000, reasoning_effort: "low" });
@@ -833,7 +833,7 @@ test("12c 端到端：test1 带档位头 -> cc 收到该档 + 回 x-classlive-up
     assert.equal(r1.headers.get("x-classlive-up"), "cmd:200");
     const r2 = await h.call(body(), { cls: "chapter", extra: { "x-classlive-effort": "medium" } });
     assert.equal(r2.status, 200);
-    assert.equal(r2.headers.get("x-classlive-up"), null, "真用户不回上游明细");
+    assert.equal(r2.headers.get("x-classlive-up"), "cmd:200", "12-16 起真用户也回上游 tag（runner 记产物「谁写的」）；档位头照旧不认");
     await h.settle();
     assert.equal(h.calls.cc.length, 2);
     assert.equal(h.calls.cc[0].body.reasoning_effort, "medium");

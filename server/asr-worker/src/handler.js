@@ -457,6 +457,11 @@ function openCodeBody(env, body) {
 // 回 `{ r, done, phase }`：`done()` 必须调（清定时器）；`phase()` 给 catch 用，区分是头超时还是正文超时。
 // bodyMs 可以是函数：进正文阶段时现算（问答传输用「这一跳总预算还剩多少」—— OpenRouter 非流式会先回 200 头、
 //   写完才给正文，固定 3 s 的正文等待会把 9.5k 输入的回答判成 bodytimeout；12-16 线上冒烟第 1 次就是这样）
+/** x-classlive-up 响应头：上游 tag 链（cmd:200 / cmd:timeout>openrouter:200 …），不含密钥 / URL / 内容 */
+function upHeader(up) { return String(up || "").replace(/[^a-z0-9:>,._/-]/gi, "").slice(0, 120); }
+/** 会话号头 → AE blob16：只收 s_<8–32 hex>，其余空 */
+export function sessionTag(v) { const s = String(v || "").trim(); return /^s_[0-9a-f]{8,32}$/.test(s) ? s : ""; }
+
 async function fetchTwoPhase(url, headers, payload, headerMs, bodyMs, signal) {
   const ac = new AbortController();
   // 外面要取消（问答对冲输掉的那一路）：一并 abort
@@ -591,6 +596,7 @@ async function attemptLongChat({ body, prefix, state, send }) {
     }
     state.bad = 0;
     return {
+      provider: typeof j.provider === "string" ? j.provider.slice(0, 40) : "",   // OpenRouter 实际接单的供应商（cc 没有）
       r: new Response(text, {
         status: r.status,
         headers: { "content-type": r.headers.get("content-type") || "application/json" },
@@ -866,7 +872,7 @@ function newEvent(request, path, t0 = Date.now()) {
     tz: clientTz(request) || String(request.cf?.timezone || "").slice(0, 40),
     status: 0, ms: 0, audio_s: 0, tokens_in: 0, tokens_out: 0, cache_hit: 0, jev_q: 0, pending: null,
     words: 0, first_ms: 0, done_ms: 0, max_tok: 0, t0,
-    finish: "", visible_chars: 0, reasoning_tok: 0, call_class: "legacy", bill_to: "",
+    finish: "", visible_chars: 0, reasoning_tok: 0, call_class: "legacy", bill_to: "", session: "",
   };
 }
 function track(env, ev) {
@@ -879,7 +885,10 @@ function track(env, ev) {
               ev.finish, ev.call_class, ev.bill_to, ev.or_prov || "", ev.hedge || "", ev.pair || "",
               // blob15（2026-12-16，只往后加）：安装号的 sha256 前 12 位 —— 课后问答不占设备名额，
               // 要靠它查「一个码被几台设备拿来问」（总筹 12-16）。不写安装号原文。目前只有 /v1/ai/ask 填。
-              ev.inst || ""],
+              ev.inst || "",
+              // blob16（2026-12-16，只往后加）：会话号 s_<hex>（请求头 X-ClassLive-Session；runner 的总结 / 笔记 / 回顾带）——
+              // 按「实际由谁写的」量真课产出（总筹 12-16）。形状不对一律空。
+              ev.session || ""],
       doubles: [ev.status, ev.ms, ev.audio_s, ev.tokens_in, ev.tokens_out, ev.cache_hit, ev.jev_q,
                 ev.words, ev.first_ms, ev.done_ms, ev.max_tok, ev.visible_chars, ev.reasoning_tok,
                 ev.pair_first || 0, ev.pair_tin || 0, ev.pair_hit || 0],
@@ -1015,6 +1024,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   //    老客户端不发 → 按 max_tokens ≥ 4000 兜底当 note，其余回 DeepSeek。
   const callClass = callClassOf(request);
   ev.call_class = callClass || "legacy";
+  ev.session = sessionTag(request.headers.get("x-classlive-session"));
   // ⭐ 选上游：表（DO > env > 默认）+ 三道闸（流式 / key / 冷却）。见 `routes.js` 与 `chatUpstream`。
   // ⭐ 单请求指定上游（2026-11-17）：只给**测试码**（默认 `test1`，env `ROUTE_OVERRIDE_PASSES` 可改）——
   //    A/B 三家时不用动全局表，正在上课的别人不受影响。三道闸（流式 / key / 冷却）照样过。
@@ -1060,6 +1070,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   const tryOr = async () => {
     const a = await orChatAttempt(env, body, callClass, probe);
     chain.push(a.tag);
+    if (a.provider) ev.or_prov = a.provider;
     noDirect = true;
     return a.r;
   };
@@ -1081,7 +1092,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
         && backupUpstream(env, "opencode", body) === "cc") {
       ev.up = `${chain.join(">")}>retry-cc`;
       return new Response(JSON.stringify({ error: { message: "opencode timed out; retry will use the backup channel",
-        type: "upstream_timeout" } }), { status: 504, headers: { "content-type": "application/json" } });
+        type: "upstream_timeout" } }), { status: 504, headers: { "content-type": "application/json", "x-classlive-up": upHeader(ev.up) } });
     }
   }
   const hedge = (!up && useFastLlm(env, body, ev.country)) ? hedgeTarget(env) : null;
@@ -1125,12 +1136,11 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
     const status = m ? Number(m[1]) : /timeout$/.test(tag) ? 504 : /unavailable$/.test(tag) ? 503 : 502;
     ev.up = chain.length ? chain.join(">") : tag;
     return new Response(JSON.stringify({ error: { message: `forced upstream failed: ${tag}`, type: "forced_upstream_failed" } }),
-      { status, headers: { "content-type": "application/json", "x-classlive-up": String(ev.up).slice(0, 120) } });
+      { status, headers: { "content-type": "application/json", "x-classlive-up": upHeader(ev.up) } });
   }
   if (!up && noDirect) {
     ev.up = chain.join(">");   // cmd:402>openrouter:502 —— 不退直连（Owen 12-16）
-    const headers = { "content-type": "application/json" };
-    if (routeOverrideAllowed(env, ev.name)) headers["x-classlive-up"] = String(ev.up).slice(0, 120);
+    const headers = { "content-type": "application/json", "x-classlive-up": upHeader(ev.up) };
     return new Response(JSON.stringify({ error: { message: "cc and its OpenRouter backup both failed; retry later",
       type: "upstream_unavailable" } }), { status: 502, headers });
   }
@@ -1169,8 +1179,8 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
     ev.up = [...chain, fast].filter(Boolean).join(">");   // opencode:200 / opencode:402>cmd:200 / openrouter:200
   }
   const headers = { "content-type": up.headers.get("content-type") || "application/json" };
-  // 测试码：把实际走了哪条（cmd:timeout>deepseek:200 …）回给客户端，A/B 不用再去翻 AE
-  if (routeOverrideAllowed(env, ev.name)) headers["x-classlive-up"] = String(ev.up || "").slice(0, 120);
+  // 实际走了哪条（cmd:timeout>deepseek:200 …）回给客户端：runner 把它记进产物 meta.ups（「谁写的」，总筹 12-16 起所有码都回）
+  headers["x-classlive-up"] = upHeader(ev.up);
   if (!up.ok || !up.body) {
     return new Response(up.body, { status: up.status, headers });   // 上游错误原样回（不记用量）
   }

@@ -610,7 +610,11 @@ const askOrState = { down: 0, bad: 0 };
 export function _resetAsk() { askCcState.down = 0; askCcState.bad = 0; askOrState.down = 0; askOrState.bad = 0; _resetAskWarm(); }
 function askTransport(env, request, ev) {
   const probe = testProbe(env, ev.name, (k) => request.headers.get(k));
-  const forcedCc = request.headers.get("x-classlive-route") === "cc" && routeOverrideAllowed(env, ev.name);
+  // 测试码点名上游（A/B 对照，总筹 12-16）：cc | openrouter，点了就只打那一家、不对冲、不退回；真码带这个头无效
+  const routeHdr = routeOverrideAllowed(env, ev.name) ? request.headers.get("x-classlive-route") : null;
+  const forcedCc = routeHdr === "cc";
+  const forcedOr = routeHdr === "openrouter";
+  const orState = forcedOr ? { down: 0, bad: 0 } : askOrState;
   const ccKey = env.CMD_CHAT_KEY || env.JEV_CC_KEY;
   const ccState = probe.effort || probe.headerMs || forcedCc ? { down: 0, bad: 0 } : askCcState;
   // 截断（:length）是预算给小了、不是这家坏了：不记进冷却 / 连坏计数（不然自家那次加倍重试就把 cc 关 1–10 分钟）
@@ -627,9 +631,10 @@ function askTransport(env, request, ev) {
   };
   return {
     forcedCc,
+    forcedOr,
     headerMs: probe.headerMs,
     ccReady: () => !!ccKey && Date.now() >= cmdState.down && Date.now() >= ccState.down,
-    orReady: () => !forcedCc && !!env.OPENROUTER_KEY && Date.now() >= askOrState.down,
+    orReady: () => !forcedCc && !!env.OPENROUTER_KEY && Date.now() >= orState.down,
     cc: (body, ms, signal) => run(ccState, () => attemptLongChat({ body, prefix: "cmd", state: ccState, send: () => fetchTwoPhase(CMD_CHAT_URL, {
       authorization: `Bearer ${ccKey}`, "content-type": "application/json", "user-agent": CMD_CHAT_UA,
     }, cmdChatBody(env, body, "ask", probe), ms, 3000, signal) }), signal),
@@ -650,7 +655,7 @@ function askTransport(env, request, ev) {
         ph?.done();
       }
     },
-    or: (body, ms, signal) => run(askOrState, () => attemptLongChat({ body, prefix: "or", state: askOrState, send: () => fetchTwoPhase(OPENROUTER_URL, {
+    or: (body, ms, signal) => run(orState, () => attemptLongChat({ body, prefix: "or", state: orState, send: () => fetchTwoPhase(OPENROUTER_URL, {
       authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json",
     }, fastLlmBody(env, body), ms, 3000, signal) }), signal),
   };

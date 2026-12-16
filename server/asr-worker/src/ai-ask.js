@@ -270,6 +270,12 @@ export async function askUpstream(t, body, { deadline, ccMs, orMinMs, hedgeMs = 
     return null;
   };
 
+  // 测试码点名 openrouter：只打这一家（不碰 cc、不对冲、不退回）
+  if (t.forcedOr) {
+    if (!t.orReady()) return lose(false, ["or:skip"]);
+    const r = await orRun();
+    return r ? win(r, "or", false) : lose(false);
+  }
   const ccOk = t.ccReady();
   const orOk = t.orReady();
   if (!ccOk) tags.push("cmd:cooldown");

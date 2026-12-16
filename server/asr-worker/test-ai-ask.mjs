@@ -572,3 +572,48 @@ test("⑫ 首问预热：202 马上回、只打 cc 一次（max_tokens 1、syste
     assert.equal(bad.status, 400);
   } finally { up.restore(); }
 });
+
+test("⑬ 测试码点名上游：openrouter 只打 OpenRouter（失败不退 cc）、cc 只打 cc（慢也不对冲）；真码带头无效；api.deepseek.com 0 次", async () => {
+  const h = harness({ env: { AI_ASK_HEDGE_MS: "30" } });
+  const t = await h.addCode("test1");
+  const sid = await endedSession(h, t);
+  const ok = (text) => chatJson({ found: true, segments: [{ text, cites: [] }] });
+  let up = fakeUpstreams((u) => (u === CC ? ok("cc") : ok("or")));
+  try {
+    const r = await h.ask(t, sid, "q", { headers: { "x-classlive-route": "openrouter" } });
+    assert.deepEqual(up.calls.map((c) => c.url), [OR]);
+    assert.equal(r.meta.upstream, "or:200");
+    assert.equal(r.meta.winner, "or");
+    assert.equal(r.meta.hedged, false);
+  } finally { up.restore(); }
+  up = fakeUpstreams((u) => (u === OR ? { status: 500 } : ok("cc")));
+  try {
+    const r = await h.ask(t, sid, "q", { headers: { "x-classlive-route": "openrouter" } });
+    assert.deepEqual(up.calls.map((c) => c.url), [OR], "OpenRouter 失败不退 cc");
+    assert.equal(r.events[1].code, "upstream");
+    assert.equal(r.meta.upstream, "or:500");
+  } finally { up.restore(); }
+  // 点名 openrouter 失败用的是一次性冷却：不把真用户的 OpenRouter 关掉（下面真码照样能退到 OpenRouter）
+  up = fakeUpstreams((u) => (u === CC ? { ...ok("cc"), delay: 200 } : ok("or")));
+  try {
+    const r = await h.ask(t, sid, "q", { headers: { "x-classlive-route": "cc" } });
+    assert.deepEqual(up.calls.map((c) => c.url), [CC], "点名 cc：慢也不对冲");
+    assert.equal(r.meta.hedged, false);
+  } finally { up.restore(); }
+  // 真码带头：无效，照常 cc 优先 + 对冲
+  const real = await h.addCode("amy");
+  const sid2 = await endedSession(h, real);
+  up = fakeUpstreams((u) => (u === CC ? ok("cc") : ok("or")));
+  try {
+    const r = await h.ask(real, sid2, "q", { headers: { "x-classlive-route": "openrouter" } });
+    assert.deepEqual(up.calls.map((c) => c.url), [CC], "真码点名无效");
+    assert.equal(r.meta.winner, "cc");
+  } finally { up.restore(); }
+  up = fakeUpstreams((u) => (u === CC ? { status: 500 } : ok("or")));
+  try {
+    const r = await h.ask(real, sid2, "q2");
+    assert.deepEqual(up.calls.map((c) => c.url), [CC, OR], "OpenRouter 没被测试码那次冷却");
+    assert.equal(r.meta.winner, "or");
+    assert.equal(up.calls.filter((c) => c.url.includes("api.deepseek.com")).length, 0);
+  } finally { up.restore(); }
+});

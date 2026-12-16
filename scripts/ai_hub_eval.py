@@ -287,8 +287,7 @@ class Hub:
         a.upstream = str(meta.get("upstream") or "")
         a.usage = {"prompt": meta.get("tokens_in", 0), "completion": meta.get("tokens_out", 0),
                    "cached": meta.get("cache_hit", 0) or 0}
-        a.meta = {k: meta.get(k) for k in ("cites_total", "cites_dropped", "cites_moved", "cites_fuzzy",
-                                           "ctx_ms", "ctx_cached", "ms") if k in meta}
+        a.meta = dict(meta)                                            # 全存：对照上游时要看 tokens_out 里有没有思考 token
         want = {"openrouter": "or", "cc": "cmd"}.get(self.route, self.route)
         if self.route and not a.error and not re.fullmatch(rf"{re.escape(want)}:200", a.upstream or ""):
             a.error = f"upstream:{a.upstream}"                         # 点名了上游：别家回的、或重试过的，一律不计分

@@ -39,7 +39,8 @@ export interface RecapData {
 	date: string;
 	/** 第一章中文标题（Worker 2026-12-09 起；老 recap 没有这个字段） */
 	title?: string;
-	points: { name: string; explain: string }[];
+	/** seqs / refs：本节讲这个要点的 0–3 句（runner 12-16 起；老 recap 没有，card() 收窄成第一条 Ref） */
+	points: { name: string; explain: string; seqs?: number[]; refs?: unknown[] }[];
 	stars: string[];
 	open: string[];
 	duties: { type: string; title: string; when: string; date?: string; carry?: number }[];

@@ -5,7 +5,7 @@
 	// 默认深色（和上课页同一个面，Owen 2026-11-19），可切亮色。课名可以下课再起：起名时把这节用过的术语并进那门课。
 	// 课后 AI 笔记由服务端 runner 跑：下课后轮询会话状态，出了就在「笔记」页里读（sandbox iframe）；
 	// 没出之前先给这节课的实时总结（服务端每 20 s 写的那份章节）垫着。服务端会话号存在 `cl.srv.<本机会话 id>`。
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolveSession } from '#lib/library/library.ts';
@@ -26,6 +26,7 @@
 	import NameAsk from '#lib/after/NameAsk.svelte';
 	import { matchSession, rejectCourse, saveCourseMeta, type EndMatch } from '#lib/course/end-match.ts';
 	import NoteFrame from '#lib/ui/NoteFrame.svelte';
+	import { seqFromHash } from '#lib/record/jump.ts';
 
 	let store = $state<LineStore | null>(null);
 	let sessions = $state<SessionMeta[]>([]);
@@ -101,6 +102,8 @@
 	}
 
 	onMount(() => {
+		jumpSeq = seqFromHash(location.hash);
+		if (jumpSeq !== null) pickView('lines'); // 带句号进来 = 要看字幕；笔记好了也别替他切回去
 		const t = storage.get('cl.afterTheme');
 		if (t === 'light' || t === 'dark') theme = t;
 		// 读本机一般几十毫秒；5 秒还没好多半是浏览器存储卡住了，说一声
@@ -287,6 +290,17 @@
 		view = v;
 		viewPicked = true;
 	}
+	// ⭐ 从别处带 `#l<句号>` 进来（课前回顾「上节原话」，lib/record/jump.ts）：字幕是异步读的，浏览器自己的锚点
+	//   跳转那时还没有那一行 —— 进页就切到「字幕」（onMount），读完再滚到那句、底色标出来。每节每个句号只跳一次。
+	let jumpSeq = $state<number | null>(null);
+	let jumpedFor = '';
+	$effect(() => {
+		const n = jumpSeq;
+		if (n === null || !loaded || !lines.length || jumpedFor === `${sid}#${n}`) return;
+		jumpedFor = `${sid}#${n}`;
+		if (!lines.some((l) => l.seq === n)) return;
+		void tick().then(() => document.getElementById(`l${n}`)?.scrollIntoView({ block: 'center' }));
+	});
 	const viewItems: SegItem<'note' | 'lines'>[] = [
 		{ value: 'note', id: 'tab-note', controls: 'panel-note' },
 		{ value: 'lines', id: 'tab-lines', controls: 'panel-lines' }
@@ -502,7 +516,7 @@
 				{:else}
 					<ol class="lines">
 						{#each lines as l (l.seq)}
-							<li id={`l${l.seq}`} class:flag={marked.has(l.seq)}>
+							<li id={`l${l.seq}`} class:flag={marked.has(l.seq)} class:jump={jumpSeq === l.seq}>
 								<span class="t">{mmss(l.t_s)}</span>
 								<div>
 									<p class="en">{l.en}</p>
@@ -937,6 +951,15 @@
 		padding-left: 12px;
 		padding-right: 12px;
 		border-radius: var(--radius-s);
+		background: var(--paper-2);
+	}
+	/* 从「上节原话」跳进来的那句：和「没听懂」同一种底色，再加左边一道线区分 */
+	.lines li.jump {
+		margin: 0 -12px;
+		padding-left: 9px;
+		padding-right: 12px;
+		border-left: 3px solid var(--ink-3);
+		border-radius: 0 var(--radius-s) var(--radius-s) 0;
 		background: var(--paper-2);
 	}
 	.lines li:target {

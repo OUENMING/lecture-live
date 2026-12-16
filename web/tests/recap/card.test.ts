@@ -111,3 +111,17 @@ test('card() 不传 day → 不过滤日期（与 upcoming(null) 同口径）', 
 	const rows = card({ duties: [{ title: '过去的', date: '2026-10-14' }] });
 	assert.equal(rows.duties.length, 1);
 });
+
+test('要点出处（R1 收尾 12-16）：refs 第一条收窄成 Ref；老回顾 / 坏形状 = null（界面不给链接）', () => {
+	const ref = { kind: 'session', sid: 's_3f9a1c2e7b40', seq: [12, 12], quote: { exact: 'Price elasticity of demand.' } };
+	const rows = card({
+		points: [
+			{ name: '需求价格弹性', explain: 'x', seqs: [12, 15], refs: [ref, { ...ref, seq: [15, 15] }] },
+			{ name: '老回顾', explain: 'y' },
+			{ name: '坏形状', explain: 'z', refs: [{ kind: 'session', sid: 's_1', seq: [0, 0] }] },
+			{ name: '空数组', explain: 'w', seqs: [], refs: [] }
+		]
+	});
+	assert.deepEqual(rows.points[0].ref, { kind: 'session', sid: 's_3f9a1c2e7b40', seq: [12, 12], quote: { exact: 'Price elasticity of demand.' } });
+	assert.deepEqual(rows.points.slice(1).map((p) => p.ref), [null, null, null]);
+});

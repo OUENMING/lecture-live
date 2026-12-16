@@ -3,6 +3,7 @@
 	// 两处用：字幕出来前的舞台上（big：要点最多 3 个、标题带日期）、侧栏「上节回顾」折叠里（要点最多 6 个）。
 	import Btn from './Btn.svelte';
 	import type { Recap } from './recap.svelte.ts';
+	import { afterHref } from '#lib/record/jump.ts';
 
 	let { recap, big }: { recap: Recap; big: boolean } = $props();
 </script>
@@ -22,6 +23,9 @@
 				<li>
 					<button type="button" class="rc-pt" aria-expanded={!!recap.revealed[i]} onclick={() => recap.reveal(i)}>{pt.name}</button>
 					{#if recap.revealed[i] && pt.explain}<p class="rc-ex">{pt.explain}</p>{/if}
+					{#if recap.revealed[i] && pt.ref}
+						<a class="rc-src" href={afterHref(pt.ref)} target="_blank" rel="noopener">上节原话 ↗</a>
+					{/if}
 				</li>
 			{/each}
 		</ul>
@@ -101,6 +105,24 @@
 		color: var(--on-glass-2);
 		font-size: var(--fs-xs);
 		line-height: 1.6;
+	}
+	/* 上节原话：解释下面单独一行的小链接，新标签打开（正在上课的这页不动） */
+	.rc-src {
+		display: inline-block;
+		margin: 0 0 8px;
+		color: var(--on-glass-3);
+		font-size: var(--fs-xs);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		white-space: nowrap;
+	}
+	.rc-src:hover {
+		color: var(--on-glass);
+	}
+	.rc-src:focus-visible {
+		outline: 2px solid var(--on-glass);
+		outline-offset: 2px;
+		border-radius: 4px;
 	}
 	.rc-list li {
 		color: var(--on-glass-2);

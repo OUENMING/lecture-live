@@ -4,6 +4,7 @@
 // 纯函数：坏形状不炸，字段收窄成字符串；不联网、不看钟（「今天」由调用方传进来）。
 
 import { addDays } from '../time';
+import { asSessionRef, type SessionRef } from '../record/ref';
 
 export const POINTS_MAX = 6;
 export const STARS_MAX = 3;
@@ -25,10 +26,17 @@ export interface RecapDuty {
 	[key: string]: unknown;
 }
 
+/** 一个要点。`ref` = 上节里讲它的第一句原话（runner 挑的，R1 收尾 12-16）；老回顾 / 挑不出 = null，界面不给链接 */
+export interface RecapPoint {
+	name: string;
+	explain: string;
+	ref: SessionRef | null;
+}
+
 export interface RecapCard {
 	course: string;
 	date: string;
-	points: { name: string; explain: string }[];
+	points: RecapPoint[];
 	stars: string[];
 	open: string[];
 	duties: { type: string; title: string; when: string }[];
@@ -78,11 +86,13 @@ export function card(
 	const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
 	const day = opts.day === undefined ? null : opts.day;
 
-	const points: { name: string; explain: string }[] = [];
+	const points: RecapPoint[] = [];
 	for (const p of Array.isArray(d.points) ? d.points : []) {
 		if (!p || typeof p !== 'object') continue;
-		const name = flat((p as Record<string, unknown>).name);
-		if (name) points.push({ name, explain: flat((p as Record<string, unknown>).explain) });
+		const o = p as Record<string, unknown>;
+		const name = flat(o.name);
+		const refs = Array.isArray(o.refs) ? o.refs : [];
+		if (name) points.push({ name, explain: flat(o.explain), ref: asSessionRef(refs[0]) });
 	}
 	const stars = (Array.isArray(d.stars) ? d.stars : []).map(flat)
 		.filter((s) => s && noDigits(s)).slice(0, STARS_MAX);

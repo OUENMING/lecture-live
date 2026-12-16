@@ -68,6 +68,21 @@ Owen 的标准：**可以略差，但不能有错**（与原文不符、张冠�
 3. 交回：原因 + 证据 + 最小修法（含失败后给用户的手动入口提示是否到位）。修法写分支；改 `.svelte` 要 autofixer 0 问题、
    `npm run check` 0 错，界面变化要截图；不部署。
 
+## 任务 E：DeepSeek 全走 CommandCode（Owen 12-16 定；先盘点 + 方案，Worker 改动写分支）
+
+Owen 原话：「所有关于 DeepSeek 都要走 CommandCode」；通则「效果优先，保证效果下尽量省 token」。
+12-15 AE（`users_20261215/raw/ae_rows.json`）里还直连 DeepSeek 的：chapter 105 / merge 11（12-15 晚已切 cc）；
+cc 超时后退 DeepSeek：atom 34（已关思考）、note 31、chapter 11；实时翻译对冲 / 兜底 19（占翻译 0.8%）；term 1；
+路由 `*` 默认 = deepseek（term / classify / seal / keyentry 等小类）。
+
+1. 盘点每个调用类现在的上游、量、对延迟的要求（实时 / 课后）。
+2. 方案：`*` 和各小类改 cc（按类配 `CMD_REASONING`，短输出类大概率要 off——11-17 seal max_tokens 100 走开思考的 cc 全失败，关思考后要重测）。
+   cc 失败时的兜底走哪（DeepSeek 直连留作应急，还是别的）给出建议与理由。
+3. 实时翻译的 DeepSeek 对冲：CC 是非流式（写完才回头），不能当实时翻译的对冲 / 兜底 —— 先核实 CC 现在是否仍非流式；
+   若仍是，给替代方案（例：`FAST_LLM_HEDGE` 换成另一家 OpenRouter 供应商；`users_20261215` 的测速配对数据可用），并写清对中国区首字的影响。
+4. 跑量只用 test key，先报次数；Worker 改动写分支（可与任务 A 的测试档位头同一分支），不部署。
+5. 交回：调用类 × 现上游 × 新上游 × 档位 × 实测延迟 / 失败率 表 + 要改的 env / 代码行 + 对 DeepSeek 余额的依赖还剩什么。
+
 ## 硬边界
 
 - 只写分支和 `docs/experiments/` 下新目录；不 push、不部署、不改 `wrangler.toml` 的线上值。

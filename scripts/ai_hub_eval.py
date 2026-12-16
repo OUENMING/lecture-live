@@ -351,6 +351,7 @@ def score_one(g: dict, a: dict, data: pathlib.Path) -> dict:
             "nc_ok": (bool(a.get("not_covered")) if not answerable else None),
             "false_nc": (bool(a.get("not_covered")) if answerable else None),
             "found_ok": bool(a.get("not_covered")) != answerable,
+            "sid": g["scope"][0],
             "cov": c, "tier": tier(c) if answerable else "—", "offtopic": bool(offtopic),
             "segs": len(segs) if answerable else 0, "ext": ext}
 
@@ -363,6 +364,26 @@ def apply_review(scored: list[dict], review: dict) -> int:
         okset = {(r[0], r[1], r[2]) for r in review.get(s["id"], []) if r[3] == "ok"}
         s["wrong"] = [w for w in s["wrong"] if (w[0], w[1], w[2]) not in okset]
     return raw
+
+
+def cold_hot(okrows: list[dict]) -> str:
+    """冷 = 上游缓存命中不到输入的一半（v0-c：每节第一问都是冷的，中位 9.1 s vs 热 4.1 s）。"""
+    hot = lambda r: (r["usage"].get("cached") or 0) * 2 >= (r["usage"].get("prompt") or 1)
+    c = [r["total_ms"] for r in okrows if r.get("usage") and not hot(r)]
+    h = [r["total_ms"] for r in okrows if r.get("usage") and hot(r)]
+    f = lambda xs: f"{int(statistics.median(xs))} ms（{len(xs)} 题）" if xs else "—"
+    return f"冷 {f(c)} · 热 {f(h)}"
+
+
+def first_q(rows: list[dict], scored: list[dict]) -> str:
+    """每节课在本次跑次里的第一问：真用户每节第一问也是冷的，单独看它超没超时。"""
+    seen, firsts = set(), []
+    for r, s in zip(rows, scored):
+        if s["sid"] not in seen and not str(r.get("error") or "").startswith("skip"):
+            seen.add(s["sid"]); firsts.append(r)
+    bad = [f"{r['id']}（{r.get('upstream') or r.get('error')}）" for r in firsts if r.get("error")]
+    slow = ", ".join(f"{r['id']} {r['total_ms']}" for r in firsts)
+    return f"{len(bad)}/{len(firsts)}" + (f"：{'；'.join(bad)}" if bad else "") + f"（各节首问 ms：{slow}）"
 
 
 def report(rows: list[dict], scored: list[dict], name: str, raw_wrong: int | None = None) -> str:
@@ -405,7 +426,9 @@ def report(rows: list[dict], scored: list[dict], name: str, raw_wrong: int | Non
               f"{pct(sum(s['ext'] for s in ok), sum(s['segs'] for s in ok))} |"
               if sum(s["segs"] for s in ok) else "| 延伸段占比 | —（后端不分段） |"),
              f"| 总耗时 中位 / p90 | {med(ms)} / {p90(ms)} ms |",
-             f"| 首字延迟 中位 | {med(tt)} ms |" if tt else "| 首字延迟 | 非流式，= 总耗时 |", ""]
+             f"| 首字延迟 中位 | {med(tt)} ms |" if tt else "| 首字延迟 | 非流式，= 总耗时 |",
+             f"| 冷题 / 热题 耗时中位（热 = 缓存命中 ≥ 输入一半） | {cold_hot(okrows)} |",
+             f"| 每节首问（按跑的顺序）：超时 / 出错 | {first_q(rows, scored)} |", ""]
     from collections import Counter
     rowby = {r["id"]: r for r in rows}
     by = {}

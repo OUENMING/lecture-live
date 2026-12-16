@@ -154,3 +154,14 @@ cc 走订阅额度；退到 OpenRouter 时按它的现价算，上线前现查�
    - 预热：`{warm:true}` 回 202 → 同节真问 `cache_hit` 接近输入 token、`by.ask_warm` 记了。
    - 40 s 总截止：看 AE 里 ask 的 ms 分布，不出现 14 s 截断。
 4. 回答文本乱字（v0-d：a7「386」「收敛时」、a3「zia」）上线前先定性：是 cc 输出本身还是我们拼接 / 解析造成。
+
+## 10. 搁置：乱字重问（Owen 12-16 定先不做）
+
+cc 回答命中乱字检查（`garble_hits > 0`）时，用同一份请求在 OpenRouter 上重问一次。v0-d 乱字 4/36，估约 1 成的问多花一次 OR。
+根因是第三方部署 V4.x-Flash 的服务端问题（vllm #63250、#65793；opencode-go 同款，官方 API 正常）；已向 CommandCode 报 issue：https://github.com/CommandCodeAI/command-code/issues/1249 。对方要 response id 时用测试码跑一小轮。
+
+重启时照这份规格做（总筹 12-16 定）：
+1. 时间：总截止剩 ≥ 8 s 才重问；不够就直接回 cc 那份（标未核实），不放宽 40 s。
+2. 计费：单独一栏 `by.ask_redo`；AE 那条能看出重问没有、or 胜还是保留 cc；data-meta 加 `redo: "or_won" | "kept_cc" | "skipped_time"`。
+3. 判定：OR 那份过乱字 + 引文 + 形状三道全干净才整份替换，否则保留 cc；替换后不再在 OR 上重试。
+4. 单测：cc 乱字 OR 干净 → or_won；cc 乱字 OR 也乱 → kept_cc；时间不够 → skipped_time；cc 干净 → OR 0 次；api.deepseek.com 0 次。

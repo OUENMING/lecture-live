@@ -584,6 +584,7 @@ test("w2 env CMD_REASONING 盖掉默认：换档 / 换类 / 空串 = 一个都�
   // 纯函数：大小写 / 空格容忍；写错的档当没写；没有调用类不补
   assert.equal(cmdReasoningFor({}, "chapter"), "off");
   assert.equal(cmdReasoningFor({}, " Merge "), "off");
+  assert.equal(cmdReasoningFor({}, "recap-ref"), "off", "课前回顾挑原句（12-16）：默认也关");
   assert.equal(cmdReasoningFor({}, "atom"), "");
   assert.equal(cmdReasoningFor({}, ""), "");
   assert.equal(cmdReasoningFor({ CMD_REASONING: " chapter : OFF , merge:none" }, "chapter"), "off");

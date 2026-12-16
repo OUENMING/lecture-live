@@ -326,6 +326,29 @@ def _write_duty_jsonl(ctx: dict | None, md_session, log):
     return p if n else None
 
 
+RECAP_REF_CALL = "recap-ref"   # 调用类：Worker 按它选路（routes.js 默认 cc）、按它关思考（CMD_REASONING）
+
+
+def _attach_recap_refs(recap: dict, lines: list, *, session_id: str, key, raw: bool, log) -> None:
+    """recap 每条要点加 `seqs` / `refs`（`recap_ref.attach`）。raw 档 / 没 key 不调模型，照样写空数组。
+
+    ⚠️ model 填的是 Worker 收的别名（`LLM_MODELS`）；真正打哪家、哪个模型由 Worker 路由表按调用类定。
+    """
+    import recap_ref                                    # noqa: PLC0415
+    chat = None
+    if not raw and key:
+        def chat(system, user, max_tokens):
+            import llm_client                           # noqa: PLC0415
+            return llm_client.chat_json(key, "deepseek-flash", system, user, max_tokens=max_tokens,
+                                        temperature=0.0, timeout=60.0, call_class=RECAP_REF_CALL)
+    try:
+        recap_ref.attach(recap, lines, sid=session_id, chat=chat)
+        pts = recap.get("points") or []
+        _say(log, f"回顾要点出处：{sum(1 for p in pts if p.get('seqs'))}/{len(pts)} 条挑到原句")
+    except Exception as e:                              # noqa: BLE001
+        _say(log, f"⚠ 回顾要点出处没挑成（回顾照交）：{type(e).__name__}: {str(e)[:80]}")
+
+
 def _recap_fn_for(*, key, raw: bool, day, ctx: dict | None, log, capture: list):
     """`rebuild_note_for` 的 recap_fn —— 照 `main._recap_for` 的做法，只换两样：
 
@@ -483,6 +506,8 @@ def run_note(client, job: dict, *, home: Path, log=None) -> None:
         _say(log, f"[{jid}] 完成：md {len(md)} 字 · html {len(html)} 字"
                   f"（复习层 {meta['review_ok']}/{meta['review_total']}）")
         if recap_capture:
+            # R1 收尾（12-16）：要点挂本节原句（0–3 句，挑不出就空）。额外 ≤ 1 次调用，失败只是「没出处」。
+            _attach_recap_refs(recap_capture[0], lines, session_id=session_id, key=key, raw=raw, log=log)
             # 交回顾失败只记日志：笔记已经交了，回顾是下一节的加分项，不许倒过来挡任务。
             try:
                 client.put_recap(hash16, session_id, recap_capture[0])

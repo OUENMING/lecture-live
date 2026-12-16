@@ -344,6 +344,45 @@ class NoteJobTest(unittest.TestCase):
                          ["Problem set 6", "期中", "旧作业"])
         self.assertTrue(self.calls, "回顾那次模型调用走 llm_client（假桩）")
 
+    def test_recap_points_get_refs_via_recap_ref_class(self):
+        # R1 收尾（12-16）：回顾要点挂本节原句 —— 额外一次调用、调用类 recap-ref、只认候选里的句号、带引文 Ref
+        import record_ref
+        lines = fakes.sample_lines()
+
+        def chat(key, model, system, user, **kw):
+            self.calls.append({"model": model, "call_class": kw.get("call_class") or ""})
+            self.assertIn("[1] Price elasticity of demand.", user)
+            return {"picks": [{"point": 1, "seqs": [1, 2, 99]}, {"point": 2, "seqs": [1]}]}
+        llm_client.chat_json = chat
+        recap = {"points": [{"name": "需求价格弹性（price elasticity of demand）", "explain": "敏感程度"},
+                            {"name": "货币乘数（money multiplier）", "explain": "没讲"}]}
+        note_job._attach_recap_refs(recap, lines, session_id="s_1", key=_TEST_KEY, raw=False,
+                                    log=self.logs.append)
+        p1, p2 = recap["points"]
+        self.assertEqual(p1["seqs"], [1], "2 / 99 不在候选里")
+        self.assertEqual(record_ref.resolve_ref(p1["refs"][0], lines)[0], "verified")
+        self.assertEqual(p1["refs"][0]["sid"], "s_1")
+        self.assertEqual((p2["seqs"], p2["refs"]), ([], []), "没候选的要点：空，不编")
+        self.assertEqual([x["call_class"] for x in self.calls], ["recap-ref"], "额外调用只有一次、调用类 recap-ref")
+        self.assertTrue(any("1/2 条挑到原句" in str(x) for x in self.logs), self.logs)
+
+    def test_recap_ref_raw_or_failure_gives_empty(self):
+        def boom(*_a, **_k):
+            raise RuntimeError("429")
+        llm_client.chat_json = boom
+        for raw, key in [(False, _TEST_KEY), (True, _TEST_KEY), (False, None)]:
+            recap = {"points": [{"name": "需求价格弹性（price elasticity of demand）", "explain": "x"}]}
+            note_job._attach_recap_refs(recap, fakes.sample_lines(), session_id="s_1", key=key, raw=raw,
+                                        log=self.logs.append)
+            self.assertEqual((recap["points"][0]["seqs"], recap["points"][0]["refs"]), ([], []))
+
+    def test_run_note_calls_recap_refs(self):
+        # 接线：run_note 交回顾之前走了这一步（假模型下没要点 → 0/0，照样交）
+        c = FakeClient(rows=fakes.sample_lines())
+        note_job.run_note(c, self._job(), home=self.home, log=self.logs.append)
+        self.assertEqual(len(c.recaps), 1)
+        self.assertTrue(any("回顾要点出处：0/0" in str(x) for x in self.logs), self.logs)
+
     def test_recap_put_failure_only_logs(self):
         # 回顾交回失败（老 Worker / 网络）→ 只记日志，笔记照交
         ctx = {"course": "ECON10770", "terms": {"personal": [], "shared": []},

@@ -396,7 +396,7 @@ export function cmdContentTag(body, j) {
 //    换到 CC 补 off = 同一个模型、同样不思考，只换服务商；不补的话 1400 预算的 chapter 以前 10/10 卡满 10 s 头超时。
 //    env `CMD_REASONING` 整串覆盖默认（格式同默认：`类:档`，逗号分隔；设成空串 = 一个都不补）。
 //    档只收 CC 认的 off / low / medium / high / xhigh / max，写错的那一项当没写。
-const CMD_REASONING_DEFAULT = "chapter:off,merge:off";
+const CMD_REASONING_DEFAULT = "chapter:off,merge:off,recap-ref:off";
 const CMD_EFFORTS = new Set(["off", "low", "medium", "high", "xhigh", "max"]);
 export function cmdReasoningFor(env, callClass) {
   const want = String(callClass || "").trim().toLowerCase();

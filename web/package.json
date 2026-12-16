@@ -30,6 +30,7 @@
 		"test:translate": "node tests/translate/run.mjs",
 		"test:prep": "node --import tsx --test tests/prep/*.test.ts",
 		"test:telemetry": "node --import tsx --test tests/telemetry/*.test.ts",
+		"test:ai": "node --import tsx --test tests/ai/*.test.ts",
 		"test:misc": "node --import tsx --test tests/misc/*.test.ts",
 		"test:desk": "node --import tsx --test tests/desk/*.test.ts",
 		"test:library": "node --import tsx --test tests/library/*.test.ts",

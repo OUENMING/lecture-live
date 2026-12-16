@@ -5,6 +5,7 @@
 // Worker F2 起服务器列表也带开课那台的本机号 `client_sid`，以它为准（`srvOfWith`），本机映射降为兜底。
 
 import { decide } from '../course/decide';
+import { matchLine, snipOf } from '../ai/search';
 import { realCourse } from '../course/naming';
 
 export interface ServerRow {
@@ -165,22 +166,11 @@ export function searchLibrary(
 		let count = 0;
 		let snip: SearchHit['snip'] = null;
 		for (const l of (it.local && linesOf(it.local)) || []) {
-			for (const text of [l.zh, l.en]) {
-				const i = text.toLowerCase().indexOf(q);
-				if (i < 0) continue;
-				count++;
-				if (!snip) {
-					const a = Math.max(0, i - AROUND);
-					const b = Math.min(text.length, i + q.length + AROUND);
-					snip = {
-						before: (a > 0 ? '…' : '') + text.slice(a, i),
-						match: text.slice(i, i + q.length),
-						after: text.slice(i + q.length, b) + (b < text.length ? '…' : ''),
-						seq: l.seq
-					};
-				}
-				break; // 一句只算一次
-			}
+			// 匹配走 AI 中心唯一的检索入口（lib/ai/search.ts，R2），这里只数数、取第一处
+			const m = matchLine(l, q);
+			if (!m) continue;
+			count++;
+			snip ??= { ...snipOf(m.text, m.i, q.length, AROUND), seq: l.seq };
 		}
 		if (head || count) out.push({ item: it, snip, count });
 	}

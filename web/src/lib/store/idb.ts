@@ -8,7 +8,11 @@ import type { Line, LineStore, SessionMeta } from './index';
 import { memoryStore } from './memory';
 
 const DB_NAME = 'classlive';
+// ⚠️ 主库版本别轻易升：升版本时别的标签页开着旧版在上课 → 新页 open 被 blocked → 退回内存，课上字幕不落盘。
+//   新功能要存东西就单开库（课后「问」的线程在 `cl-hub`，lib/ai/thread.ts；tests/store/hub-db.test.ts 钉着主库还是 1）。
 const DB_VERSION = 1;
+/** 课后「问」的线程库（lib/ai/thread.ts 用）；名字放这里，deleteAll 要连它一起删 */
+export const HUB_DB_NAME = 'cl-hub';
 const LINES = 'lines';
 const SESSIONS = 'sessions';
 const SEQ_MAX = Number.MAX_SAFE_INTEGER;
@@ -19,6 +23,8 @@ export interface OpenOptions {
 	/** 默认 globalThis.indexedDB；传 null 可强制走内存实现 */
 	indexedDB?: IDBFactory | null;
 	now?: () => number;
+	/** 线程库名（deleteAll 连它一起删；测试里传独立名字） */
+	hubName?: string;
 }
 
 /**
@@ -223,6 +229,14 @@ export async function openStore(opts: OpenOptions = {}): Promise<LineStore> {
 				tx.objectStore(LINES).clear();
 				tx.objectStore(SESSIONS).clear();
 				finish(undefined);
+			});
+			// 课后「问」的线程（cl-hub）也是这台电脑上的数据：一起删。删不掉（被占着）照样报错，别假装删了
+			await new Promise<void>((resolve, reject) => {
+				const req = factory.deleteDatabase(opts.hubName ?? HUB_DB_NAME);
+				req.onsuccess = () => resolve();
+				req.onerror = () => reject(req.error ?? new Error('删不掉 cl-hub'));
+				// blocked 不算失败：别的标签页开着 cl-hub 时会收到 versionchange 自己关掉（thread.ts），之后照样 onsuccess
+				req.onblocked = () => {};
 			});
 		},
 

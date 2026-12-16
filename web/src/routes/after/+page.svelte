@@ -26,6 +26,7 @@
 	import NameAsk from '#lib/after/NameAsk.svelte';
 	import { matchSession, rejectCourse, saveCourseMeta, type EndMatch } from '#lib/course/end-match.ts';
 	import NoteFrame from '#lib/ui/NoteFrame.svelte';
+	import AskPanel from '#lib/after/AskPanel.svelte';
 	import { seqFromHash } from '#lib/record/jump.ts';
 
 	let store = $state<LineStore | null>(null);
@@ -283,10 +284,11 @@
 	let noteHtml = $state('');
 	let noteSummary = $state<LiveSummary | null>(null);
 	let noteError = $state('');
-	let view = $state<'note' | 'lines'>('note');
+	type View = 'note' | 'lines' | 'ask';
+	let view = $state<View>('note');
 	/** 用户自己点过「字幕」就别再替他切回来 */
 	let viewPicked = false;
-	function pickView(v: 'note' | 'lines') {
+	function pickView(v: View) {
 		view = v;
 		viewPicked = true;
 	}
@@ -301,10 +303,27 @@
 		if (!lines.some((l) => l.seq === n)) return;
 		void tick().then(() => document.getElementById(`l${n}`)?.scrollIntoView({ block: 'center' }));
 	});
-	const viewItems: SegItem<'note' | 'lines'>[] = [
+	const viewItems: SegItem<View>[] = [
 		{ value: 'note', id: 'tab-note', controls: 'panel-note' },
-		{ value: 'lines', id: 'tab-lines', controls: 'panel-lines' }
+		{ value: 'lines', id: 'tab-lines', controls: 'panel-lines' },
+		{ value: 'ask', id: 'tab-ask', controls: 'panel-ask' }
 	];
+	/** 「问」格：问不了的原因（null = 能问）。只认服务器上有逐句的课（v0 第一刀） */
+	const askBlocked = $derived(
+		!serverId
+			? '这节没传到服务器，字幕只在这台电脑上，暂时不能问。'
+			: noteStatus === 'gone'
+				? '这节课在服务器上已经删除，问不了。字幕还在这台电脑上。'
+				: noteStatus === 'missing'
+					? '服务器上找不到这节课（多半是换过通行码），问不了。'
+					: null
+	);
+	/** 「问」里点出处：切到字幕、滚到那句并标出来（同 #l<句号> 进来那条路） */
+	function jumpTo(seq: number) {
+		jumpedFor = '';
+		jumpSeq = seq;
+		pickView('lines');
+	}
 
 	/** 下课时选了「只要字幕」→ 这里补要：重新下课一次（level std，服务端只在还没有任务时建一条），再从头轮询 */
 	let askAgain = $state(0);
@@ -440,7 +459,8 @@
 				<Segmented role="tablist" label="看哪一样" items={viewItems} value={view} onchange={pickView}>
 					{#snippet item(it)}
 						{#if it.value === 'note'}笔记{#if noteWorking && serverId}<span class="busy" aria-label="正在写"></span>{/if}
-						{:else}字幕<span class="n">{lines.length}</span>{/if}
+						{:else if it.value === 'lines'}字幕<span class="n">{lines.length}</span>
+						{:else}问{/if}
 					{/snippet}
 				</Segmented>
 				<div class="actions">
@@ -496,6 +516,12 @@
 						<h2>课上的实时总结 <span class="muted">· {noteSummary.chapters.length} 章</span></h2>
 						<ChapterList chapters={noteSummary.chapters} ended />
 					</div>
+				{/if}
+			</div>
+
+			<div class="panel-ask" id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" hidden={view !== 'ask'}>
+				{#if view === 'ask'}
+					<AskPanel sessionId={askBlocked ? null : serverId} blocked={askBlocked} {lines} onjump={jumpTo} {track} />
 				{/if}
 			</div>
 
@@ -668,6 +694,7 @@
 	}
 
 	.panel-note,
+	.panel-ask,
 	.body {
 		padding-top: 28px;
 	}
@@ -681,6 +708,7 @@
 		--cl-sum-ground: var(--paper);
 	}
 	.panel-note[hidden],
+	.panel-ask[hidden],
 	.body[hidden] {
 		display: none;
 	}

@@ -6,7 +6,7 @@
 // 失败口径：软失败（回显 / 空包 / 4xx）立刻重试一次；基础设施类失败（断网 / 500 502 503 504）按「退避 + 抖动 + 限次」
 // 最多再试三次；用完预算就标「这句没译出」（`failed`），下一句照常，不卡队列（见 `BACKOFF_CAPS_MS`）。
 
-import { fillerZh } from './filler';
+import { fillerZh, stripInlineBackchannel } from './filler';
 import { createRepeatCache } from './repeat-cache';
 import type { TwoLineResult } from './format';
 import { TwoLineParser, looksLikeEcho } from './format';
@@ -118,6 +118,8 @@ interface Queued {
 	attempt: number;
 	/** 接手的投机请求（只用于第一次尝试） */
 	spec?: Spec;
+	/** 送翻译前去掉了句中附和词（`stripInlineBackchannel`）→ 回给界面的英文用这份原句（英文原文不改） */
+	origEn?: string;
 }
 
 interface DraftJob {
@@ -230,9 +232,19 @@ export class Translator {
 			this.#deps.onFinal({ seg, zh: cached, en, done: true, failed: false });
 			return Promise.resolve();
 		}
-		const spec = this.#takeSpec(en);
+		// 句中被句号隔开的「Mm-hm.」不送翻译（12-16 Owen 定；filler.ts 文件头：Soniox 在停顿里补的）
+		const send = stripInlineBackchannel(en);
+		const spec = this.#takeSpec(send);
 		return new Promise<void>((resolve) => {
-			this.#q.push({ seg, en, context: this.#finals.slice(), tSealed, attempt: 0, ...(spec ? { spec } : {}) });
+			this.#q.push({
+				seg,
+				en: send,
+				context: this.#finals.slice(),
+				tSealed,
+				attempt: 0,
+				...(spec ? { spec } : {}),
+				...(send !== en ? { origEn: en } : {})
+			});
 			this.#done.set(seg, resolve);
 			this.#pulse();
 			void this.#pump();
@@ -520,7 +532,7 @@ export class Translator {
 
 	async #runFinal(job: Queued): Promise<void> {
 		const patch = (zh: string, en: string, done: boolean, failed = false): void => {
-			this.#deps.onFinal({ seg: job.seg, zh, en, done, failed });
+			this.#deps.onFinal({ seg: job.seg, zh, en: job.origEn ?? en, done, failed });
 		};
 		let zh = '';
 		let enFixed = '';

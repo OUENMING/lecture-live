@@ -84,3 +84,22 @@ function keyOf(en: string): string {
 		// 中间多余空白压成一个："All  right." 也是同一句（"mm-hmm" 这种带连字符的不动）
 		.replace(/\s+/g, ' ');
 }
+
+
+const INLINE = new Set(['mm-hm', 'mm-hmm']);
+/**
+ * 句中被句号隔开、单独成句的「Mm-hm.」「Mm-hmm.」去掉（只这两个；Okay / Right / Yeah 常是真话，不动；问句不动）。
+ * 只用于**送翻译**和**上屏**；转写记录里的英文原句不改。整句只有附和词的不归这里管（`fillerZh` / `isBackchannel`）。
+ *
+ * 为什么（2026-12-16，docs/experiments/fillers-boluo-20261215）：boluo 12-15 那节 Soniox 在老师每个停顿里补
+ * "Mm-hm."：整句 129 句之外，句中还夹 377 处，296 句的中文因此出了「嗯哼」。
+ * 去掉后什么都不剩（整句就是附和词）→ 原样返回，交给整句那条路。
+ */
+export function stripInlineBackchannel(en: string): string {
+	if (!/mm-hm/i.test(en)) return en;
+	const parts = en.match(/[^.!?]+[.!?]+["'”’)\]]*\s*|[^.!?]+$/g);
+	if (!parts || parts.length < 2) return en;
+	const kept = parts.filter((p) => /[?？]/.test(p) || !INLINE.has(keyOf(p)));
+	if (kept.length === parts.length || !kept.length) return en;
+	return kept.map((p) => p.trim()).join(' ');
+}

@@ -1,7 +1,7 @@
 // web/tests/translate/filler.test.ts —— 整句附和词判定（lib/translate/filler.ts）
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fillerZh, isBackchannel, isBackchannelDraft } from '../../src/lib/translate/filler.ts';
+import { fillerZh, isBackchannel, isBackchannelDraft, stripInlineBackchannel } from '../../src/lib/translate/filler.ts';
 
 test('整句附和词：大小写 / 首尾标点 / 空白不计', () => {
 	for (const s of ['Yeah.', 'yeah', ' YEAH! ', '"Yes."', 'Okay.', 'Um…', 'Mm-hmm.', 'Right.']) {
@@ -40,4 +40,23 @@ test('isBackchannel：整句附和词（含问句、12-02 线上的 "Mm-hm."）�
 test('isBackchannelDraft：正长成附和词的半截草稿先不上屏，真句子照常', () => {
 	for (const s of ['Mm', 'Mm-h', 'All', 'All rig', 'Ok', 'Yeah', 'Okay?']) assert.equal(isBackchannelDraft(s), true, s);
 	for (const s of ['All of these', 'Okay so', 'So', 'The market', 'Yesterday', '']) assert.equal(isBackchannelDraft(s), false, s);
+});
+
+test('stripInlineBackchannel：句中独立成句的 Mm-hm. / Mm-hmm. 去掉（boluo 12-15 原句）', () => {
+	assert.equal(stripInlineBackchannel('Are reliable. Mm-hm. Okay? Mm-hm. As an auditor.'), 'Are reliable. Okay? As an auditor.');
+	assert.equal(stripInlineBackchannel('Mm-hmm. The quality of the exam paper.'), 'The quality of the exam paper.');
+	assert.equal(stripInlineBackchannel('One measures about quantity. Mm-hmm. And the other one measures about quality.'),
+		'One measures about quantity. And the other one measures about quality.');
+	assert.equal(stripInlineBackchannel('Feedback. mm-hm! Why I lost so many marks.'), 'Feedback. Why I lost so many marks.');
+});
+
+test('stripInlineBackchannel：不该动的不动', () => {
+	for (const s of [
+		' Mm-hm.', // 整句：归 fillerZh / isBackchannel
+		'Okay. So, observation takes this point.', // Okay / Right / Yeah 常是真话
+		'Right? Mm-hm? You save the trouble.', // 问句形式不动
+		'He said mm-hm and left.', // 夹在句子里的词
+		'No backchannel here.'
+	])
+		assert.equal(stripInlineBackchannel(s), s, s);
 });

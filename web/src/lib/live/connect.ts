@@ -102,7 +102,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 		lock?.release();
 	};
 	// 测试数据（旁路，出错只丢数据）：开课前就起，领 key 失败也要记下来
-	const ct = startClassTelemetry({ session_id, course });
+	const ct = startClassTelemetry({ session_id, course, diarize, sxzh: opts.sonioxZh === true });
 	const k0 = performance.now();
 	// 选区：首页后台量好的结果（`region-probe.ts`）；没有 / 过期 / 差不到 80 ms 就不带，交给 Worker 默认。只读、不等。
 	const pick = regionChoice();

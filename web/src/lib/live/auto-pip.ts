@@ -48,7 +48,7 @@ export function registerAutoPip(ms: MediaSessionLike | undefined, open: () => vo
 
 export const LEAVE_HINT = {
 	// 能力是 auto、可浏览器没调我们（Edge 158 实测切走不调；站点「自动画中画」被关）。
-	// 不给学生看（Owen 12-10：上线版不要这条提示），只拿来记 pip_auto_miss —— 所以是个标记，不是文案
+	// 是个标记，不是文案：调用方记 pip_auto_miss，并改用 manual 那句提示（2026-12-16 Owen 改定；12-10 曾定不提示）
 	auto: 'auto-miss',
 	none: '这个浏览器切走时用不了小窗，字幕只在这页出。想边看课件边看字幕，请换电脑上的 Chrome 或 Edge。',
 	manual: '切走时小窗不会自己弹出。下次切走前先点「小窗」（或按 P），字幕就浮在课件上面。'
@@ -62,7 +62,7 @@ export interface LeaveHint {
 
 /**
  * 回来提示一次：离开 ≥ minAwayS 秒、这节还没提示过、离开期间小窗没开过。
- * auto 也返回（LEAVE_HINT.auto 标记）：能注册不等于浏览器真会调（12-10 Edge 158 切走没弹）。调用方不展示、只记遥测。
+ * auto 也返回（LEAVE_HINT.auto 标记）：能注册不等于浏览器真会调（12-10 Edge 158 切走没弹）。调用方记遥测，并改用 manual 那句提示一次（2026-12-16）。
  */
 export function createLeaveHint(opts: { now?: () => number; minAwayS?: number } = {}): LeaveHint {
 	const now = opts.now ?? (() => Date.now());

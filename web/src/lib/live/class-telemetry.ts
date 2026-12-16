@@ -59,7 +59,7 @@ function pct(xs: number[], q: number): number | null {
 	return s[Math.min(s.length - 1, Math.floor(q * s.length))];
 }
 
-export function startClassTelemetry(p: { session_id: string; course: string }): ClassTelemetry {
+export function startClassTelemetry(p: { session_id: string; course: string; diarize?: boolean; sxzh?: boolean }): ClassTelemetry {
 	const tel = createTelemetry({ sessionId: p.session_id });
 	const safe = (type: string, data?: Record<string, unknown>) => {
 		try {
@@ -74,7 +74,16 @@ export function startClassTelemetry(p: { session_id: string; course: string }): 
 	} catch {
 		/* 采集器装不上就少一类数据 */
 	}
-	safe('class_open', { session: p.session_id, course_len: p.course.length, page: location.pathname, ver: VER, build: BUILD });
+	// diarize / sxzh：开课时的开关状态（2026-12-16：附和词排查时查不到分离开没开，课上切换才有 diarize_toggle）
+	safe('class_open', {
+		session: p.session_id,
+		course_len: p.course.length,
+		page: location.pathname,
+		ver: VER,
+		build: BUILD,
+		diarize: p.diarize === true,
+		sxzh: p.sxzh === true
+	});
 	const tally = newTally();
 	const t0 = Date.now();
 

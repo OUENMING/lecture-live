@@ -456,6 +456,20 @@ test('整句附和词（"Yeah."）本地给中文：不发请求、不排队、�
 	assert.equal(calls.length, 1);
 });
 
+test('句中独立的「Mm-hm.」不送翻译；回给界面的英文仍是原句（12-16 boluo）', async () => {
+	const p = await prompt();
+	const { tr, calls, events } = make(p, [{ sse: finalSse('是可靠的。作为审计师。', 'Are reliable. As an auditor.'), cuts: [] }]);
+	const en = 'Are reliable. Mm-hm. As an auditor.';
+	await tr.final(1, en, 1);
+	assert.equal(calls.length, 1);
+	const sent = JSON.stringify(calls[0].body);
+	assert.ok(sent.includes('Are reliable. As an auditor.'), '送的是去掉附和词的那句');
+	assert.ok(!sent.includes('Are reliable. Mm-hm.'), '原句不该进请求');
+	const last = events[events.length - 1];
+	assert.equal(last.zh, '是可靠的。作为审计师。');
+	assert.equal(last.en, en, '英文原文不改');
+});
+
 // 2026-12-02：12-01 复读环 1809 句 "All right." 全去排队（p90 92 s）。loop-guard 负责捧流，
 // 这里再堆一层：同一句译过一次，第二次直接给同样的中文，不发请求、不进前文窗口。
 test('重复句：同一短句第二次 final 不发请求、同中文、前文窗口不多一条', async () => {

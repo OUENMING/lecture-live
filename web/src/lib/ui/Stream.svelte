@@ -12,7 +12,7 @@
 	import Grow from './Grow.svelte';
 	import { createDraftHold } from './draft-hold.ts';
 	import { createTailGlide } from './tail-glide.ts';
-	import { isBackchannel, isBackchannelDraft } from '#lib/translate/filler.ts';
+	import { isBackchannel, isBackchannelDraft, stripInlineBackchannel } from '#lib/translate/filler.ts';
 
 	type Mode = 'both' | 'zh' | 'en';
 	let {
@@ -58,7 +58,15 @@
 
 	// 整句只是附和词（"Mm-hm." / "Yeah." / "Okay?"）不上屏：Soniox 会在句间停顿里自己补，老师没说
 	// （2026-12-02，见 lib/translate/filler.ts `isBackchannel`）。只管显示，记录 / 下载 / 笔记照留。
-	const rows = $derived(allRows.filter((r) => !isBackchannel(r.en)));
+	// 句中独立的「Mm-hm.」也不上屏（2026-12-16，filler.ts `stripInlineBackchannel`）；行对象只在真去掉了东西时换一份
+	const rows = $derived(
+		allRows
+			.filter((r) => !isBackchannel(r.en))
+			.map((r) => {
+				const en = stripInlineBackchannel(r.en);
+				return en === r.en ? r : { ...r, en };
+			})
+	);
 	const liveEn = $derived(isBackchannelDraft(rawDraftEn) ? '' : rawDraftEn);
 	// 草稿一空就收 → 整列掉一行、0.3 s 后定稿来了再滑上去，每句一次上下弹（2026-12-11 Owen「太跳跃」）。
 	// 空档里把上一版定住，定稿一到就让位（同一格原地换成定稿行）。

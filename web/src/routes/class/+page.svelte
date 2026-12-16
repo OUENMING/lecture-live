@@ -354,14 +354,16 @@
 		}
 		pip.shown();
 		const hint = leaveHint.shown(pip.cap, pip.duringAway);
-		// 自动小窗没弹：不提示（Owen 12-10），只记一笔（不带正文），看多少人的浏览器其实没调我们
-		if (hint === LEAVE_HINT.auto)
+		// 自动小窗没弹：记一笔（不带正文），并提示一次手动开（2026-12-16 Owen 改定，原 12-10 不提示）——
+		// Chrome 只在切标签时自动开，切到别的程序不开（docs/experiments/pip-auto-windows-20261215），这类人不提示永远不知道要手动点
+		if (hint === LEAVE_HINT.auto) {
 			live.track('pip_auto_miss', {
 				ua: navigator.userAgent.slice(0, 200),
 				away_s: hiddenAt ? Math.round((Date.now() - hiddenAt) / 1000) : null,
 				blur_gap_ms: blurGapMs
 			});
-		else if (hint) leaveNote.show(hint, 15_000);
+			leaveNote.show(LEAVE_HINT.manual, 15_000);
+		} else if (hint) leaveNote.show(hint, 15_000);
 		if (backAsk) {
 			armBackAsk();
 			return;

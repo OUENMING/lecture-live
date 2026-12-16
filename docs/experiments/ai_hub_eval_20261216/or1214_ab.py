@@ -28,7 +28,10 @@ import ai_hub_eval as m  # noqa: E402
 
 ARMS = {"A": {"model": "deepseek/deepseek-v4.1-flash",
               "provider": {"order": ["inference-net/fp8", "crusoe/fp8", "together"], "allow_fallbacks": True}},
-        "B": {"model": "deepseek/deepseek-v4.1-flash-1214", "provider": {"ignore": ["DeepSeek"]}}}
+        "B": {"model": "deepseek/deepseek-v4.1-flash-1214", "provider": {"ignore": ["DeepSeek"]}},
+        # 12-16 第二轮：1214 钉死单家（按热问 10.8k 入 / 8.6k 命中 / 410 出估算最便宜的两家）
+        "C": {"model": "deepseek/deepseek-v4.1-flash-1214", "provider": {"order": ["modelrun/fp4"], "allow_fallbacks": False}},
+        "D": {"model": "deepseek/deepseek-v4.1-flash-1214", "provider": {"order": ["together/spot"], "allow_fallbacks": False}}}
 URL = "https://openrouter.ai/api/v1/chat/completions"
 
 

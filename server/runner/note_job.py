@@ -375,9 +375,11 @@ def _recap_fn_for(*, key, raw: bool, day, ctx: dict | None, log, capture: list):
             if not raw and key:
                 def _chat(system, user, max_tokens):
                     import llm_client                   # noqa: PLC0415
+                    # call_class="recap"（2026-12-16 Owen 定）：桌面 note_worker 一直带；runner 漏了 →
+                    # Worker 当 legacy（1200 预算 < 4000）落 DeepSeek 直连。带上才按表走 cc、按 CMD_REASONING 定档。
                     return llm_client.chat_json(key, "deepseek-flash", system, user,
                                                  max_tokens=max_tokens,
-                                                 temperature=0.3, timeout=120.0)
+                                                 temperature=0.3, timeout=120.0, call_class="recap")
                 chat = _chat
             out = _recap.build(
                 course=data.get("course") or "", date=data.get("date") or "",

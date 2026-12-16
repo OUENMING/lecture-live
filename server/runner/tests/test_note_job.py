@@ -344,6 +344,19 @@ class NoteJobTest(unittest.TestCase):
                          ["Problem set 6", "期中", "旧作业"])
         self.assertTrue(self.calls, "回顾那次模型调用走 llm_client（假桩）")
 
+    def test_recap_main_call_uses_recap_class(self):
+        # 2026-12-16：回顾主调用带 call_class=recap —— 漏了会被 Worker 当 legacy（1200 预算）落 DeepSeek 直连
+        def chat(key, model, system, user, **kw):
+            self.calls.append({"model": model, "call_class": kw.get("call_class") or ""})
+            return {"points": [{"name": "弹性", "explain": "敏感程度"}]}
+        llm_client.chat_json = chat
+        cap: list = []
+        fn = note_job._recap_fn_for(key=_TEST_KEY, raw=False, day=None, ctx={}, log=self.logs.append, capture=cap)
+        fn({"course": "ECON10770", "date": "2026-12-16", "session": "s_1",
+            "chapters": {"chapters": [{"title": "Elasticity", "title_zh": "弹性", "status": "final", "t0": "00:05",
+                                       "sentences": [{"zh": "弹性衡量敏感程度。"}]}]}})
+        self.assertEqual([x["call_class"] for x in self.calls], ["recap"])
+
     def test_recap_points_get_refs_via_recap_ref_class(self):
         # R1 收尾（12-16）：回顾要点挂本节原句 —— 额外一次调用、调用类 recap-ref、只认候选里的句号、带引文 Ref
         import record_ref

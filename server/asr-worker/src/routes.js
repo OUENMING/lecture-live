@@ -17,7 +17,8 @@ export const DEFAULT_UPSTREAM = "deepseek";
 //: 默认表等价于改动前那套：`env.CMD_CHAT_CLASSES ?? "note,polish,prep"` 里的类 → cc，其余 → deepseek。
 //   recap-ref（2026-12-16，课前回顾要点挑原句）：Owen 12-16 定「用 DeepSeek 模型的一律走 cc」；思考在 CMD_REASONING 关。
 //   ⚠️ 线上 DO 表有 `*` 时它会盖过这张默认表 —— 上线时还要 `cl_admin route recap-ref cc`。
-const CMD_CHAT_CLASSES_DEFAULT = "note,polish,prep,recap-ref";
+//   recap（2026-12-16，课前回顾主调用）：同上；runner 原来没带调用类（当 legacy 落直连），这次补上。上线前查 DO 表有没有 recap 那项。
+const CMD_CHAT_CLASSES_DEFAULT = "note,polish,prep,recap-ref,recap";
 //: 老客户端不发 `X-ClassLive-Call` 时的兜底：只有 ≥ 这个数才当 note（同旧 `CMD_CHAT_LEGACY_NOTE_TOKENS`）。
 //   ⚠️ 这条只是**向后兼容**，不是路由规则本身；新客户端必须显式发 header。
 const LEGACY_NOTE_TOKENS = 4000;

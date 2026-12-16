@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import worker, {
   _leaseForTests, _resetCmdChat, _resetFastLlm, _resetOpenCode, _resetRoutes,
   openCodeSession, openCodeHeaderMs, backupUpstream, client150, declaredDeadlineS,
-  testProbe, cmdHeaderMs, cmdChatBody,
+  testProbe, cmdHeaderMs, cmdChatBody, orChatBody,
 } from "./src/handler.js";
 import { defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from "./src/routes.js";
 import { PassCore } from "./src/passes-core.js";
@@ -56,13 +56,13 @@ function memStorage(seed = {}) {
   };
 }
 
-function harness({ oc, cc, deepseek, env: extraEnv = {}, stored = {}, routesFail = false, routesRaw } = {}) {
+function harness({ oc, cc, deepseek, openrouter, env: extraEnv = {}, stored = {}, routesFail = false, routesRaw } = {}) {
   _leaseForTests(0);
   _resetFastLlm();
   _resetCmdChat();
   _resetOpenCode();
   _resetRoutes();
-  const calls = { oc: [], cc: [], deepseek: [], usage: [], ae: [], out: [], routesGet: 0 };
+  const calls = { oc: [], cc: [], deepseek: [], or: [], usage: [], ae: [], out: [], routesGet: 0 };
   const core = new PassCore(memStorage(stored && Object.keys(stored).length ? { "chat-routes": stored } : {}));
   const passesFetch = async (u, init = {}) => {
     const path = new URL(String(u)).pathname;
@@ -87,6 +87,10 @@ function harness({ oc, cc, deepseek, env: extraEnv = {}, stored = {}, routesFail
     if (u.startsWith("https://api.commandcode.ai/")) {
       calls.cc.push({ headers: init.headers, body, signal: init.signal });
       return cc ? cc(body, calls.cc.length, init.signal) : completion("cc");
+    }
+    if (u.startsWith("https://openrouter.ai/")) {
+      calls.or.push({ headers: init.headers, body, signal: init.signal });
+      return openrouter ? openrouter(body, calls.or.length, init.signal) : completion("or");
     }
     if (u.startsWith("https://api.deepseek.com/")) {
       calls.deepseek.push({ headers: init.headers, body, signal: init.signal });
@@ -127,10 +131,10 @@ function harness({ oc, cc, deepseek, env: extraEnv = {}, stored = {}, routesFail
 }
 
 // ---------- 1. 纯函数：默认表与改动前逐类等价 ----------
-test("1 默认表 = 现状逐类：note/polish/prep → cc，其余 → deepseek", () => {
+test("1 默认表 = 现状逐类：note/polish/prep/recap-ref/recap → cc，其余 → deepseek", () => {
   const d = defaultRoutes({});
-  for (const c of ["note", "polish", "prep"]) assert.equal(resolveRoute(d, c, {}), "cc", `${c} 应走 cc`);
-  for (const c of ["atom", "chapter", "classify", "seal", "merge", "term", "note-build", "recap",
+  for (const c of ["note", "polish", "prep", "recap-ref", "recap"]) assert.equal(resolveRoute(d, c, {}), "cc", `${c} 应走 cc`);
+  for (const c of ["atom", "chapter", "classify", "seal", "merge", "term", "note-build",
                    "keyentry", "live", "glossary"]) {
     assert.equal(resolveRoute(d, c, {}), "deepseek", `${c} 必须回 deepseek`);
   }
@@ -405,7 +409,7 @@ test("9 admin routes/set 写入 + routes/get 回三层全貌，DO 表立即生�
     const snap = await h.admin("routes/get");
     assert.deepEqual(snap.json.stored, { note: "opencode", "*": "cc" });
     assert.deepEqual(snap.json.env, { chapter: "cc" });
-    assert.deepEqual(snap.json.defaults, { note: "cc", polish: "cc", prep: "cc", "recap-ref": "cc" });
+    assert.deepEqual(snap.json.defaults, { note: "cc", polish: "cc", prep: "cc", "recap-ref": "cc", recap: "cc" });
     assert.equal(snap.json.effective.note, "opencode", "DO 表赢");
     assert.equal(snap.json.effective.chapter, "cc", "env 次之");
     assert.deepEqual(snap.json.upstreams, ["deepseek", "cc", "opencode"]);
@@ -590,12 +594,13 @@ test("12a openCodeHeaderMs：大预算新客户端 135 s / 老客户端 75 s，�
   assert.equal(client150("web-1.3.1"), false);
 });
 
-test("12b backupUpstream：opencode→cc 只给大预算；cc→opencode 不限；没 key 不换", () => {
+test("12b backupUpstream：opencode→cc 只给大预算；cc→OpenRouter（不再换 opencode，12-16）；没 key 不换", () => {
   _resetCmdChat(); _resetOpenCode();
   const both = { OPENCODE_GO_KEY: "o", CMD_CHAT_KEY: "c" };
   assert.equal(backupUpstream(both, "opencode", { max_tokens: 14000 }), "cc");
   assert.equal(backupUpstream(both, "opencode", { max_tokens: 900 }), "");
-  assert.equal(backupUpstream(both, "cc", { max_tokens: 900 }), "opencode");
+  assert.equal(backupUpstream(both, "cc", { max_tokens: 900 }), "", "opencode 已到期，不再当 cc 的备用");
+  assert.equal(backupUpstream({ ...both, OPENROUTER_KEY: "r" }, "cc", { max_tokens: 900 }), "openrouter");
   assert.equal(backupUpstream({ CMD_CHAT_KEY: "c" }, "cc", { max_tokens: 14000 }), "");
   assert.equal(backupUpstream({ OPENCODE_GO_KEY: "o" }, "opencode", { max_tokens: 14000 }), "");
   assert.equal(backupUpstream(both, "deepseek", { max_tokens: 14000 }), "");
@@ -693,21 +698,71 @@ test("12e3 小预算 opencode 超时 → 照旧退 DeepSeek（不回 504）", as
   } finally { h.restore(); }
 });
 
-test("12f cc 402 → 换 opencode（小预算也行）：cmd:402>opencode:200", async () => {
+test("12f cc 402 → OpenRouter 同款接住：cmd:402>openrouter:200，不碰 DeepSeek / opencode（12-16）", async () => {
   const h = harness({
     cc: () => J(402, {}),
-    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "atom=cc" },
+    env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", OPENROUTER_KEY: "r", CHAT_ROUTES: "atom=cc" },
   });
   try {
     const r = await h.call(BODY({ max_tokens: 900 }), { cls: "atom" });
-    assert.equal((await r.json()).choices[0].message.content, "oc");
+    assert.equal((await r.json()).choices[0].message.content, "or");
     await h.settle();
     assert.equal(h.calls.deepseek.length, 0);
-    assert.equal(h.calls.ae[0].blobs[3], "cmd:402>opencode:200");
+    assert.equal(h.calls.oc.length, 0);
+    assert.equal(h.calls.or[0].body.model, "deepseek/deepseek-v4.1-flash", "同款模型");
+    assert.equal(h.calls.or[0].body.stream, false);
+    assert.equal(h.calls.ae[0].blobs[3], "cmd:402>openrouter:200");
   } finally { h.restore(); }
 });
 
-test("12g 两家都坏 → 才退 DeepSeek，tag 按尝试顺序", async () => {
+test("12f2 cc 超时 / 坏内容也换 OpenRouter；OpenRouter 也坏 → 502，不退 DeepSeek 直连", async () => {
+  const h = harness({
+    cc: () => J(200, { choices: [{ message: { content: "" }, finish_reason: "stop" }] }),
+    openrouter: () => J(503, {}),
+    env: { CMD_CHAT_KEY: "c", OPENROUTER_KEY: "r", CHAT_ROUTES: "note=cc" },
+  });
+  try {
+    const r = await h.call(BODY({ max_tokens: 14000 }));
+    assert.equal(r.status, 502);
+    await r.text();
+    await h.settle();
+    assert.equal(h.calls.deepseek.length, 0, "一次直连都不打");
+    assert.equal(h.calls.ae[0].blobs[3], "cmd:200:nocontent>openrouter:503");
+  } finally { h.restore(); }
+});
+
+test("12f3 cc 冷却中 → 直接打 OpenRouter（不先试 cc、不打直连）", async () => {
+  const h = harness({
+    cc: () => J(402, {}),
+    env: { CMD_CHAT_KEY: "c", OPENROUTER_KEY: "r", CHAT_ROUTES: "note=cc" },
+  });
+  try {
+    await (await h.call(BODY({ max_tokens: 14000 }))).text();   // 402 → cc 长冷却
+    await (await h.call(BODY({ max_tokens: 14000 }))).text();
+    await h.settle();
+    assert.equal(h.calls.cc.length, 1, "冷却期内不再白试 cc");
+    assert.equal(h.calls.or.length, 2);
+    assert.equal(h.calls.deepseek.length, 0);
+    assert.equal(h.calls.ae[1].blobs[3], "openrouter:200");
+  } finally { h.restore(); }
+});
+
+test("12f4 orChatBody：思考档跟 cc 那次一致；off → enabled:false；去掉 DeepSeek 专用字段", () => {
+  const b = BODY();   // 客户端带 thinking enabled + reasoning_effort low
+  assert.deepEqual(orChatBody({}, b, "note").reasoning, { effort: "low" }, "客户端的档");
+  assert.deepEqual(orChatBody({}, b, "chapter").reasoning, { enabled: false }, "CMD_REASONING 表 chapter:off 压过客户端");
+  assert.deepEqual(orChatBody({}, b, "note", { effort: "max" }).reasoning, { effort: "high" }, "测试码点名 max → high");
+  assert.equal(orChatBody({}, b, "note", { effort: "none" }).reasoning, undefined, "none = 不发");
+  assert.deepEqual(orChatBody({}, BODY({ reasoning_effort: undefined, thinking: { type: "disabled" } }), "x").reasoning,
+    { enabled: false });
+  const o = orChatBody({}, b, "note");
+  assert.equal(o.thinking, undefined);
+  assert.equal(o.reasoning_effort, undefined);
+  assert.equal(o.model, "deepseek/deepseek-v4.1-flash");
+  assert.ok(o.provider.order.length > 0);
+});
+
+test("12g opencode 主通道（表里点名）两家都坏 → 才退 DeepSeek，tag 按尝试顺序", async () => {
   const h = harness({
     oc: () => J(429, {}), cc: () => J(402, {}),
     env: { OPENCODE_GO_KEY: "k", CMD_CHAT_KEY: "c", CHAT_ROUTES: "note=opencode" },

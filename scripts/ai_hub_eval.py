@@ -129,6 +129,7 @@ class Answer:
     upstream: str = ""                             # Worker 回的 x-classlive-up
     error: str = ""
     note: str = ""
+    segments: list = field(default_factory=list)   # hub：[{text, cites}]，算「延伸段占比」用
     meta: dict = field(default_factory=dict)       # hub 的 data-meta 其余字段（核引文计数、读上下文耗时…）
 
 
@@ -262,11 +263,15 @@ class Hub:
                         if a.ttft_ms is None:
                             a.ttft_ms = int((time.monotonic() - t0) * 1000)
                         texts.append(ev.get("text") or "")
+                        a.segments.append({"text": ev.get("text") or "", "cites": []})
                     elif t == "cite":
                         for ref in ev.get("refs") or []:
                             if ref.get("kind") == "session" and ref.get("seq"):
                                 lo, hi = ref["seq"][0], ref["seq"][-1]
-                                a.cites.append([self.back.get(ref.get("sid"), ref.get("sid")), lo, hi])
+                                c = [self.back.get(ref.get("sid"), ref.get("sid")), lo, hi]
+                                a.cites.append(c)
+                                if a.segments:
+                                    a.segments[-1]["cites"].append(c)
                     elif t == "data-meta":
                         meta = ev
                     elif t == "error":
@@ -335,12 +340,19 @@ def score_one(g: dict, a: dict, data: pathlib.Path) -> dict:
     cov = [any(re.search(alt, text, re.I) for alt in p) for p in pts]
     answerable = g["type"] != "not_covered"
     c = (sum(cov) / len(cov)) if pts else None
+
+    def on_topic(sid, lo, hi):
+        return (any(s == sid and lo - TOL <= q <= hi + TOL for s, q in gold)
+                or any(s == sid and lo <= h2 and hi >= l2 for s, l2, h2 in ok))
+    segs = [sg for sg in (a.get("segments") or []) if sg.get("cites")]
+    ext = sum(not any(on_topic(*cc) for cc in sg["cites"]) for sg in segs) if answerable else 0
     offtopic = answerable and (not text.strip() or bool(a.get("not_covered")) or (pts and not any(cov)))
     return {"id": g["id"], "type": g["type"], "wrong": wrong, "gold_n": len(gold), "hit": hit,
             "nc_ok": (bool(a.get("not_covered")) if not answerable else None),
             "false_nc": (bool(a.get("not_covered")) if answerable else None),
             "found_ok": bool(a.get("not_covered")) != answerable,
-            "cov": c, "tier": tier(c) if answerable else "—", "offtopic": bool(offtopic)}
+            "cov": c, "tier": tier(c) if answerable else "—", "offtopic": bool(offtopic),
+            "segs": len(segs) if answerable else 0, "ext": ext}
 
 
 def apply_review(scored: list[dict], review: dict) -> int:
@@ -389,6 +401,9 @@ def report(rows: list[dict], scored: list[dict], name: str, raw_wrong: int | Non
              "| 能答的题：答到 / 部分 / 没答到 | " + " / ".join(str(tiers.count(t)) for t in ("答到", "部分", "没答到")) + " |",
              f"| 每问输入 token 中位（缓存命中中位） | {med(pin)}（{med(pc)}） |",
              f"| 每问输出 token 中位 | {med(pout)} |",
+             (f"| 延伸段占比（带引文、引文全在 golden 区间外的段 / 带引文的段） | "
+              f"{pct(sum(s['ext'] for s in ok), sum(s['segs'] for s in ok))} |"
+              if sum(s["segs"] for s in ok) else "| 延伸段占比 | —（后端不分段） |"),
              f"| 总耗时 中位 / p90 | {med(ms)} / {p90(ms)} ms |",
              f"| 首字延迟 中位 | {med(tt)} ms |" if tt else "| 首字延迟 | 非流式，= 总耗时 |", ""]
     from collections import Counter

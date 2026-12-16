@@ -119,7 +119,7 @@ import { adminTail } from "./admin-tail.js";
 import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, coursePoolRoute, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { docRoute } from "./doc-routes.js";
-import { askRoute } from "./ai-ask.js";
+import { askRoute, askUpstream } from "./ai-ask.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
 import { RECAP_KINDS, attachSessionTitles, matchRecapPath, webRecapRoute } from "./web-recap.js";
 import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, webLinesGetRoute, withTimeout } from "./runner-routes.js";
@@ -596,38 +596,39 @@ const cmdChatAttempt = (env, body, callClass = "", probe = {}) =>
 
 const orChatAttempt = (env, body, callClass = "", probe = {}) =>
   attemptLongChat({ body, prefix: "openrouter", state: orChatState, send: () => fetchOrChat(env, body, callClass, probe) });
-//: 课后问答（ai-ask.js）的上游：**cc 优先、OpenRouter 唯一备用，不退 DeepSeek 直连**（Owen 12-16 定）。
-//    预算按总截止切：cc 最多 ccMs（且留够 orMinMs 给备用），剩下的全给 OpenRouter。
+//: 课后问答（ai-ask.js）的上游**传输**：两家各打一次的原语；先后顺序 / 截断重试 / 预算切分在 ai-ask.askUpstream（同一份
+//    代码也给本机 scripts/ask-local.mjs 用）。**只有 cc 和 OpenRouter，没有 DeepSeek 直连**（Owen 12-16 定）。
 //    自己一份冷却状态：问答失败不连累笔记 / 实时总结的 cc（cmdState）；但 cmdState 冷却中也不打 cc（尊重全局判断）。
-//    测试码点名档位（X-ClassLive-Effort）照认；点名 X-ClassLive-Route: cc 时不换 OpenRouter（A/B 要的就是 cc）。
+//    测试码点名档位 / 头等待照认（状态用完即扔）；点名 X-ClassLive-Route: cc 时不给 OpenRouter（A/B 要的就是 cc）。
 const askCcState = { down: 0, bad: 0 };
 const askOrState = { down: 0, bad: 0 };
 export function _resetAsk() { askCcState.down = 0; askCcState.bad = 0; askOrState.down = 0; askOrState.bad = 0; }
-async function askModel(env, body, { deadline, ccMs, orMinMs, request, ev }) {
+function askTransport(env, request, ev) {
   const probe = testProbe(env, ev.name, (k) => request.headers.get(k));
   const forcedCc = request.headers.get("x-classlive-route") === "cc" && routeOverrideAllowed(env, ev.name);
-  const tags = [];
-  const done = (r, tag) => r.r.json().then((j) => ({ ok: true, content: j.choices[0].message.content, usage: j.usage, up: [...tags, tag].join(",") }));
   const ccKey = env.CMD_CHAT_KEY || env.JEV_CC_KEY;
-  if (ccKey && Date.now() >= cmdState.down && Date.now() >= askCcState.down) {
-    const ms = Math.max(1000, Math.min(probe.headerMs || ccMs, deadline - Date.now() - (forcedCc ? 0 : orMinMs)));
-    const state = probe.effort || probe.headerMs || forcedCc ? { down: 0, bad: 0 } : askCcState;
-    const r = await attemptLongChat({ body, prefix: "cmd", state, send: () => fetchTwoPhase(CMD_CHAT_URL, {
+  const ccState = probe.effort || probe.headerMs || forcedCc ? { down: 0, bad: 0 } : askCcState;
+  // 截断（:length）是预算给小了、不是这家坏了：不记进冷却 / 连坏计数（不然自家那次加倍重试就把 cc 关 1–10 分钟）
+  const run = async (state, attempt) => {
+    const snap = { down: state.down, bad: state.bad };
+    const a = await attempt();
+    if (!a.r && /:length$/.test(a.tag)) Object.assign(state, snap);
+    return a.r ? { ok: true, json: await a.r.json(), tag: a.tag } : { ok: false, tag: a.tag };
+  };
+  return {
+    forcedCc,
+    headerMs: probe.headerMs,
+    ccReady: () => !!ccKey && Date.now() >= cmdState.down && Date.now() >= ccState.down,
+    orReady: () => !forcedCc && !!env.OPENROUTER_KEY && Date.now() >= askOrState.down,
+    cc: (body, ms) => run(ccState, () => attemptLongChat({ body, prefix: "cmd", state: ccState, send: () => fetchTwoPhase(CMD_CHAT_URL, {
       authorization: `Bearer ${ccKey}`, "content-type": "application/json", "user-agent": CMD_CHAT_UA,
-    }, cmdChatBody(env, body, "ask", probe), ms, 3000) });
-    if (r.r) return done(r, r.tag);
-    tags.push(r.tag);
-  } else {
-    tags.push("cmd:cooldown");
-  }
-  if (forcedCc || !env.OPENROUTER_KEY || Date.now() < askOrState.down) return { ok: false, up: [...tags, forcedCc ? "" : "or:skip"].filter(Boolean).join(",") };
-  const ms = Math.max(1000, deadline - Date.now());
-  const r = await attemptLongChat({ body, prefix: "or", state: askOrState, send: () => fetchTwoPhase(OPENROUTER_URL, {
-    authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json",
-  }, fastLlmBody(env, body), ms, 3000) });
-  if (r.r) return done(r, r.tag);
-  return { ok: false, up: [...tags, r.tag].join(",") };
+    }, cmdChatBody(env, body, "ask", probe), ms, 3000) })),
+    or: (body, ms) => run(askOrState, () => attemptLongChat({ body, prefix: "or", state: askOrState, send: () => fetchTwoPhase(OPENROUTER_URL, {
+      authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json",
+    }, fastLlmBody(env, body), ms, 3000) })),
+  };
 }
+const askModel = (env, body, opts) => askUpstream(askTransport(env, opts.request, opts.ev), body, opts);
 
 const openCodeAttempt = (env, body, session, ver = "", deadlineS = 0) =>
   attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver, deadlineS) });

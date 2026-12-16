@@ -31,7 +31,10 @@ ARMS = {"A": {"model": "deepseek/deepseek-v4.1-flash",
         "B": {"model": "deepseek/deepseek-v4.1-flash-1214", "provider": {"ignore": ["DeepSeek"]}},
         # 12-16 第二轮：1214 钉死单家（按热问 10.8k 入 / 8.6k 命中 / 410 出估算最便宜的两家）
         "C": {"model": "deepseek/deepseek-v4.1-flash-1214", "provider": {"order": ["modelrun/fp4"], "allow_fallbacks": False}},
-        "D": {"model": "deepseek/deepseek-v4.1-flash-1214", "provider": {"order": ["together/spot"], "allow_fallbacks": False}}}
+        "D": {"model": "deepseek/deepseek-v4.1-flash-1214", "provider": {"order": ["together/spot"], "allow_fallbacks": False}},
+        # 12-16 第三轮：DeepInfra 直连（Owen 自己的 key / 预充余额，不经 OpenRouter）
+        "E": {"model": "deepseek-ai/DeepSeek-V4.1-Flash-1214", "_url": "https://api.deepinfra.com/v1/openai/chat/completions",
+              "_key_env": "DI_KEY", "reasoning_effort": "none"}}
 URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
@@ -43,9 +46,15 @@ def fold(s: str) -> str:
 
 def ask(key: str, url: str, msgs: list, arm: dict, sid: str, lines: list) -> m.Answer:
     import httpx
+    import os
+    if arm.get("_url"):                                   # 直连非 OR 的上游：自己的地址 / key，不带 OR 专有字段
+        url, key = arm["_url"], os.environ.get(arm["_key_env"], "")
+        extra = {}
+    else:
+        extra = {"reasoning": {"enabled": False}, "usage": {"include": True}}
     headers = {"Authorization": f"Bearer {key}", "content-type": "application/json"}
-    body = {"temperature": 0, "max_tokens": 2000, "reasoning": {"enabled": False}, "usage": {"include": True},
-            "response_format": {"type": "json_object"}, "messages": msgs, **arm}
+    body = {"temperature": 0, "max_tokens": 2000, "response_format": {"type": "json_object"}, "messages": msgs,
+            **extra, **{k: v for k, v in arm.items() if not k.startswith("_")}}
     a = m.Answer()
     t0 = time.monotonic()
     try:
@@ -61,12 +70,12 @@ def ask(key: str, url: str, msgs: list, arm: dict, sid: str, lines: list) -> m.A
     if d.get("error"):
         a.error = f"or:{str(d['error'])[:160]}"
         return a
-    a.upstream = str(d.get("provider") or "?")
+    a.upstream = str(d.get("provider") or ("DeepInfra" if arm.get("_url") else "?"))
     u = d.get("usage") or {}
     a.usage = {"prompt": u.get("prompt_tokens", 0), "completion": u.get("completion_tokens", 0),
                "cached": u.get("prompt_cache_hit_tokens") or (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0,
                "reasoning": (u.get("completion_tokens_details") or {}).get("reasoning_tokens", 0) or 0}
-    cost = u.get("cost")
+    cost = u.get("cost") if u.get("cost") is not None else u.get("estimated_cost")
     content = ((d.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
     finish = (d.get("choices") or [{}])[0].get("finish_reason")
     try:

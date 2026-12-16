@@ -207,3 +207,18 @@ A = `deepseek/deepseek-v4.1-flash`，provider order 照线上（inference-net/fp
 线上参照（网页遥测里的 `tr` final first_ms，12-10 到 12-16，真用户 2870 句；浏览器端量的，包含 Worker 那一跳和对冲）：p50 543 / p90 711 / p99 1404 ms。
 
 结论：1214 在 560 token 的短 prompt 下没有出乱码（30 句），译文和现行版看不出差别。首字中位数打平（逐句配对，B 比 A 快 18 ms，30 句里 16 句更快）。p90 是 B 慢 240 ms，但这个差距的 95% 置信区间是 −2.4 s 到 +1.0 s，30 句的样本分辨不出来。按「p50、p90 都不比 A 慢」这条判据，本轮不能算达标，只能算没有证据说它更慢。
+
+### 1214 直连 DeepInfra（12-16，Owen 批 39 次，花的是 DeepInfra 预充余额 $0.0146）
+
+`deepseek-ai/DeepSeek-V4.1-Flash-1214`，直连 api.deepinfra.com，不经 OpenRouter。用 `reasoning_effort:"none"` 关思考，其余照 oD。
+
+| | D 1214 · Together spot（经 OR） | E 1214 · DeepInfra 直连 |
+|---|---|---|
+| 乱字题（人工逐题通读） | 0/39 | 0/39 |
+| 召回 ±2 | 97% | 97% |
+| 引文逐字失败 | 5/335（1.5%） | 3/330（0.9%） |
+| 耗时 p50 / p90 | 1.5 / 3.0 s | 4.9 / 8.8 s |
+| 缓存命中 | 99% | 77%（每节第一问是冷请求，之后约 99%） |
+| 每问花费 | $0.00011 | $0.00038 |
+
+结论：DeepInfra 直连质量打平，但比 Together spot 慢 3 倍、贵 3.5 倍，不值得换。

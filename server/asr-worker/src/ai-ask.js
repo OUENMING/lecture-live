@@ -204,6 +204,13 @@ export function usageOf(u) {
   };
 }
 
+/** 安装号 → sha256 前 12 位（遥测用：数设备，不留原文） */
+export async function installTag(install) {
+  if (!install) return "";
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(install)));
+  return [...new Uint8Array(d)].slice(0, 6).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export const sse = (events) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
 
 // ---------------------------------------------------------------- 上下文（整节 EN）
@@ -268,13 +275,14 @@ async function readBody(request) {
 }
 
 /**
- * @param who  {hash, code}（webRoute 鉴权后的身份）
+ * @param who  {hash, code, install}（webRoute 鉴权后的身份；install 只进遥测，不占设备名额）
  * @param deps {passes(env, path, payload) → Response, callModel(env, body, opts) → {ok, content, usage, up}, now?}
  */
 export async function askRoute(request, env, ctx, ev, who, deps) {
   const now = deps.now || Date.now;
   const t0 = now();
   ev.call_class = "ask";
+  ev.inst = await installTag(who.install);
   const b = parseAskBody(await readBody(request));
   if (b.error) return jres(400, b);
 

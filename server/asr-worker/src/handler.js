@@ -821,7 +821,10 @@ function track(env, ev) {
       // blob12–14 / double14–16（2026-12-08 追加，只往后加、不挪老列）：OpenRouter 实际供应商、对冲结果、
       // 测速配对号；配对那条真请求的首字 / 输入 / 缓存命中（只有 /probe 事件填）。
       blobs: [ev.path, ev.name, ev.model, ev.up.slice(0, 200), ev.ver, ev.country, ev.colo, ev.tz,
-              ev.finish, ev.call_class, ev.bill_to, ev.or_prov || "", ev.hedge || "", ev.pair || ""],
+              ev.finish, ev.call_class, ev.bill_to, ev.or_prov || "", ev.hedge || "", ev.pair || "",
+              // blob15（2026-12-16，只往后加）：安装号的 sha256 前 12 位 —— 课后问答不占设备名额，
+              // 要靠它查「一个码被几台设备拿来问」（总筹 12-16）。不写安装号原文。目前只有 /v1/ai/ask 填。
+              ev.inst || ""],
       doubles: [ev.status, ev.ms, ev.audio_s, ev.tokens_in, ev.tokens_out, ev.cache_hit, ev.jev_q,
                 ev.words, ev.first_ms, ev.done_ms, ev.max_tok, ev.visible_chars, ev.reasoning_tok,
                 ev.pair_first || 0, ev.pair_tin || 0, ev.pair_hit || 0],
@@ -1778,7 +1781,7 @@ async function webRoute(request, env, ctx, ev, path) {
   // 码在不在 / 吊销 / 过期 / 每分钟限流 / 钱包由 Passes 的 /ai/ask-gate 一次判完（ai-ask.js）。
   if (hit.kind === "ask") {
     ev.name = code.split("-")[1];
-    return askRoute(request, env, ctx, ev, { hash, code }, { passes, callModel: askModel });
+    return askRoute(request, env, ctx, ev, { hash, code, install }, { passes, callModel: askModel });
   }
   const terms = TERMS_KINDS.includes(hit.kind);
   const data = DATA_KINDS.includes(hit.kind);

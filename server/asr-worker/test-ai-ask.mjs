@@ -387,3 +387,50 @@ test("⑧ quoteFor 与 contracts/record-ref.cases.json 一致；verifyCites 纯�
   assert.equal(priceFen({ AI_ASK_FEN_PER_MTOK_IN: "100", AI_ASK_FEN_PER_MTOK_OUT: "0", AI_ASK_FEN_PER_MTOK_CACHED: "0" },
     { tokens_in: 3_000_000, tokens_out: 5, cache_hit: 1_000_000 }), 200);
 });
+
+test("⑨ ask-gate：吊销 / 过期 / 没有 AI 钱包各拒一条；别人码下的课 404 session_not_found；遥测记安装号摘要", async () => {
+  let t = Date.UTC(2026, 11, 16, 10);
+  const points = [];
+  const h = harness({ now: () => t, env: { AE: { writeDataPoint: (d) => points.push(d) } } });
+  const admin = (path, body) => h.send(new Request(`https://asr.bldcam.page${path}`, {
+    method: "POST", headers: { authorization: "Bearer adm", "content-type": "application/json" }, body: JSON.stringify(body) }));
+  const a = await h.addCode("amy");
+  const sid = await endedSession(h, a);
+  const up = fakeUpstreams(() => chatJson({ found: true, segments: [{ text: "x", cites: [] }] }));
+  try {
+    // 别人码下的 s_…：404 session_not_found（不回 403，不暴露这节课存在）
+    const b = await h.addCode("bob");
+    const other = await h.ask(b, sid);
+    assert.equal(other.status, 404);
+    assert.deepEqual(other.json, { error: "session_not_found" });
+
+    // 遥测：call_class ask + 安装号 sha256 前 12 位（不写原文）
+    assert.equal((await h.ask(a, sid)).status, 200);
+    const p = points.filter((x) => x.blobs[0] === "/v1/ai/ask").at(-1);
+    assert.ok(p, "问答进 AE，path 维度是 /v1/ai/ask");
+    assert.equal(p.blobs[9], "ask");
+    assert.match(p.blobs[14], /^[0-9a-f]{12}$/);
+    assert.ok(!JSON.stringify(p).includes(INSTALL), "不写安装号原文");
+
+    // 没有 AI 钱包（单码 monthly_ai_fen = 0）→ 402 wallet_empty
+    const c = await h.addCode("cat");
+    const sidC = await endedSession(h, c);
+    assert.equal((await admin("/v1/admin/limit", { code: c, monthly_ai_fen: 0 })).status, 200);
+    const r0 = await h.ask(c, sidC);
+    assert.equal(r0.status, 402);
+    assert.equal(r0.json.error, "wallet_empty");
+
+    // 吊销 → 拒
+    assert.equal((await admin("/v1/admin/revoke", { code: a })).status, 200);
+    const r1 = await h.ask(a, sid);
+    assert.equal(r1.status, 403);
+    assert.equal(r1.json.error, "revoked");
+
+    // 过期 → 拒（钟拨到一年后）
+    t += 400 * 86400_000;
+    const r2 = await h.ask(b, sid);
+    assert.equal(r2.status, 403);
+    assert.equal(r2.json.error, "expired");
+    assert.equal(up.calls.length, 1, "被拒的问不打模型");
+  } finally { up.restore(); }
+});

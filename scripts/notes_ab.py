@@ -75,8 +75,10 @@ def main() -> int:
     ap.add_argument("--out", required=True, help="输出根目录（自成一个隔离世界）")
     ap.add_argument("--env", action="append", default=[], metavar="K=V",
                     help="额外环境变量，可重复（实验旋钮走这里）")
-    ap.add_argument("--effort", choices=("low", "high"), default=None,
-                    help="改 obsidian_writer.NOTE_EFFORT（只本进程）")
+    ap.add_argument("--effort", choices=("low", "medium", "high", "off", "none"), default=None,
+                    help="改 obsidian_writer.NOTE_EFFORT（只本进程）；none = 不发档位 + 带 X-ClassLive-Effort: none → CC 默认档")
+    ap.add_argument("--header", action="append", default=[], metavar="K:V",
+                    help="笔记调用额外请求头（测试码才认：X-ClassLive-Route:cc / X-ClassLive-Header-Ms:200000 …），可重复")
     ap.add_argument("--deadline", type=float, default=None,
                     help="改 obsidian_writer.NOTE_DEADLINE_S（只本进程）")
     ap.add_argument("--llm", choices=("worker", "magpie"), default="worker",
@@ -188,8 +190,41 @@ def main() -> int:
     _ng.append = _append
 
     # ⑥ 实验旋钮（只改本进程的模块属性）
-    if args.effort:
+    extra = dict(h.split(":", 1) for h in args.header if ":" in h)
+    if args.effort == "none":
+        extra["X-ClassLive-Effort"] = "none"
+        ow.NOTE_EFFORT = None
+    elif args.effort:
         ow.NOTE_EFFORT = args.effort
+    # ⭐ 2026-12-16 任务 A：每次笔记调用记耗时 + Worker 回的 x-classlive-up（测试码才有），进 run.json
+    import llm_client as _lc2
+    _h0 = _lc2.headers
+    _lc2.headers = lambda *a, **k: {**_h0(*a, **k), **extra}
+    calls: list = []
+    import threading
+    _lock = threading.Lock()
+
+    def _post(url, *, headers, payload, timeout, deadline):
+        import httpx
+        t1 = time.monotonic()
+        rec = {"t0": round(t1, 1), "max_tokens": payload.get("max_tokens"),
+               "effort": payload.get("reasoning_effort"), "call": headers.get("X-ClassLive-Call", "")}
+        try:
+            with httpx.stream("POST", url, headers=headers, json=payload, timeout=timeout) as r:
+                buf = bytearray()
+                for chunk in r.iter_bytes():
+                    buf += chunk
+                    if time.monotonic() - t1 > deadline:
+                        rec.update(up="client-deadline")
+                        raise httpx.ReadTimeout("deadline", request=r.request)
+                rec.update(status=r.status_code, up=r.headers.get("x-classlive-up", ""))
+                return r.status_code, bytes(buf)
+        finally:
+            rec["s"] = round(time.monotonic() - t1, 1)
+            with _lock:
+                calls.append(rec)
+    if args.llm == "worker":
+        _lc2._post_deadline = _post
     if args.deadline:
         ow.NOTE_DEADLINE_S = float(args.deadline)
     print(f"旋钮       = effort={ow.NOTE_EFFORT} deadline={ow.NOTE_DEADLINE_S}s env={envs}")
@@ -214,6 +249,8 @@ def main() -> int:
         t0 = time.monotonic()
         res = main.rebuild_note_for(cp, vault=str(vault), polish=False, log=print)
         run["elapsed_s"] = round(time.monotonic() - t0, 1)
+        run["calls"] = calls
+        run["headers"] = {k: v for k, v in extra.items()}
         run["result"] = res if isinstance(res, dict) else {}
         run["note"] = str(run["result"].get("note") or "")
         if run["note"]:

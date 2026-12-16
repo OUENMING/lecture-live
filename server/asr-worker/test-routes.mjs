@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 import worker, {
   _leaseForTests, _resetCmdChat, _resetFastLlm, _resetOpenCode, _resetRoutes,
   openCodeSession, openCodeHeaderMs, backupUpstream, client150, declaredDeadlineS,
+  testProbe, cmdHeaderMs, cmdChatBody,
 } from "./src/handler.js";
 import { defaultRoutes, mergeRoutes, parseRoutes, resolveRoute } from "./src/routes.js";
 import { PassCore } from "./src/passes-core.js";
@@ -101,8 +102,8 @@ function harness({ oc, cc, deepseek, env: extraEnv = {}, stored = {}, routesFail
   };
   const pending = [];
   const ctx = { waitUntil: (p) => pending.push(p) };
-  const call = (body, { cls = "note", install = INSTALL, country = "IE", code = CODE, route = "" } = {}) => {
-    const headers = { authorization: `Bearer ${code}`, "x-classlive-install": install, "content-type": "application/json" };
+  const call = (body, { cls = "note", install = INSTALL, country = "IE", code = CODE, route = "", extra = {} } = {}) => {
+    const headers = { authorization: `Bearer ${code}`, "x-classlive-install": install, "content-type": "application/json", ...extra };
     if (cls) headers["x-classlive-call"] = cls;
     if (route) headers["x-classlive-route"] = route;
     const r = new Request("https://asr.bldcam.page/v1/chat/completions", {
@@ -717,5 +718,44 @@ test("12g 两家都坏 → 才退 DeepSeek，tag 按尝试顺序", async () => {
     await h.settle();
     assert.equal(h.calls.deepseek.length, 1);
     assert.equal(h.calls.ae[0].blobs[3], "opencode:429>cmd:402>deepseek:200");
+  } finally { h.restore(); }
+});
+
+
+// ---------- 12. 测试码点名 CC 档位 / 头等待（2026-12-16 任务 A/C/E 的 A/B 用）----------
+test("12 testProbe 纯函数：只认测试码、只认合法值", () => {
+  const get = (m) => (k) => m[k];
+  assert.deepEqual(testProbe({}, "test1", get({ "x-classlive-effort": "Medium", "x-classlive-header-ms": "180000" })),
+    { effort: "medium", headerMs: 180000 });
+  assert.deepEqual(testProbe({}, "test1", get({ "x-classlive-effort": "none" })), { effort: "none" });
+  assert.deepEqual(testProbe({}, "amy", get({ "x-classlive-effort": "low", "x-classlive-header-ms": "180000" })), {}, "真用户一律忽略");
+  assert.deepEqual(testProbe({}, "test1", get({ "x-classlive-effort": "turbo", "x-classlive-header-ms": "999999" })), {}, "写错的值当没写");
+  assert.equal(cmdHeaderMs({}, { max_tokens: 14000 }, { headerMs: 200000 }), 200000);
+  assert.equal(cmdHeaderMs({}, { max_tokens: 14000 }), 75000, "不点名 = 生产值不变");
+});
+
+test("12b cmdChatBody：点名档压过表；none 去掉客户端带来的档；不点名逐字照旧", () => {
+  const b = { model: "deepseek-chat", reasoning_effort: "low", max_tokens: 14000 };
+  assert.equal(cmdChatBody({}, b, "note", { effort: "medium" }).reasoning_effort, "medium");
+  assert.equal("reasoning_effort" in cmdChatBody({}, b, "note", { effort: "none" }), false);
+  assert.equal(cmdChatBody({}, b, "note").reasoning_effort, "low", "note 不在表里：客户端的 low 原样过");
+  assert.equal(cmdChatBody({}, b, "chapter").reasoning_effort, "off", "表里的类照旧补 off");
+  assert.equal(cmdChatBody({}, b, "chapter", { effort: "low" }).reasoning_effort, "low");
+});
+
+test("12c 端到端：test1 带档位头 -> cc 收到该档 + 回 x-classlive-up；真用户带同样的头 -> 照旧、不回", async () => {
+  const h = harness({ env: { CMD_CHAT_KEY: "cc-key", CHAT_ROUTES: "chapter=cc" } });
+  try {
+    const body = () => BODY({ max_tokens: 14000, reasoning_effort: "low" });
+    const r1 = await h.call(body(), { cls: "chapter", code: TEST1, extra: { "x-classlive-effort": "medium" } });
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get("x-classlive-up"), "cmd:200");
+    const r2 = await h.call(body(), { cls: "chapter", extra: { "x-classlive-effort": "medium" } });
+    assert.equal(r2.status, 200);
+    assert.equal(r2.headers.get("x-classlive-up"), null, "真用户不回上游明细");
+    await h.settle();
+    assert.equal(h.calls.cc.length, 2);
+    assert.equal(h.calls.cc[0].body.reasoning_effort, "medium");
+    assert.equal(h.calls.cc[1].body.reasoning_effort, "off", "真用户：表里的 chapter:off 照旧");
   } finally { h.restore(); }
 });

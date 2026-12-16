@@ -184,7 +184,8 @@ const CMD_CHAT_HEADER_MS = 10_000;           // 只等响应头；正文另有�
 //       不够的话客户端那次重试会因为 CC 冷却直接走 DeepSeek，不会整块丢。作者 11-30 定：笔记可以写久一点。
 const CMD_CHAT_LONG_HEADER_MS = 75_000;
 const CMD_CHAT_LONG_TOKENS = 4000;
-export function cmdHeaderMs(env, body) {
+export function cmdHeaderMs(env, body, probe = {}) {
+  if (probe.headerMs) return probe.headerMs;   // 测试码 A/B 专用（见 testProbe）
   const big = (Number(body?.max_tokens) || 0) >= (Number(env?.CMD_CHAT_LONG_TOKENS) || CMD_CHAT_LONG_TOKENS);
   return big ? (Number(env?.CMD_CHAT_LONG_HEADER_MS) || CMD_CHAT_LONG_HEADER_MS)
              : (Number(env?.CMD_CHAT_HEADER_MS) || CMD_CHAT_HEADER_MS);
@@ -407,10 +408,30 @@ export function cmdReasoningFor(env, callClass) {
   return "";
 }
 
-function cmdChatBody(env, body, callClass = "") {
+export function cmdChatBody(env, body, callClass = "", probe = {}) {
   const out = { ...body, model: env.CMD_CHAT_MODEL || CMD_CHAT_MODEL_DEFAULT };
-  const effort = cmdReasoningFor(env, callClass);
+  // 测试码点名档位（testProbe）压过表；"none" = 一个字都不发 → CC 自己的默认档（客户端带来的也去掉）
+  if (probe.effort === "none") {
+    delete out.reasoning_effort;
+    return out;
+  }
+  const effort = probe.effort || cmdReasoningFor(env, callClass);
   if (effort) out.reasoning_effort = effort;
+  return out;
+}
+
+//: ⭐ 2026-12-16（任务 A / C / E：思考档位 A/B）：**只给测试码**（同 `X-ClassLive-Route` 的白名单 `ROUTE_OVERRIDE_PASSES`）
+//    单请求点名 CC 的档位与响应头等待，不动全局 `CMD_REASONING` / 头超时，正在上课的真用户不受影响。
+//    · `X-ClassLive-Effort`：off / low / medium / high / xhigh / max，或 none（= 不发，CC 默认档）；
+//    · `X-ClassLive-Header-Ms`：1000–240000，量 CC 真实耗时用（生产 75 s 一到就退 DeepSeek，量不到长尾）。
+//    真用户带这两个头 → 原样忽略。写错的值也忽略（不报错）。
+export function testProbe(env, name, getHeader) {
+  if (!routeOverrideAllowed(env, name)) return {};
+  const out = {};
+  const eff = String(getHeader("x-classlive-effort") || "").trim().toLowerCase();
+  if (eff === "none" || CMD_EFFORTS.has(eff)) out.effort = eff;
+  const ms = Number(getHeader("x-classlive-header-ms"));
+  if (Number.isFinite(ms) && ms >= 1000 && ms <= 240_000) out.headerMs = Math.round(ms);
   return out;
 }
 
@@ -447,13 +468,13 @@ async function fetchTwoPhase(url, headers, payload, headerMs, bodyMs) {
   }
 }
 
-async function fetchCmdChat(env, body, callClass = "") {
+async function fetchCmdChat(env, body, callClass = "", probe = {}) {
   return fetchTwoPhase(CMD_CHAT_URL, {
     authorization: `Bearer ${env.CMD_CHAT_KEY || env.JEV_CC_KEY}`,
     "content-type": "application/json",
     "user-agent": CMD_CHAT_UA,
-  }, cmdChatBody(env, body, callClass),
-  cmdHeaderMs(env, body),
+  }, cmdChatBody(env, body, callClass, probe),
+  cmdHeaderMs(env, body, probe),
   Number(env.CMD_CHAT_BODY_MS) || CMD_CHAT_BODY_MS);
 }
 
@@ -530,8 +551,8 @@ async function attemptLongChat({ body, prefix, state, send }) {
 }
 
 // callClass 只用来按类补 `reasoning_effort`（见 cmdChatBody）；**每个调用处都要传**，救援那条也一样。
-const cmdChatAttempt = (env, body, callClass = "") =>
-  attemptLongChat({ body, prefix: "cmd", state: cmdState, send: () => fetchCmdChat(env, body, callClass) });
+const cmdChatAttempt = (env, body, callClass = "", probe = {}) =>
+  attemptLongChat({ body, prefix: "cmd", state: cmdState, send: () => fetchCmdChat(env, body, callClass, probe) });
 
 const openCodeAttempt = (env, body, session, ver = "", deadlineS = 0) =>
   attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver, deadlineS) });
@@ -867,6 +888,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   const override = String(request.headers.get("x-classlive-route") || "").trim().toLowerCase();
   // 测试码点名上游 = A/B 要的就是**那一家**：不换备用通道（主通道不可用就照旧退 DeepSeek）。
   const forced = !!(override && UPSTREAMS.includes(override) && routeOverrideAllowed(env, ev.name));
+  const probe = testProbe(env, ev.name, (k) => request.headers.get(k));
   const target = forced
     ? chatUpstream(env, { "*": override }, body, callClass, rawMaxTok, { backup: false })
     : await pickChatUpstream(env, body, callClass, rawMaxTok);
@@ -882,7 +904,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
     return a.r;
   };
   const tryCc = async () => {
-    const a = await cmdChatAttempt(env, body, callClass);
+    const a = await cmdChatAttempt(env, body, callClass, probe);
     cmd = a.tag;
     chain.push(a.tag);
     return a.r;
@@ -972,6 +994,8 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
     ev.up = [...chain, fast].filter(Boolean).join(">");   // opencode:200 / opencode:402>cmd:200 / openrouter:200
   }
   const headers = { "content-type": up.headers.get("content-type") || "application/json" };
+  // 测试码：把实际走了哪条（cmd:timeout>deepseek:200 …）回给客户端，A/B 不用再去翻 AE
+  if (routeOverrideAllowed(env, ev.name)) headers["x-classlive-up"] = String(ev.up || "").slice(0, 120);
   if (!up.ok || !up.body) {
     return new Response(up.body, { status: up.status, headers });   // 上游错误原样回（不记用量）
   }

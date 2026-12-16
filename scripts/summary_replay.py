@@ -166,10 +166,18 @@ def main() -> int:
     ap.add_argument("--start-min", type=float, default=0.0, help="从开课后第几分钟开始取（只测中段）")
     ap.add_argument("--out")
     ap.add_argument("--label", default="", help="写进报告标题，方便改前 / 改后对比")
+    ap.add_argument("--header", action="append", default=[], metavar="K:V",
+                    help="额外请求头（测试码才认）：X-ClassLive-Effort:low / X-ClassLive-Route:cc，可重复（2026-12-16 任务 C）")
     a = ap.parse_args()
+    if a.header:
+        import llm_client
+        _extra = dict(h.split(":", 1) for h in a.header if ":" in h)
+        _h0 = llm_client.headers
+        llm_client.headers = lambda *x, **k: {**_h0(*x, **k), **_extra}
     key = load_test_key()
     calls = {"chapter": 0, "atom": 0, "fail": 0}
     lat: list = []
+    atom_lat: list = []
     clock = [0.0]
 
     def chat(sysp, block, max_tokens, temperature):
@@ -180,6 +188,8 @@ def main() -> int:
         r = _chat_json(key, atom.MODEL, sysp, block, max_tokens, temperature, timeout=20.0, call_class=cls)
         if cls == "chapter":
             lat.append(time.monotonic() - t)
+        else:
+            atom_lat.append(time.monotonic() - t)
         if r is None:
             calls["fail"] += 1
         return r
@@ -233,6 +243,9 @@ def main() -> int:
     first_t = next((e["chapter"]["t1"] for e in emits if e.get("kind") == "chapter"), None)
     lines.append(f"第一条总结（任何 status）覆盖到 {first_t}（{'片段起点' if a.start_min else '开课'} {items[0][1]}）")
     lines.append(f"章节调用耗时：max {max(lat or [0]):.1f}s · p50 {sorted(lat or [0])[len(lat or [0]) // 2]:.1f}s（超时 20 s）\n")
+    if atom_lat:
+        _al = sorted(atom_lat)
+        lines.append(f"原子调用耗时：max {_al[-1]:.1f}s · p50 {_al[len(_al) // 2]:.1f}s · p90 {_al[int(len(_al) * 0.9)]:.1f}s · n {len(_al)}\n")
     lines.append("出章时间线（假时钟 = 课内时刻）：")
     lines += [f"- {x}" for x in timeline] + [""]
     for c in chs:

@@ -95,6 +95,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("names", nargs="*", help="只跑这些 fixture 名（默认全跑）")
     ap.add_argument("--limit", type=int, default=0)
+    # ⭐ 2026-12-16 任务 A（思考档位 A/B）：默认值 = 改动前逐字一样（low、不点名上游、不带测试头）
+    ap.add_argument("--effort", default="low", choices=["low", "medium", "high", "off", "none"],
+                    help="客户端档位；none = 不发档位，并带 X-ClassLive-Effort: none 让 Worker 去掉 → CC 默认档")
+    ap.add_argument("--call-class", default="", help="X-ClassLive-Call（生产笔记 = note）；空 = 老口径 legacy")
+    ap.add_argument("--route", default="", help="X-ClassLive-Route（只有测试码认），例 cc")
+    ap.add_argument("--header-ms", type=int, default=0, help="X-ClassLive-Header-Ms：CC 等响应头多久（测试码；0 = 生产 75 s）")
+    ap.add_argument("--deadline", type=float, default=0.0, help="客户端单次墙钟上限秒（0 = llm_client 默认 300）")
+    ap.add_argument("--json", default="", help="把每次调用（耗时 / 上游 / finish）和每片统计写到这个 JSON")
     ap.add_argument("--home", default=str(pathlib.Path(tempfile.gettempdir())
                                            / "classlive-notesbench-home"))
     args = ap.parse_args()
@@ -123,10 +131,42 @@ def main() -> int:
 
     key = load_test_key()
 
+    extra = {}
+    if args.route:
+        extra["X-ClassLive-Route"] = args.route
+    if args.header_ms:
+        extra["X-ClassLive-Header-Ms"] = str(args.header_ms)
+    if args.effort == "none":
+        extra["X-ClassLive-Effort"] = "none"
+    _h0 = llm_client.headers
+    llm_client.headers = lambda *a, **k: {**_h0(*a, **k), **extra}
+    calls: list = []
+    _p0 = llm_client._post_deadline
+
+    def _post(url, *, headers, payload, timeout, deadline):
+        # 同 llm_client._post_deadline，外加记下 Worker 回的 x-classlive-up（测试码才有）与耗时
+        import httpx
+        t0 = time.monotonic()
+        with httpx.stream("POST", url, headers=headers, json=payload, timeout=timeout) as r:
+            buf = bytearray()
+            for chunk in r.iter_bytes():
+                buf += chunk
+                if time.monotonic() - t0 > deadline:
+                    calls.append({"s": round(time.monotonic() - t0, 1), "up": "client-deadline",
+                                  "max_tokens": payload.get("max_tokens")})
+                    raise httpx.ReadTimeout("deadline", request=r.request)
+            calls.append({"s": round(time.monotonic() - t0, 1), "status": r.status_code,
+                          "up": r.headers.get("x-classlive-up", ""), "max_tokens": payload.get("max_tokens"),
+                          "effort": payload.get("reasoning_effort")})
+            return r.status_code, bytes(buf)
+    llm_client._post_deadline = _post if (extra or args.json) else _p0
+    eff = None if args.effort == "none" else args.effort
+
     def chat(system, user, max_tokens):
         return llm_client.chat_json(key, "deepseek-chat", system, user,
                                     max_tokens=max_tokens, temperature=0.3, timeout=300,
-                                    effort="low")
+                                    effort=eff, call_class=args.call_class,
+                                    deadline=args.deadline or None)
 
     files = sorted(FIX.glob("*.md"))
     if args.names:
@@ -138,9 +178,14 @@ def main() -> int:
           f"{'flags':>5} {'unlab':>5} {'rm':>4}")
     tot = {"blocks": 0, "ok": 0, "pgt": 0, "drop": 0, "flags": 0}
     t0 = time.monotonic()
+    results = []
     for f in files:
         try:
+            n0, t1 = len(calls), time.monotonic()
             r = run_one(f, chat)
+            r["wall_s"] = round(time.monotonic() - t1, 1)
+            r["calls"] = calls[n0:]
+            results.append(r)
         except Exception as e:                                    # noqa: BLE001
             print(f"{f.name:30} 炸了 {type(e).__name__}: {str(e)[:40]}")
             continue
@@ -155,6 +200,13 @@ def main() -> int:
         tot["flags"] += r.get("flags", 0)
     print(f"\n合计 {len(files)} 片 · 节 {tot['blocks']} · program 跑通 {tot['ok']}/{tot['pgt']} "
           f"· dropped {tot['drop']} · flags {tot['flags']} · {time.monotonic() - t0:.0f}s")
+    if args.json:
+        import json
+        pathlib.Path(args.json).write_text(json.dumps(
+            {"args": vars(args), "results": results}, ensure_ascii=False, indent=1), encoding="utf-8")
+        ups = [c.get("up") or "" for r in results for c in r["calls"]]
+        fb = sum(1 for u in ups if ">" in u or u == "client-deadline")
+        print(f"调用 {len(ups)} 次 · 退路/超时 {fb} 次 · 每片墙钟 " + " ".join(str(r["wall_s"]) for r in results))
     after = _sig(real / ".classlive")
     print(f"真 ~/.classlive 前后：" + ("未动 ✅" if after == before
                                           else f"⚠️ 变了 {before} → {after}"))

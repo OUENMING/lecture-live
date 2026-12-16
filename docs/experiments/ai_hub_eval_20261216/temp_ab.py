@@ -99,7 +99,7 @@ def main() -> int:
     ap.add_argument("--run", required=True)
     ap.add_argument("--only", default="")
     ap.add_argument("--arms", default="AB")
-    ap.add_argument("--gap", type=float, default=0)
+    ap.add_argument("--gap", type=float, default=1.5)
     a = ap.parse_args()
     import llm_client
     from cloud_translator import load_test_key
@@ -118,7 +118,11 @@ def main() -> int:
         for arm in order:
             if i in done[arm]:
                 continue
-            ans = ask(key, url, msgs[i], ARMS[arm], sid, lines)
+            for wait in (0, 30, 60, 120):                  # 429 退避（只等，不换上游）
+                time.sleep(wait)
+                ans = ask(key, url, msgs[i], ARMS[arm], sid, lines)
+                if not str(ans.error).startswith("http:429"):
+                    break
             with outs[arm].open("a", encoding="utf-8") as f:
                 f.write(json.dumps({"id": i, **asdict(ans)}, ensure_ascii=False) + "\n")
             print(f"{arm} {i:4} {ans.total_ms:6d}ms up={ans.upstream:10} quote_bad={ans.meta.get('quote_bad')} {ans.error}",

@@ -18,7 +18,7 @@ import { PassCore } from "./src/passes-core.js";
 import { QuotaCore } from "./src/quota-core.js";
 import { WebSessions } from "./src/web-session.js";
 import { codeHashHex } from "./src/web-session-core.js";
-import { ASK_MAX_OBJECTS, askCtxKey, buildMessages, priceFen, quoteFor, verifyCites } from "./src/ai-ask.js";
+import { ASK_MAX_OBJECTS, askCtxKey, buildMessages, garbleWords, markGarble, priceFen, quoteFor, transcriptWords, verifyCites } from "./src/ai-ask.js";
 
 const ORIGIN = "https://web.example.test";
 const INSTALL = "0123456789abcdef0123456789abcdef";
@@ -82,7 +82,18 @@ function fakeUpstreams(reply) {
       const t = setTimeout(res, r.delay);
       init.signal?.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("aborted", "AbortError")); }, { once: true });
     });
-    return new Response(JSON.stringify(r.json ?? {}), { status: r.status ?? 200, headers: { "content-type": "application/json" } });
+    const text = JSON.stringify(r.json ?? {});
+    // 头快、正文慢（OpenRouter 非流式：先回 200 头，写完才给正文）：正文等 r.bodyDelay 毫秒；调用方 abort 就让正文报 AbortError
+    if (r.bodyDelay) {
+      const stream = new ReadableStream({
+        start(c) {
+          const t = setTimeout(() => { c.enqueue(new TextEncoder().encode(text)); c.close(); }, r.bodyDelay);
+          init.signal?.addEventListener("abort", () => { clearTimeout(t); c.error(new DOMException("aborted", "AbortError")); }, { once: true });
+        },
+      });
+      return new Response(stream, { status: r.status ?? 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(text, { status: r.status ?? 200, headers: { "content-type": "application/json" } });
   };
   return { calls, restore: () => { globalThis.fetch = orig; } };
 }
@@ -619,5 +630,43 @@ test("⑬ 测试码点名上游：openrouter 只打 OpenRouter（失败不退 cc
     assert.deepEqual(up.calls.map((c) => c.url), [CC, OR], "OpenRouter 没被测试码那次冷却");
     assert.equal(r.meta.winner, "or");
     assert.equal(up.calls.filter((c) => c.url.includes("api.deepseek.com")).length, 0);
+  } finally { up.restore(); }
+});
+
+test("⑭ OpenRouter 头快、正文慢 10 s：不判超时（正文等这一跳剩下的预算，不是固定 3 s）", async () => {
+  const h = harness();
+  const t = await h.addCode("test1");
+  const sid = await endedSession(h, t);
+  const up = fakeUpstreams(() => ({ ...chatJson({ found: true, segments: [{ text: "慢慢写完", cites: [] }] }), bodyDelay: 10_000 }));
+  try {
+    const r = await h.ask(t, sid, "q", { headers: { "x-classlive-route": "openrouter" } });
+    assert.equal(r.meta.upstream, "or:200");
+    assert.equal(r.events.find((e) => e.type === "text")?.text, "慢慢写完");
+  } finally { up.restore(); }
+});
+
+test("⑮ 乱字检查：3 个字母以上、非全大写、转录里没有的英文词 → 这段未核实；缩写 / 转录里有的词 / 数字不算", async () => {
+  const lines = [{ seq: 1, t: 0, en: "Domiciled PLCs and the price index." }];
+  const words = transcriptWords(lines);
+  assert.deepEqual(garbleWords("需求大增 spec 增加，压低zia降低长期利率", words), ["spec", "zia"]);
+  assert.deepEqual(garbleWords("CPI 与 PPP；domiciled PLCs 的净出口；250 ÷ 0.85 ≈ 290；dD/dP", words), []);
+  const m = markGarble([{ text: "正常一段", verified: true, refs: [] }, { text: "欧洲hund欧洲央行", verified: true, refs: [] }], lines);
+  assert.equal(m.hits, 1);
+  assert.deepEqual(m.segments.map((x) => x.verified), [true, false]);
+
+  // 接在路由上：命中那段 verified:false，data-meta.garble_hits 计数；引文照留
+  const h = harness();
+  const code = await h.addCode();
+  const sid = await endedSession(h, code);
+  const up = fakeUpstreams(() => chatJson({ found: true, segments: [
+    { text: "弹性衡量需求量对价格的反应。", cites: [{ seq: 2, quote: "measures how much quantity responds" }] },
+    { text: "比如咖啡涨价zia大家改喝茶。", cites: [{ seq: 5, quote: "people switch to tea" }] },
+  ] }));
+  try {
+    const r = await h.ask(code, sid);
+    const texts = r.events.filter((e) => e.type === "text");
+    assert.deepEqual(texts.map((e) => e.verified), [true, false]);
+    assert.equal(r.meta.garble_hits, 1);
+    assert.equal(r.events.filter((e) => e.type === "cite")[1].refs.length, 1, "引文不删");
   } finally { up.restore(); }
 });

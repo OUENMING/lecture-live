@@ -29,6 +29,8 @@ export interface AskMeta {
 	ms: number;
 	/** cc 慢时并发了 OpenRouter（服务端对冲）；winner = 用了哪家的回答 */
 	hedged?: boolean;
+	/** 服务端乱字检查命中的英文碎片数（命中的段已标 verified:false） */
+	garble_hits?: number;
 	winner?: 'cc' | 'or' | '';
 }
 

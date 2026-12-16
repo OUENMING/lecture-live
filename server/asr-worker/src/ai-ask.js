@@ -179,6 +179,36 @@ function locate(lines, idx, cite) {
   return null;
 }
 
+// ---------------------------------------------------------------- 乱字检查（总筹 12-16 批）
+// cc 偶尔在中文回答里串进无关的英文碎片（v0-d：「压低zia降低长期利率」「欧洲hund欧洲央行」「通胀 Simple通胀」）。
+// 规则（离线量过 5 轮 191 个回答：命中 11 / 误伤 1 / 漏 1）：3 个字母以上、不是全大写缩写、整节转录里没有的英文词。
+// 命中的段落标「未核实」（verified:false），不删内容。查不出：中文乱字（「此时收敛时」）、数字碎片（「386」）。
+const GARBLE_WORD = /[A-Za-z]{3,}/g;
+export function transcriptWords(lines) {
+  const set = new Set();
+  for (const l of lines) for (const w of String(l.en || "").toLowerCase().match(/[a-z]+/g) || []) set.add(w);
+  return set;
+}
+export function garbleWords(text, words) {
+  const out = [];
+  for (const w of String(text || "").match(GARBLE_WORD) || []) {
+    if (w === w.toUpperCase()) continue;          // CPI / PPP / CBDC 这类缩写
+    if (!words.has(w.toLowerCase())) out.push(w);
+  }
+  return out;
+}
+/** 段落逐段查乱字：命中的段 verified 置 false；回 {segments, hits} */
+export function markGarble(segments, lines) {
+  const words = transcriptWords(lines);
+  let hits = 0;
+  const out = segments.map((s) => {
+    const g = garbleWords(s.text, words);
+    hits += g.length;
+    return g.length ? { ...s, verified: false } : s;
+  });
+  return { segments: out, hits };
+}
+
 /** 核引文 → {segments:[{text, verified, refs:[Ref+status]}], stats}。 */
 export function verifyCites(segments, lines, sid) {
   const idx = new Map(lines.map((l, i) => [l.seq, i]));
@@ -455,6 +485,8 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
 
   // ④ 核引文
   const v = verifyCites(ans.segments, c.lines, b.sid);
+  const gb = markGarble(v.segments, c.lines);
+  v.segments = gb.segments;
   const u = usageOf(res.usage);
   Object.assign(ev, { tokens_in: u.tokens_in, tokens_out: u.tokens_out, cache_hit: u.cache_hit, reasoning_tok: u.reasoning });
   const fen = priceFen(env, u);
@@ -471,7 +503,7 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
   }
   events.push({
     type: "data-meta", found: ans.found, cites_total: v.stats.total, cites_dropped: v.stats.dropped,
-    cites_moved: v.stats.moved, upstream: ev.up, hedged: !!res.hedged, winner: res.winner || "",
+    cites_moved: v.stats.moved, garble_hits: gb.hits, upstream: ev.up, hedged: !!res.hedged, winner: res.winner || "",
     tokens_in: u.tokens_in, tokens_out: u.tokens_out, cache_hit: u.cache_hit, fen, ms: now() - t0, ...meta,
   });
   events.push({ type: "done" });

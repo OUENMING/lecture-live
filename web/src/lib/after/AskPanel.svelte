@@ -136,6 +136,7 @@
 			tokens_out: r.meta?.tokens_out ?? 0,
 			cache_hit: r.meta?.cache_hit ?? 0,
 			hedged: r.meta?.hedged ?? false,
+			garble: r.meta?.garble_hits ?? 0,
 			winner: r.meta?.winner ?? '',
 			again
 		});

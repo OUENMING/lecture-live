@@ -455,6 +455,8 @@ function openCodeBody(env, body) {
 // 两段预算：先等响应头，拿到头之后换成正文预算。**cc / opencode 共用这一份**。
 // ⚠️ 原来只有头那一段，`r.text()` 没有上限 —— 慢滴流能把整条笔记链拖死（同 `llm_client.CALL_DEADLINE_S` 的理由）。
 // 回 `{ r, done, phase }`：`done()` 必须调（清定时器）；`phase()` 给 catch 用，区分是头超时还是正文超时。
+// bodyMs 可以是函数：进正文阶段时现算（问答传输用「这一跳总预算还剩多少」—— OpenRouter 非流式会先回 200 头、
+//   写完才给正文，固定 3 s 的正文等待会把 9.5k 输入的回答判成 bodytimeout；12-16 线上冒烟第 1 次就是这样）
 async function fetchTwoPhase(url, headers, payload, headerMs, bodyMs, signal) {
   const ac = new AbortController();
   // 外面要取消（问答对冲输掉的那一路）：一并 abort
@@ -468,7 +470,7 @@ async function fetchTwoPhase(url, headers, payload, headerMs, bodyMs, signal) {
   const toBodyPhase = () => {
     clearTimeout(timer);
     phase = "body";
-    timer = setTimeout(() => ac.abort(), bodyMs);
+    timer = setTimeout(() => ac.abort(), typeof bodyMs === "function" ? bodyMs() : bodyMs);
   };
   try {
     const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload), signal: ac.signal });
@@ -619,6 +621,11 @@ function askTransport(env, request, ev) {
   const ccState = probe.effort || probe.headerMs || forcedCc ? { down: 0, bad: 0 } : askCcState;
   // 截断（:length）是预算给小了、不是这家坏了：不记进冷却 / 连坏计数（不然自家那次加倍重试就把 cc 关 1–10 分钟）
   // 对冲输掉、被我们自己取消的那一路也一样：不是这家坏了，冷却还原，记成 :cancel
+  // 一跳的总预算 ms = 等头 + 等正文：头到了以后，正文能等的是这一跳剩下的全部时间（不是固定短值）
+  const twoPhase = (url, headers, payload, ms, signal) => {
+    const end = Date.now() + ms;
+    return fetchTwoPhase(url, headers, payload, ms, () => Math.max(1000, end - Date.now()), signal);
+  };
   const run = async (state, attempt, signal) => {
     const snap = { down: state.down, bad: state.bad };
     const a = await attempt();
@@ -635,16 +642,16 @@ function askTransport(env, request, ev) {
     headerMs: probe.headerMs,
     ccReady: () => !!ccKey && Date.now() >= cmdState.down && Date.now() >= ccState.down,
     orReady: () => !forcedCc && !!env.OPENROUTER_KEY && Date.now() >= orState.down,
-    cc: (body, ms, signal) => run(ccState, () => attemptLongChat({ body, prefix: "cmd", state: ccState, send: () => fetchTwoPhase(CMD_CHAT_URL, {
+    cc: (body, ms, signal) => run(ccState, () => attemptLongChat({ body, prefix: "cmd", state: ccState, send: () => twoPhase(CMD_CHAT_URL, {
       authorization: `Bearer ${ccKey}`, "content-type": "application/json", "user-agent": CMD_CHAT_UA,
-    }, cmdChatBody(env, body, "ask", probe), ms, 3000, signal) }), signal),
+    }, cmdChatBody(env, body, "ask", probe), ms, signal) }), signal),
     // 预热专用：直接要 cc 的回包和 usage（max_tokens 1 必然 length，这里不当失败、不碰冷却）
     ccRaw: async (body, ms) => {
       let ph;
       try {
-        ph = await fetchTwoPhase(CMD_CHAT_URL, {
+        ph = await twoPhase(CMD_CHAT_URL, {
           authorization: `Bearer ${ccKey}`, "content-type": "application/json", "user-agent": CMD_CHAT_UA,
-        }, cmdChatBody(env, body, "ask", probe), ms, 3000);
+        }, cmdChatBody(env, body, "ask", probe), ms);
         const { r } = ph;
         if (!r.ok) { await r.body?.cancel(); return { ok: false, up: `cmd:${r.status}` }; }
         const j = await r.json().catch(() => null);
@@ -655,9 +662,9 @@ function askTransport(env, request, ev) {
         ph?.done();
       }
     },
-    or: (body, ms, signal) => run(orState, () => attemptLongChat({ body, prefix: "or", state: orState, send: () => fetchTwoPhase(OPENROUTER_URL, {
+    or: (body, ms, signal) => run(orState, () => attemptLongChat({ body, prefix: "or", state: orState, send: () => twoPhase(OPENROUTER_URL, {
       authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json",
-    }, orChatBody(env, body, "ask", probe), ms, 3000, signal) }), signal),
+    }, orChatBody(env, body, "ask", probe), ms, signal) }), signal),
   };
 }
 const askModel = (env, body, opts) => askUpstream(askTransport(env, opts.request, opts.ev), body, opts);

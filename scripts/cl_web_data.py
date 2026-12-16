@@ -159,6 +159,13 @@ def bad_events(evs: list) -> list:
             or (e.get("type") == "tr" and e.get("outcome") != "ok")]
 
 
+def _num_t(e: dict):
+    """事件时刻（毫秒数）；不是数字就是 None。12-14 的旧 BLDdoc 事件 t 写成了 'doc_open' 这类字符串，
+    前端 2ed1d03 已改回数字，但旧数据一直留着 —— 看板只认数字，别让一条坏事件挂掉整张卡（bool 也不算数字）。"""
+    t = e.get("t")
+    return t if isinstance(t, (int, float)) and not isinstance(t, bool) else None
+
+
 def summarize(name: str, sid: str, evs: list) -> dict:
     """一节课的汇总（看板 / report 共用；只取数字与枚举，不含字幕原文）。"""
     rep = next((e for e in reversed(evs) if e.get("type") == "class_report"), None)
@@ -170,7 +177,9 @@ def summarize(name: str, sid: str, evs: list) -> dict:
         kinds[e.get("type")] = kinds.get(e.get("type"), 0) + 1
     return {
         "name": name, "session": sid, "events": len(evs),
-        "first_t": evs[0].get("t") if evs else None, "last_t": evs[-1].get("t") if evs else None,
+        # 从头 / 从尾找第一条数字时刻；全不是数字 → None（mark_replaced 跳过 None）
+        "first_t": next((t for e in evs if (t := _num_t(e)) is not None), None),
+        "last_t": next((t for e in reversed(evs) if (t := _num_t(e)) is not None), None),
         "build": op.get("build") or (rep or {}).get("build"), "ver": op.get("ver") or env.get("ver"),
         "ua": str(env.get("ua") or "")[:200], "tz": env.get("tz"), "net": env.get("net"),
         "platform": env.get("platform"), "mobile": env.get("mobile"),

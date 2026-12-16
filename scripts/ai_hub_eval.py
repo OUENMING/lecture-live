@@ -228,6 +228,7 @@ class Hub:
         # 与灌课脚本同一个安装号，不多占 test1 的设备名额
         self.install = os.environ.get("AI_HUB_INSTALL", "a1b05eed0000000000000000000a1b05")
         self.effort = os.environ.get("AI_HUB_EFFORT", "")          # 测试码可点名 off / low
+        self.route = os.environ.get("AI_HUB_ROUTE", "")            # 测试码可点名上游，例 openrouter（对照测试用）
         mp = data / "server_map.json"
         if not mp.exists():
             mp = data.parent / "ai_hub_seed.json"                      # 实现会话的灌课脚本写在这里
@@ -247,6 +248,8 @@ class Hub:
                    "content-type": "application/json"}
         if self.effort:
             headers["X-ClassLive-Effort"] = self.effort
+        if self.route:
+            headers["X-ClassLive-Route"] = self.route
         t0 = time.monotonic()
         texts, meta = [], {}
         try:
@@ -472,7 +475,13 @@ def cmd_score(args) -> int:
         scored = [score_one(gold[r["id"]], r, args.data) for r in rows]
         rv = p.with_suffix(".review.json")
         raw = apply_review(scored, json.loads(rv.read_text(encoding="utf-8"))) if rv.exists() else None
-        print(report(rows, scored, p.stem, raw))
+        out = report(rows, scored, p.stem, raw)
+        gp = p.with_suffix(".garble.json")             # 人工逐题标的乱字题（只能人工，正则不判）
+        if gp.exists():
+            gb = {k: v for k, v in json.loads(gp.read_text(encoding="utf-8")).items() if not k.startswith("_")}
+            ntot = sum(1 for r in rows if not r.get("error"))
+            out = out.replace("\n\n| 类型 |", f"\n| 乱字题（人工） | {len(gb)}/{ntot}：{'、'.join(sorted(gb))} |\n\n| 类型 |", 1)
+        print(out)
     return 0
 
 

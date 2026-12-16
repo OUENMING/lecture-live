@@ -28,7 +28,7 @@
 	let { sessionId, blocked, lines, onjump, track = () => {}, ask = askSession, warm = warmSession }: Props = $props();
 
 	const SAY: Record<AskErrorCode, string> = {
-		wallet_empty: 'AI 额度用完了：对话都还在，额度恢复后再问。',
+		wallet_empty: 'AI 额度用完了：对话都还在。明天再来问；明天还不行，就问给你码的人。',
 		rate_limited: '问得有点快，等一分钟再问。',
 		session_not_found: '服务器上找不到这节课（可能换过通行码），这节问不了。',
 		session_deleted: '这节课在服务器上已经删除，问不了。',

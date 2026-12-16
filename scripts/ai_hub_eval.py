@@ -505,7 +505,12 @@ def cmd_run(args) -> int:
             if g["id"] in done:
                 continue
             lines = {sid: load_lines(args.data, sid) for sid in g["scope"]}
-            a = be.ask(g["q"], g["scope"], lines)
+            for wait in (0, 65, 65):                       # Worker 每码每分钟 ASK_PER_MIN=6 问；429 等一分钟再问（没打到上游，不花钱）
+                time.sleep(wait)
+                a = be.ask(g["q"], g["scope"], lines)
+                if not str(a.error).startswith("http:429"):
+                    break
+            time.sleep(args.gap)
             row = {"id": g["id"], **asdict(a)}
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
             f.flush()
@@ -528,6 +533,7 @@ def main() -> int:
     p.add_argument("--name", required=True)
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--only", default="")
+    p.add_argument("--gap", type=float, default=0, help="每问之后睡几秒（线上 /v1/ai/ask 每码每分钟 6 问 → 给 11）")
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("score"); p.add_argument("runs", nargs="+"); p.set_defaults(fn=cmd_score)
     args = ap.parse_args()

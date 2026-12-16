@@ -953,14 +953,14 @@
 		border-radius: var(--radius-s);
 		background: var(--paper-2);
 	}
-	/* 从「上节原话」跳进来的那句：和「没听懂」同一种底色，再加左边一道线区分 */
+	/* 从「上节原话」跳进来的那句：和「没听懂」同一种底色，再加一圈细边区分 */
 	.lines li.jump {
 		margin: 0 -12px;
-		padding-left: 9px;
+		padding-left: 12px;
 		padding-right: 12px;
-		border-left: 3px solid var(--ink-3);
-		border-radius: 0 var(--radius-s) var(--radius-s) 0;
+		border-radius: var(--radius-s);
 		background: var(--paper-2);
+		box-shadow: inset 0 0 0 1px var(--ink-3);
 	}
 	.lines li:target {
 		outline: 2px solid var(--ink);

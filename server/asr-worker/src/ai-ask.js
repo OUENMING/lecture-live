@@ -277,7 +277,9 @@ export async function askUpstream(t, body, { deadline, ccMs, orMinMs, hedgeMs = 
   const contentOf = (r) => r.json?.choices?.[0]?.message?.content;
   // 「合法」= 上游 200 且正文过得了调用方的形状判据（ask 用 parseAnswer）：形状坏的不算赢，换另一家
   const good = (r) => r.ok && valid(contentOf(r));
-  const win = (r, who, hedged) => ({ ok: true, content: contentOf(r), usage: r.json?.usage, up: [...tags, r.tag].join(","), winner: who, hedged });
+  // provider：OpenRouter 回包里实际接单的供应商（cc 没有这个字段）—— 进 AE blob12 / data-meta，查「谁在思考 / 谁慢」用
+  const win = (r, who, hedged) => ({ ok: true, content: contentOf(r), usage: r.json?.usage, up: [...tags, r.tag].join(","), winner: who, hedged,
+    provider: typeof r.json?.provider === "string" ? r.json.provider.slice(0, 60) : "" });
   let diag;   // 最后一次失败那一跳的时间线（传输给了才有）：进错误 data-meta，查线上超时用
   const lose = (hedged, extra = []) => ({ ok: false, up: [...tags, ...extra].join(","), hedged, diag });
   let orBody = body;   // cc 截断后加倍的 max_tokens 也带给 OpenRouter（同一份回答长度）
@@ -493,7 +495,7 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
   const gb = markGarble(v.segments, c.lines);
   v.segments = gb.segments;
   const u = usageOf(res.usage);
-  Object.assign(ev, { tokens_in: u.tokens_in, tokens_out: u.tokens_out, cache_hit: u.cache_hit, reasoning_tok: u.reasoning });
+  Object.assign(ev, { tokens_in: u.tokens_in, tokens_out: u.tokens_out, cache_hit: u.cache_hit, reasoning_tok: u.reasoning, or_prov: res.provider || "" });
   const fen = priceFen(env, u);
   // ⑤ 记账（不等它：记账失败不该让已经答出来的回答丢掉；失败只记日志）
   const bill = deps.passes(env, "/ai/usage", { code: who.code, product: "ask", fen, asks: 1, ...u })
@@ -508,7 +510,7 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
   }
   events.push({
     type: "data-meta", found: ans.found, cites_total: v.stats.total, cites_dropped: v.stats.dropped,
-    cites_moved: v.stats.moved, garble_hits: gb.hits, upstream: ev.up, hedged: !!res.hedged, winner: res.winner || "",
+    cites_moved: v.stats.moved, garble_hits: gb.hits, upstream: ev.up, hedged: !!res.hedged, winner: res.winner || "", provider: res.provider || "", reasoning_tok: u.reasoning,
     tokens_in: u.tokens_in, tokens_out: u.tokens_out, cache_hit: u.cache_hit, fen, ms: now() - t0, ...meta,
   });
   events.push({ type: "done" });

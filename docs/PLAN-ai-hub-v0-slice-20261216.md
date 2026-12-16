@@ -146,7 +146,7 @@ cc 走订阅额度；退到 OpenRouter 时按它的现价算，上线前现查�
 上线要 Owen 亲口批（总筹转述不算）。部署走 `tools/deploy.py`，先看有没有人在上课。
 1. Worker：`npm test` 全绿 → 部署 → 记回滚点。
 2. 网页：`npm test` / `npm run check` / autofixer → 部署。
-3. **线上冒烟（测试码，≤5 次）**：
+3. **线上冒烟（测试码，≤5 次）**：**部署完至少等 60 s 再冒烟**（12-16 第 2 次冒烟在部署后 21 s 打到旧 isolate，误判修复没生效，白用一次）。
    - 一问到底：`/v1/ai/ask` 回 SSE，`data-meta` 有 `hedged` / `winner`、`fen`；钱包 `by.ask` 加 1。
    - 对冲：把 `AI_ASK_HEDGE_MS` 临时调小（如 1000）问 1 次，确认 OpenRouter 那一跳真通、`winner:"or"`、`by.ask_hedge` 记了、上游里没有 `api.deepseek.com`；冒烟完改回 12000。
    - 预热：`{warm:true}` 回 202 → 同节真问 `cache_hit` 接近输入 token、`by.ask_warm` 记了。

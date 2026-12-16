@@ -692,3 +692,22 @@ test("⑯ 失败那一跳的时间线进错误 data-meta.diag：头几 ms 到、
     assert.match(d.err, /^TypeError: Network connection lost/);
   } finally { up.restore(); }
 });
+
+test("⑰ OpenRouter 实际供应商与思考 token 进 data-meta（provider / reasoning_tok）；cc 没有 provider → 空串", async () => {
+  const h = harness();
+  const t = await h.addCode("test1");
+  const sid = await endedSession(h, t);
+  const ans = { found: true, segments: [{ text: "弹性衡量反应。", cites: [] }] };
+  const up = fakeUpstreams((url) => {
+    const r = chatJson(ans, { prompt_tokens: 1000, completion_tokens: 900, completion_tokens_details: { reasoning_tokens: 600 } });
+    if (url === OR) r.json.provider = "InferenceNet";
+    return r;
+  });
+  try {
+    const r = await h.ask(t, sid, "q", { headers: { "x-classlive-route": "openrouter" } });
+    assert.equal(r.meta.provider, "InferenceNet");
+    assert.equal(r.meta.reasoning_tok, 600);
+    const c = await h.ask(t, sid, "q", { headers: { "x-classlive-route": "cc" } });
+    assert.equal(c.meta.provider, "");
+  } finally { up.restore(); }
+});

@@ -5,6 +5,7 @@
 **不重复的东西**：调研结论读 `RESEARCH-ai-interactive-review-20261213.md`（仓库对照与回源抽查）；检索选型读 `PLAN-roadmap.md` §2.3–§2.5（09-28：子串 / grep 优先，中文用 bigram 修 FTS5，这个规模不上向量库）。
 **调研方向是基线**（Owen 2026-12-16）：做法照调研结论来；要偏离，先写清理由和实测对比、经总筹同意，只有效果更好才改。AI 中心的模型调用不走 DeepSeek 官方 API（走 CommandCode；兜底 OpenRouter）；实时翻译等其他链路不受此限。
 **顺序**（Owen 2026-12-16 批）：v0 搜+问 → P2 生成（笔记改用户点了才生成）→ P3 只做 sd + plot + no_fit（真课 40 节可画窗口仅 3–11%，集中在 ECON10790/10770；dist 待统计课语料）。
+**终局入口**（Owen 2026-12-16 提、待第二刀细化）：首页 / 笔记库 / 课后页角落一个**动态小头像**（参照 Grok 语音模式那种会动的球；建议做成会动的菠萝，呼应对外名 Pineapple），待机 / 思考 / 回答三态动画；点开展开成网页版 ChatGPT 式全屏问答（左对话列表，中间问答，范围可切：这节 / 这门课 / 全部笔记）。借鉴：OrbKit 着色器球（MIT，WebGL 与框架无关，可移植）、ElevenLabs UI Orb（MIT，React，只借样式）、assistant-ui AssistantModal（交互）。约束：上课页不出现；`prefers-reduced-motion` 退静态；手机避开小窗按钮。随第二刀（跨课问答）一起做，v0 不动。
 **原始调研**（不进公开仓库）：Obsidian `Projects/ClassLive-AI交互组件与学习记忆-调研打包-20261213.md`、`Projects/ClassLive-LecSync-AI能力逆向分析-20261212.md`。
 
 ## 1. 现在就预留的（事后改起来贵；每条都落到一件正在做或排着队的活上）

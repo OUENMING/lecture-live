@@ -582,6 +582,10 @@ test("⑬ 测试码点名上游：openrouter 只打 OpenRouter（失败不退 cc
   try {
     const r = await h.ask(t, sid, "q", { headers: { "x-classlive-route": "openrouter" } });
     assert.deepEqual(up.calls.map((c) => c.url), [OR]);
+    // OpenRouter 请求体与 cc 兜底同一份（handler.orChatBody）：ask 关思考、带 provider 顺序、不带 reasoning_effort
+    assert.deepEqual(up.calls[0].body.reasoning, { enabled: false });
+    assert.equal(up.calls[0].body.reasoning_effort, undefined);
+    assert.ok(Array.isArray(up.calls[0].body.provider?.order));
     assert.equal(r.meta.upstream, "or:200");
     assert.equal(r.meta.winner, "or");
     assert.equal(r.meta.hedged, false);

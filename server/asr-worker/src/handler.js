@@ -657,7 +657,7 @@ function askTransport(env, request, ev) {
     },
     or: (body, ms, signal) => run(orState, () => attemptLongChat({ body, prefix: "or", state: orState, send: () => fetchTwoPhase(OPENROUTER_URL, {
       authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json",
-    }, fastLlmBody(env, body), ms, 3000, signal) }), signal),
+    }, orChatBody(env, body, "ask", probe), ms, 3000, signal) }), signal),
   };
 }
 const askModel = (env, body, opts) => askUpstream(askTransport(env, opts.request, opts.ev), body, opts);

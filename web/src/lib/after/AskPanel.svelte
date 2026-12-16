@@ -7,7 +7,7 @@
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { mmss } from '#lib/time.ts';
-	import { askSession, ASK_Q_MAX, ASK_FIRST_TIMEOUT_MS, ASK_TIMEOUT_MS, ASK_SLOW_MS, type AskErrorCode, type AskResult } from '#lib/ai/ask.ts';
+	import { askSession, warmSession, ASK_Q_MAX, ASK_FIRST_TIMEOUT_MS, ASK_TIMEOUT_MS, ASK_SLOW_MS, type AskErrorCode, type AskResult } from '#lib/ai/ask.ts';
 	import { openThreads, historyOf, type ThreadMessage, type ThreadPart, type ThreadStore } from '#lib/ai/thread.ts';
 	import { findLines, type SearchLine } from '#lib/ai/search.ts';
 
@@ -22,8 +22,10 @@
 		track?: (type: string, data: Record<string, unknown>) => void;
 		/** 注入发问（截图 / 测试用）；不给就真发 */
 		ask?: typeof askSession;
+		/** 注入预热（截图 / 测试用）；不给就真发 */
+		warm?: typeof warmSession;
 	}
-	let { sessionId, blocked, lines, onjump, track = () => {}, ask = askSession }: Props = $props();
+	let { sessionId, blocked, lines, onjump, track = () => {}, ask = askSession, warm = warmSession }: Props = $props();
 
 	const SAY: Record<AskErrorCode, string> = {
 		wallet_empty: 'AI 额度用完了：对话都还在，额度恢复后再问。',
@@ -49,7 +51,7 @@
 	/** 等了超过 ASK_SLOW_MS 还没回来 */
 	let slow = $state(false);
 	/** 这一节在本页答成过一次 = 服务端缓存热了，之后按短超时等 */
-	let warm = false;
+	let hot = false;
 	let input = $state<HTMLTextAreaElement>();
 
 	const tOf = $derived(new Map(lines.map((l) => [l.seq, l.t_s ?? 0])));
@@ -65,7 +67,7 @@
 		ready = false;
 		msgs = [];
 		failed = null;
-		warm = false;
+		hot = false;
 		if (!sid) {
 			ready = true;
 			return;
@@ -108,7 +110,7 @@
 		const slowTimer = setTimeout(() => (slow = true), ASK_SLOW_MS);
 		const r = await ask(
 			{ sessionId: sid, q: qq, history: historyOf(before) },
-			{ timeoutMs: warm ? ASK_TIMEOUT_MS : ASK_FIRST_TIMEOUT_MS }
+			{ timeoutMs: hot ? ASK_TIMEOUT_MS : ASK_FIRST_TIMEOUT_MS }
 		);
 		clearTimeout(slowTimer);
 		busy = false;
@@ -119,7 +121,7 @@
 			track('hub_error', { code: r.code, ms: r.ms });
 			return;
 		}
-		warm = true;
+		hot = true;
 		const m: ThreadMessage = { role: 'assistant', parts: partsOf(r), found: r.found, meta: r.meta, at: Date.now() };
 		msgs = [...msgs, m];
 		void store.append(sid, m).catch(() => {});
@@ -154,6 +156,15 @@
 	function jump(seq: number, from: 'cite' | 'hit') {
 		track(from === 'cite' ? 'hub_cite_click' : 'hub_search', { seq });
 		onjump(seq);
+	}
+
+	/** 光标进框就让服务端先读这节课（同一节 5 分钟一次，ask.ts 里去重） */
+	function onfocus() {
+		if (!sessionId || blocked) return;
+		const sid = sessionId;
+		void warm(sid).then((sent) => {
+			if (sent) track('hub_warm', {});
+		});
 	}
 
 	function onkey(e: KeyboardEvent) {
@@ -255,6 +266,7 @@
 				aria-label="问这节课"
 				disabled={!canAsk}
 				onkeydown={onkey}
+				{onfocus}
 			></textarea>
 			<button class="send" type="button" disabled={!canAsk || busy || !q.trim()} onclick={() => send(q)}>问</button>
 		</div>

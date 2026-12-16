@@ -173,3 +173,35 @@ export async function askSession(
 		ms: now() - t0
 	};
 }
+
+/** 同一节多久内只预热一次（服务端也去重，这里先挡住不发） */
+export const WARM_TTL_MS = 5 * 60_000;
+const warmedAt = new Map<string, number>();
+export function _resetWarm(): void {
+	warmedAt.clear();
+}
+
+/**
+ * 首问预热（v0-d）：光标放进「问」框时调。服务端用同一份 system 让 cc 先读一遍整节（max_tokens 1），
+ * 之后真问吃前缀缓存（12-16 实测冷题 4–23 s → 预热后 1.8–2.0 s）。不等结果、不抛错；发出去了回 true。
+ */
+export async function warmSession(
+	sessionId: string,
+	opts: { fetch?: FetchLike; code?: string; now?: () => number } = {}
+): Promise<boolean> {
+	const now = (opts.now ?? Date.now)();
+	const last = warmedAt.get(sessionId);
+	if (last !== undefined && now - last < WARM_TTL_MS) return false;
+	warmedAt.set(sessionId, now);
+	try {
+		await request('/v1/ai/ask', { v: 1, scope: { kind: 'session', session_id: sessionId }, warm: true }, {
+			call: 'ask_warm',
+			deadlineMs: 10_000,
+			fetch: opts.fetch,
+			code: opts.code
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}

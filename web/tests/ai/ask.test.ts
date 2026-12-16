@@ -2,7 +2,7 @@
 // 全部注入假 fetch，不连网、不花钱。
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { askSession, parseSse, segmentsOf, ASK_HISTORY_MAX } from '../../src/lib/ai/ask.ts';
+import { askSession, parseSse, segmentsOf, warmSession, _resetWarm, ASK_HISTORY_MAX, WARM_TTL_MS } from '../../src/lib/ai/ask.ts';
 import { useFakeStorage } from '../helpers/storage.ts';
 
 const CODE = 'cl-owen-0123456789abcdef';
@@ -99,4 +99,22 @@ test('parseSse / segmentsOf：坏块与不认识的事件跳过；cite 归前一
 	const segs = segmentsOf(evs);
 	assert.equal(segs.length, 1);
 	assert.deepEqual(segs[0].refs.map((r) => r.seq), [[3, 3]]);
+});
+
+test('预热：body 是 warm:true、同一节 5 分钟内只发一次、别的节照发、失败不抛', async () => {
+	_resetWarm();
+	const f = fake(() => new Response(JSON.stringify({ ok: true, warm: 'started' }), { status: 202 }));
+	let t = 1_000_000;
+	const now = () => t;
+	assert.equal(await warmSession(SID, { fetch: f.fetch, code: CODE, now }), true);
+	assert.deepEqual(f.calls[0].body, { v: 1, scope: { kind: 'session', session_id: SID }, warm: true });
+	assert.match(f.calls[0].url, /\/v1\/ai\/ask$/);
+	t += WARM_TTL_MS - 1;
+	assert.equal(await warmSession(SID, { fetch: f.fetch, code: CODE, now }), false);
+	assert.equal(await warmSession('s_ba9876543210', { fetch: f.fetch, code: CODE, now }), true);
+	t += 2;
+	assert.equal(await warmSession(SID, { fetch: f.fetch, code: CODE, now }), true);
+	assert.equal(f.calls.length, 3);
+	const bad = await warmSession('s_000000000001', { fetch: async () => { throw new TypeError('offline'); }, code: CODE, now });
+	assert.equal(bad, false);
 });

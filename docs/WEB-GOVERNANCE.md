@@ -68,6 +68,13 @@
 5. `env.ts`（浏览器判定 + 课名 + 术语 + 标记 + 会话链接）：现在不拆（D5），按业务键再长就拆成 `lib/local-records/`。
 6. 管理面板重写（`scripts/cl_admin_ui.html` + `cl_admin.py`；Owen 12-13：想重新写一套，排期再说）。在那之前面板只修坏的、不加功能；重写时要带上通用 AI 钱包（`monthly_ai_fen`，按产品分账，见 `PLAN-ai-hub-20261213.md` R6）。
 7. 字幕打磨（Owen 12-14 批；12-14 全部收尾并上线 a4c3bf2）✅：① ~~≤320 px 错一帧~~ 12-14 复现不了（按真实绘制帧录 30 s 无跳），关掉，真机再遇到再开；只改视口高度不归位已修② ~~说明页门面换定稿版~~ 已合（12-14）③ ~~小窗紧凑版~~ 已合（12-14，`layout="compact"`；小窗 3 分钟真跳 22→0，`web/scripts/caption-judge/pip-jumps.py`） ④ Windows 真机清单已写好（交 Owen）；中文首载换字已按 Owen 12-14 定改成 Windows 用系统微软雅黑（tokens.css）。中文关键词粗体、走神回来提示是新功能，另立项。
+8. 引号统一成 DESIGN.md 的中文弯引号“”（总筹 12-16 定，不在 AI 中心 v0 这一刀改）。界面文字里还用「」的地方（12-16 扫描，注释不算；共 18 处 / 9 个文件）：
+   - `routes/about/+page.svelte` 6 处（功能名，如「置顶小窗」）
+   - `lib/whatsnew.ts` 3 处（更新卡，如「一些事儿」）
+   - `routes/duties/+page.svelte` 2 处（原话引用 `「${ask.phrase}」`）
+   - `routes/library/+page.svelte` 2 处（术语删除报错 `「${en}」没删掉`）
+   - `lib/live/auto-pip.ts`、`lib/class/RecapCard.svelte`、`lib/after/NameAsk.svelte`、`lib/session/live.svelte.ts`、`routes/class/+page.svelte` 各 1 处（按钮名 / 课名引用）
+   改前先定：按钮名、功能名用不用引号（不用最省事），课名 / 原话这类引用一律“”。
 
 ## 多会话接活（总筹 = main 所在的 `~/lecture-live-integrate`）
 别的会话做网页的活，按这一节来；做完按「交回格式」汇报，总筹验收后才进 main。

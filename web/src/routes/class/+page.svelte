@@ -334,9 +334,17 @@
 	// ⭐ 2026-11-30 改：只在**睡过（音频帧断档）或离开期间一个字没出**时才问（back-ask.ts 文件头）——
 	// 切窗口看课件时字幕一直在出，不该打扰（boluo 第 1 节就这样在 32 min 被收掉）；
 	// 60 s 只在页面**看得见**时计：弹窗开着又切走 → 暂停，回来重新给满 60 s。
+	// 自动小窗没弹时分清「切标签」还是「切到别的程序」（2026-12-16 任务 D）：Chrome 自动小窗只在**切标签**时调，
+	// 切到别的 App 盖住窗口那条（kAutoPictureInPictureOnWindowOccluded）默认关。切标签 blur 与 hidden 几乎同时；
+	// 切 App 是先 blur、等系统算完遮挡才 hidden（或根本不 hidden）。只记数，不改行为。
+	let blurAt = 0;
+	let hiddenAt = 0;
+	let blurGapMs: number | null = null;
 	function onVisibility() {
 		if (phase !== 'live' || !live || ending) return;
 		if (document.visibilityState === 'hidden') {
+			hiddenAt = Date.now();
+			blurGapMs = blurAt ? hiddenAt - blurAt : null;
 			backJudge.hidden();
 			leaveHint.hidden();
 			pip.hidden();
@@ -347,7 +355,12 @@
 		pip.shown();
 		const hint = leaveHint.shown(pip.cap, pip.duringAway);
 		// 自动小窗没弹：不提示（Owen 12-10），只记一笔（不带正文），看多少人的浏览器其实没调我们
-		if (hint === LEAVE_HINT.auto) live.track('pip_auto_miss', { ua: navigator.userAgent.slice(0, 200) });
+		if (hint === LEAVE_HINT.auto)
+			live.track('pip_auto_miss', {
+				ua: navigator.userAgent.slice(0, 200),
+				away_s: hiddenAt ? Math.round((Date.now() - hiddenAt) / 1000) : null,
+				blur_gap_ms: blurGapMs
+			});
 		else if (hint) leaveNote.show(hint, 15_000);
 		if (backAsk) {
 			armBackAsk();
@@ -574,6 +587,8 @@
 <svelte:document onvisibilitychange={onVisibility} onfullscreenchange={() => (full = !!document.fullscreenElement)} />
 <svelte:window
 	onkeydown={onKey}
+	onblur={() => (blurAt = Date.now())}
+	onfocus={() => (blurAt = 0)}
 	onpointerdown={(e) => {
 		userActive();
 		// 「更多」/「一些事儿」开着时点外面就收起

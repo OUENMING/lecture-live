@@ -47,6 +47,10 @@ const ASK_DEADLINE_MS = 40_000;
 const ASK_CC_MS = 30_000;
 const ASK_OR_MIN_MS = 8_000;
 const ASK_HEDGE_MS = 12_000;
+// 主上游（Owen 拍板前默认 cc）：env AI_ASK_PRIMARY = or | cc。or-1（12-16）OpenRouter 召回 93% / 乱字 0 / p50 2.1 s。
+export function askPrimary(env) {
+  return String(env?.AI_ASK_PRIMARY ?? "").trim().toLowerCase() === "or" ? "or" : "cc";
+}
 export function askHedgeMs(env) {
   const raw = String(env?.AI_ASK_HEDGE_MS ?? "").trim();
   const n = raw === "" ? NaN : Number(raw);
@@ -66,7 +70,7 @@ export const ASK_SYSTEM = `你是课后学习助手。<transcript> 标签里是�
 2. 答全：老师在这节课里对这个问题讲过的解法、步骤、例子都要给出，不要省；只有和问题无关的内容才放进「延伸：」段，最多一段，这段的 text 以「延伸：」开头；没有必要就不写。
 3. 每段一个要点。列出直接支撑这条论断的所有原句，最多 3 条，写进这段的 cites：seq 是句号；quote 是从那一句里逐字照抄的 4–15 个英文词（不改写、不翻译、不跨句）。
 4. 判断讲没讲过：这节课对问到的内容有解释、推导或举例，才算讲过。只出现了这个词、或顺口带过没有展开，就算没讲过：found 设为 false，只给一段，可以说「老师只提到了 X，没展开」或「这节课没讲到」；顺口提到过的，cites 给那一句（最多 1 条），完全没提到就留空，不要编。
-5. 用简体中文回答，简洁，先给结论；公式、数字照原话。
+5. 用简体中文回答，简洁，先给结论；公式、数字照原话。金额和数量保留原文的数字和单位，可以在括号里给中文换算，例如「290 billion（2900 亿）」；拿不准怎么换算就只写原文。
 只输出 JSON：{"found": true, "segments": [{"text": "...", "cites": [{"seq": 123, "quote": "..."}]}]}
 `;
 
@@ -264,14 +268,15 @@ export async function installTag(install) {
 }
 
 /**
- * 上游链（Owen 12-16：**cc → OpenRouter，没有 DeepSeek 直连**）。transport 由调用方给（handler.askTransport /
- * 本机 scripts/ask-local.mjs），这里只管顺序与预算：
- *   ① cc 能用就先 cc（预算 ccMs，且给 OpenRouter 留够 orMinMs）；
- *   ② cc 截断（tag 带 :length）→ 同一家 max_tokens 加倍再试一次（时间还够的话）；
- *   ③ 还不行 → OpenRouter（用最后一次的 max_tokens），预算 = 总截止剩下的全部。
+ * 上游链（Owen 12-16：**只有 cc 和 OpenRouter，没有 DeepSeek 直连**）。transport 由调用方给（handler.askTransport /
+ * 本机 scripts/ask-local.mjs），这里只管顺序与预算。主 = primary（env AI_ASK_PRIMARY，默认 cc），备 = 另一家：
+ *   ① 主能用就先打主（预算 ccMs，且给备留够 orMinMs；测试码点名时没有备，总截止剩下的全给它）；
+ *   ② 主截断（tag 带 :length）→ 同一家 max_tokens 加倍再试一次（时间还够的话）；
+ *   ③ 还不行 → 备（用最后一次的 max_tokens），预算 = 总截止剩下的全部。
+ *   对冲（hedgeMs > 0、两家都能用）：主 hedgeMs 还没出合法答案就并发备，先回合法答案的胜出、另一路取消。
  * 回 {ok, content, usage, up}；up 是各次尝试的 tag 用逗号连起来（如 "cmd:200:length,cmd:200"）。
  */
-export async function askUpstream(t, body, { deadline, ccMs, orMinMs, hedgeMs = 0, valid = () => true }) {
+export async function askUpstream(t, body, { deadline, ccMs, orMinMs, hedgeMs = 0, valid = () => true, primary = "cc" }) {
   const tags = [];
   const left = () => deadline - Date.now();
   const contentOf = (r) => r.json?.choices?.[0]?.message?.content;
@@ -282,70 +287,79 @@ export async function askUpstream(t, body, { deadline, ccMs, orMinMs, hedgeMs = 
     provider: typeof r.json?.provider === "string" ? r.json.provider.slice(0, 60) : "" });
   let diag;   // 最后一次失败那一跳的时间线（传输给了才有）：进错误 data-meta，查线上超时用
   const lose = (hedged, extra = []) => ({ ok: false, up: [...tags, ...extra].join(","), hedged, diag });
-  let orBody = body;   // cc 截断后加倍的 max_tokens 也带给 OpenRouter（同一份回答长度）
-  const ccChain = async (signal) => {
+
+  // 两家对称：主 = 测试码点名的那家，否则 primary（env AI_ASK_PRIMARY，默认 cc）；备 = 另一家。点名时没有备。
+  const forced = t.forcedOr ? "or" : t.forcedCc ? "cc" : "";
+  const first = forced || (primary === "or" ? "or" : "cc");
+  const second = forced ? "" : first === "cc" ? "or" : "cc";
+  const hop = { cc: (b, ms, sig) => t.cc(b, ms, sig), or: (b, ms, sig) => t.or(b, ms, sig) };
+  const ready = { cc: () => t.ccReady(), or: () => t.orReady() };
+  const pre = { cc: "cmd", or: "or" };   // tag 前缀（与传输层一致）
+
+  let secBody = body;   // 主截断后加倍的 max_tokens 也带给备（同一份回答长度）
+  // 主：预算 ccMs（且给备留够 orMinMs；点名时没有备、不留）；截断（:length）→ 同一家 max_tokens 加倍再试一次
+  const firstChain = async (signal) => {
     let b = body;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const ms = Math.max(1000, Math.min(t.headerMs || ccMs, left() - (t.forcedCc ? 0 : orMinMs)));
-      const r = await t.cc(b, ms, signal);
+      // 点名（没有备）：总截止剩下的全给它；有备：最多 ccMs、且给备留够 orMinMs。测试码点名头等待只管 cc
+      const cap = (first === "cc" && t.headerMs) || (second ? ccMs : Infinity);
+      const ms = Math.max(1000, Math.min(cap, left() - (second ? orMinMs : 0)));
+      const r = await hop[first](b, ms, signal);
       if (good(r)) return r;
       tags.push(r.ok ? `${r.tag}:invalid` : r.tag);
-      if (r.diag) diag = { ...r.diag, hop: "cc", budget_ms: ms };
+      if (r.diag) diag = { ...r.diag, hop: first, budget_ms: ms };
       if (signal?.aborted || !/:length$/.test(r.tag) || attempt === 1 || left() < 2000) break;
       b = { ...b, max_tokens: b.max_tokens * 2 };
-      orBody = b;
+      secBody = b;
     }
     return null;
   };
-  const orRun = async (signal) => {
+  // 备：一次，预算 = 总截止剩下的全部
+  const secondRun = async (signal) => {
     const ms = Math.max(1000, left());
-    const r = await t.or(orBody, ms, signal);
+    const r = await hop[second](secBody, ms, signal);
     if (good(r)) return r;
     tags.push(r.ok ? `${r.tag}:invalid` : r.tag);
-    if (r.diag) diag = { ...r.diag, hop: "or", budget_ms: ms };
+    if (r.diag) diag = { ...r.diag, hop: second, budget_ms: ms };
     return null;
   };
 
-  // 测试码点名 openrouter：只打这一家（不碰 cc、不对冲、不退回）
-  if (t.forcedOr) {
-    if (!t.orReady()) return lose(false, ["or:skip"]);
-    const r = await orRun();
-    return r ? win(r, "or", false) : lose(false);
-  }
-  const ccOk = t.ccReady();
-  const orOk = t.orReady();
-  if (!ccOk) tags.push("cmd:cooldown");
-  if (!ccOk || !orOk || t.forcedCc || !(hedgeMs > 0)) {
-    if (ccOk) {
-      const r = await ccChain();
-      if (r) return win(r, "cc", false);
+  const okA = ready[first]();
+  if (!okA) tags.push(forced === "or" ? "or:skip" : `${pre[first]}:cooldown`);
+  const okB = !!second && ready[second]();
+  if (!okA || !okB || !(hedgeMs > 0)) {
+    if (okA) {
+      const r = await firstChain();
+      if (r) return win(r, first, false);
     }
-    if (!orOk) return lose(false, t.forcedCc ? [] : ["or:skip"]);
-    const r = await orRun();
-    return r ? win(r, "or", false) : lose(false);
+    if (!second) return lose(false);
+    if (!okB) return lose(false, [`${pre[second]}:skip`]);
+    const r = await secondRun();
+    return r ? win(r, second, false) : lose(false);
   }
 
-  // 对冲：cc 先跑；hedgeMs 到了还没出结果才发 OpenRouter。cc 在那之前就失败了 = 普通退回（不算对冲）
-  const ccAc = new AbortController();
-  const orAc = new AbortController();
-  const ccP = ccChain(ccAc.signal).then((r) => ({ who: "cc", r }));
+  // 对冲：主先跑；hedgeMs 到了还没出结果才发备。主在那之前就失败了 = 普通退回（不算对冲）
+  const acA = new AbortController();
+  const acB = new AbortController();
+  const pA = firstChain(acA.signal).then((r) => ({ who: first, r }));
   let timer;
   const tick = new Promise((res) => { timer = setTimeout(() => res(null), hedgeMs); });
-  const early = await Promise.race([ccP, tick]);
+  const early = await Promise.race([pA, tick]);
   if (early) {
     clearTimeout(timer);
-    if (early.r) return win(early.r, "cc", false);
-    const r = await orRun();
-    return r ? win(r, "or", false) : lose(false);
+    if (early.r) return win(early.r, first, false);
+    const r = await secondRun();
+    return r ? win(r, second, false) : lose(false);
   }
-  const orP = orRun(orAc.signal).then((r) => ({ who: "or", r }));
-  const a = await Promise.race([ccP, orP]);
+  const pB = secondRun(acB.signal).then((r) => ({ who: second, r }));
+  const a = await Promise.race([pA, pB]);
   if (a.r) {
-    (a.who === "cc" ? orAc : ccAc).abort();
+    (a.who === first ? acB : acA).abort();
     const w = win(a.r, a.who, true);
-    return { ...w, up: `${w.up},${a.who === "cc" ? "or" : "cmd"}:cancel` };
+    const loser = a.who === first ? second : first;
+    return { ...w, up: `${w.up},${pre[loser]}:cancel` };
   }
-  const b = await (a.who === "cc" ? orP : ccP);
+  const b = await (a.who === first ? pB : pA);
   return b.r ? win(b.r, b.who, true) : lose(true);
 }
 
@@ -449,7 +463,8 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
   if (b.warm) {
     ev.call_class = "ask_warm";
     if (warmRecent(`${who.hash}:${b.sid}`, now())) return jres(200, { ok: true, warm: "recent" });
-    if (!deps.warmModel) return jres(200, { ok: true, warm: "off" });
+    // 预热只暖 cc 的前缀缓存：主上游换成 OpenRouter 时不预热（or-1 冷问 p50 2.1 s，OpenRouter 供应商自己也有缓存）
+    if (!deps.warmModel || askPrimary(env) === "or") return jres(200, { ok: true, warm: "off" });
     const wbody = { model: "deepseek-chat", temperature: 0, max_tokens: 1, messages: buildMessages(c.lines, [], ASK_WARM_Q) };
     const job = deps.warmModel(env, wbody, { request, ev, ms: ASK_CC_MS }).then(async (r) => {
       const u = usageOf(r?.usage);
@@ -469,7 +484,7 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
     response_format: { type: "json_object" }, messages: buildMessages(c.lines, b.history, b.q),
   };
   const res = await deps.callModel(env, body, {
-    deadline: t0 + ASK_DEADLINE_MS, ccMs: ASK_CC_MS, orMinMs: ASK_OR_MIN_MS, hedgeMs: askHedgeMs(env),
+    deadline: t0 + ASK_DEADLINE_MS, ccMs: ASK_CC_MS, orMinMs: ASK_OR_MIN_MS, hedgeMs: askHedgeMs(env), primary: askPrimary(env),
     valid: (content) => !!parseAnswer(content), request, ev,
   });
   ev.up = String(res.up || "");

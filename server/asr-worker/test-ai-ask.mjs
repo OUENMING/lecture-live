@@ -711,3 +711,46 @@ test("⑰ OpenRouter 实际供应商与思考 token 进 data-meta（provider / r
     assert.equal(c.meta.provider, "");
   } finally { up.restore(); }
 });
+
+test("⑱ AI_ASK_PRIMARY=or：先打 OpenRouter、cc 当备；OpenRouter 慢 → 到点并发 cc；OpenRouter 截断 → 在 OpenRouter 上加倍重试、cc 也拿加倍；预热关；api.deepseek.com 0 次", async () => {
+  const h = harness({ env: { AI_ASK_PRIMARY: "or", AI_ASK_HEDGE_MS: "40" } });
+  const code = await h.addCode();
+  const sid = await endedSession(h, code);
+  const ok = (text) => chatJson({ found: true, segments: [{ text, cites: [] }] });
+
+  // 两家都快：只打 OpenRouter
+  let up = fakeUpstreams((u) => ok(u === OR ? "or" : "cc"));
+  try {
+    const r = await h.ask(code, sid);
+    assert.deepEqual(up.calls.map((c) => c.url), [OR]);
+    assert.equal(r.meta.winner, "or");
+    assert.equal(r.meta.hedged, false);
+  } finally { up.restore(); }
+
+  // OpenRouter 慢：到点并发 cc，cc 胜出、OpenRouter 取消
+  up = fakeUpstreams((u) => (u === OR ? { ...ok("or"), delay: 400 } : ok("cc")));
+  try {
+    const r = await h.ask(code, sid);
+    assert.deepEqual(up.calls.map((c) => c.url), [OR, CC]);
+    assert.equal(r.meta.winner, "cc");
+    assert.equal(r.meta.hedged, true);
+    assert.match(r.meta.upstream, /or:cancel$/);
+  } finally { up.restore(); }
+
+  // OpenRouter 两次截断：OpenRouter 2000 → 4000，再退 cc（带 4000）
+  up = fakeUpstreams((u) => (u === OR ? truncated() : ok("cc")));
+  try {
+    const r = await h.ask(code, sid);
+    assert.deepEqual(up.calls.map((c) => [c.url, c.body.max_tokens]), [[OR, 2000], [OR, 4000], [CC, 4000]]);
+    assert.equal(r.meta.winner, "cc");
+    assert.equal(up.calls.filter((c) => c.url.includes("api.deepseek.com")).length, 0);
+  } finally { up.restore(); }
+
+  // 预热：主是 OpenRouter 时不预热
+  up = fakeUpstreams(() => ok("x"));
+  try {
+    const res = await h.send(h.web("/v1/ai/ask", { code, body: { v: 1, scope: { kind: "session", session_id: sid }, warm: true } }));
+    assert.equal((await res.json()).warm, "off");
+    assert.equal(up.calls.length, 0);
+  } finally { up.restore(); }
+});

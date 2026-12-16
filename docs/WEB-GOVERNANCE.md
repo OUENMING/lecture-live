@@ -50,6 +50,12 @@
 - **D6 桌面 PyObjC 只删不重构**（12-12，Owen 同意：前提是不影响网页端 —— 成立，网页端接 Tauri 只需在 `env.ts` 旁加一层平台判定，不跟着旧桌面改）：桌面壳要换 Tauri + 同一份 Svelte（`RESEARCH-desktop-shell-20261211.md`），`entry_panel.py` 这类 AppKit 界面代码不做结构重构（没有可复用的去处，也没法快照对照）；只做删功能（如 D4）和修 bug。链路逻辑（翻译 / 断句 / 笔记）走 `core-py` 共用，那部分按网页的同一套规矩治理。
 - **D7 重构代码由 Claude 会话写**（Owen 12-13；12-15 补）：这一阶段不派 pi。总筹只排顺序、写任务单、验收合并、上线（每次先问 Owen）；实现由 Owen 安排的会话按「多会话接活」做。
 - **D8 客户端终局：Svelte + TS 一份 + 薄 Rust**（Owen 12-15 认可）：界面、链路、AI 引擎所有端共用一份 TS；Tauri 的 Rust 只做原生能力（系统声、悬浮窗盖全屏、权限、快捷键、截屏，以后本机模型）。服务端（Worker JS、runner Python）不在这次重构里。共用核心 `core-py` 在 Python 桌面退役后改 TS（不改 Rust），改时拿 Python 输出逐字对照。分水岭：Tauri spike 实测 webview 里链路被遮挡会不会降速掉字；会 → 只把那段挪进 Rust。
+  - **分水岭结果（12-16，spike 报告 `~/classlive-tauri-spike/REPORT.md`，原始数字 `logs/r3/stats.txt`）：薄壳够用，链路不挪 Rust。**
+    48 kHz/16 bit「音源 → AudioWorklet → WS」10 分钟：默认 webview 在被挡 / 最小化 / 切桌面实收 / 期望 = 1.000，最长间隔 ≤ 0.19 s，0 断线。
+    三条硬约束写进以后的桌面壳：① 分块与发送**由 AudioWorklet 驱动**，不靠定时器（无音频时隐藏页定时器对齐 1 s、默认策略约 8 分钟后整页停摆约 120 s）；
+    ② 悬浮条用 **NSPanel**（tauri-nspanel，约 13 行 Rust；Safari / Edge 全屏盖得住、不抢焦点、点击穿透）；
+    ③ 对方**先全屏、悬浮条后建**时盖不住 → activeSpaceDidChange 补救（约 16 行，已编译待测）。
+    `backgroundThrottling: disabled` **不要开**：有音频时它反而丢帧（被挡 0.960 / 最小化 0.884 / 切桌面 0.922，原因未明、单次数据）；WebKit 私有接口不需要。Zoom 未测。
 - **D4 ICS 课表不再要**（Owen 12-12）：后面改成研究「用学校邮箱登录拿课表」。网页端本来就没有课表导入；`.ics` 只用在「一些事儿 → 加进日历」，与课表无关，保留。
 
 ## 任务池（价值高的在前）

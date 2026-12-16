@@ -41,7 +41,8 @@ from dataclasses import dataclass, field, asdict
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA = pathlib.Path(os.path.expanduser("~/.classlive/eval/ai_hub_20261216"))
 TOL = 2                       # 引文离 golden 句号多少句以内算同一处
-TYPES = ("definition", "example", "derivation", "compare", "admin", "not_covered")
+TYPES = ("definition", "example", "derivation", "compare", "admin", "not_covered",
+         "paraphrase", "scattered", "cross_session")          # 后三类是 v2-hard
 
 
 # ---------------------------------------------------------------- 逐句
@@ -79,8 +80,11 @@ def cmd_prep(args) -> int:
 
 
 # ---------------------------------------------------------------- golden
+GOLDEN = "golden-v1.json"     # 冻结版（sha256 见 README）；v2-hard 用 --golden golden-v2-hard.json
+
+
 def load_golden(data: pathlib.Path) -> list[dict]:
-    return json.loads((data / "golden.json").read_text(encoding="utf-8"))
+    return json.loads((data / GOLDEN).read_text(encoding="utf-8"))
 
 
 def cmd_check(args) -> int:
@@ -101,8 +105,10 @@ def cmd_check(args) -> int:
             print(f"{g['id']}: 没讲过的题不该有 golden 句号"); bad += 1
         if g["type"] != "not_covered" and not g.get("points"):
             print(f"{g['id']}: 能答的题缺要点"); bad += 1
-        if len(g.get("cites", [])) > 3:
-            print(f"{g['id']}: golden 句号超过 3 个"); bad += 1
+        if len(g.get("cites", [])) > (6 if g["type"] == "scattered" else 3):
+            print(f"{g['id']}: golden 句号太多"); bad += 1
+        if g["type"] == "scattered" and len(g.get("cites", [])) < 3:
+            print(f"{g['id']}: 分散题至少 3 处"); bad += 1
     from collections import Counter
     print(f"{len(gold)} 条 · " + " · ".join(f"{k} {v}" for k, v in Counter(g['type'] for g in gold).items())
           + f" · 课 {len({s.split('_')[-1] for g in gold for s in g['scope']})} 门 / 节 "
@@ -333,7 +339,17 @@ def score_one(g: dict, a: dict, data: pathlib.Path) -> dict:
             "cov": c, "tier": tier(c) if answerable else "—", "offtopic": bool(offtopic)}
 
 
-def report(rows: list[dict], scored: list[dict], name: str) -> str:
+def apply_review(scored: list[dict], review: dict) -> int:
+    """复核：`runs/<跑次>.review.json` = {"<题 id>": [[sid, lo, hi, "ok"|"wrong", "理由"], …]}。
+    golden 冻结后不再往里补句子；人工判「其实对」的引文只记在这份复核文件里。回复核前的错指条数。"""
+    raw = sum(len(s["wrong"]) for s in scored)
+    for s in scored:
+        okset = {(r[0], r[1], r[2]) for r in review.get(s["id"], []) if r[3] == "ok"}
+        s["wrong"] = [w for w in s["wrong"] if (w[0], w[1], w[2]) not in okset]
+    return raw
+
+
+def report(rows: list[dict], scored: list[dict], name: str, raw_wrong: int | None = None) -> str:
     ok = [s for s, r in zip(scored, rows) if not r.get("error")]
     okrows = [r for r in rows if not r.get("error")]
     n_err = len(rows) - len(okrows)
@@ -357,7 +373,9 @@ def report(rows: list[dict], scored: list[dict], name: str) -> str:
     pct = lambda a, b: f"{a}/{b}（{100 * a / b:.0f}%）" if b else "—"
     lines = [f"## {name}（{len(okrows)} 题计分，{n_err} 题不计：上游不对 / 出错）", "",
              "| 判据 | 结果 |", "|---|---|",
-             f"| **引文错指（硬判据，要 0）** | **{wrong}** / {ncite} 条引文 |",
+             (f"| **引文错指（硬判据，要 0）** | 初判 {raw_wrong} · **复核后 {wrong}** / {ncite} 条引文 |"
+              if raw_wrong is not None else
+              f"| **引文错指（硬判据，要 0）** | **{wrong}** / {ncite} 条引文（未复核） |"),
              f"| 引文召回（±{TOL} 句） | {pct(hit, gold_n)} |",
              f"| 「没讲过」答对 | {pct(sum(nc), len(nc))} |",
              f"| 能答的题误答「没讲过」 | {pct(sum(fnc), len(fnc))} |",
@@ -410,7 +428,9 @@ def cmd_score(args) -> int:
         p = pathlib.Path(p)
         rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
         scored = [score_one(gold[r["id"]], r, args.data) for r in rows]
-        print(report(rows, scored, p.stem))
+        rv = p.with_suffix(".review.json")
+        raw = apply_review(scored, json.loads(rv.read_text(encoding="utf-8"))) if rv.exists() else None
+        print(report(rows, scored, p.stem, raw))
     return 0
 
 
@@ -443,8 +463,10 @@ def cmd_run(args) -> int:
 
 
 def main() -> int:
+    global GOLDEN
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=pathlib.Path, default=DATA)
+    ap.add_argument("--golden", default=GOLDEN, help="golden 文件名（在 --data 下）")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prep"); p.add_argument("md", nargs="+"); p.set_defaults(fn=cmd_prep)
     p = sub.add_parser("check"); p.set_defaults(fn=cmd_check)
@@ -456,6 +478,7 @@ def main() -> int:
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("score"); p.add_argument("runs", nargs="+"); p.set_defaults(fn=cmd_score)
     args = ap.parse_args()
+    GOLDEN = args.golden
     return args.fn(args)
 
 

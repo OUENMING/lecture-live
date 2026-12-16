@@ -1025,6 +1025,17 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
       fast = `openrouter:${e?.name === "AbortError" ? "timeout" : "err"}`;
     }
   }
+  // ⭐ 2026-12-16（Owen 定：AI 中心测试期间 DeepSeek 官方 0 次）：测试码点名非 deepseek 的上游 → 失败就是失败，
+  //    不退 DeepSeek 直连；按失败那一家的状态回（超时 504 / 坏内容·length 502 / 4xx·5xx 原样），x-classlive-up 带 tag。
+  //    点名的那家此刻不可用（冷却 / 没 key）→ chatUpstream 给的是 deepseek → 同样不打，回 503。
+  if (!up && forced && override !== "deepseek" && !body.stream) {   // 流式本来就不走 cc / opencode（第一道闸），照旧
+    const tag = chain.at(-1) || `${override}:unavailable`;
+    const m = /^[a-z]+:(\d{3})$/.exec(tag);
+    const status = m ? Number(m[1]) : /timeout$/.test(tag) ? 504 : /unavailable$/.test(tag) ? 503 : 502;
+    ev.up = chain.length ? chain.join(">") : tag;
+    return new Response(JSON.stringify({ error: { message: `forced upstream failed: ${tag}`, type: "forced_upstream_failed" } }),
+      { status, headers: { "content-type": "application/json", "x-classlive-up": String(ev.up).slice(0, 120) } });
+  }
   if (!up && noDirect) {
     ev.up = chain.join(">");   // cmd:402>openrouter:502 —— 不退直连（Owen 12-16）
     const headers = { "content-type": "application/json" };

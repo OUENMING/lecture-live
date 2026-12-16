@@ -522,15 +522,17 @@ test("11b 普通用户带同一个头 -> 不认，照表走（chapter 默认 dee
   } finally { h.restore(); }
 });
 
-test("11c test1 指定 cc 但没配 cc key / 指定未知值 -> 回 deepseek（闸照过）", async () => {
+test("11c test1 指定 cc 但没配 cc key -> 503、不打直连（12-16）；指定未知值 -> 不算点名，照旧 deepseek", async () => {
   const h = harness({ env: { OPENCODE_GO_KEY: "oc-key" } });
   try {
-    await h.call(BODY(), { cls: "chapter", code: TEST1, route: "cc" });
+    const r = await h.call(BODY(), { cls: "chapter", code: TEST1, route: "cc" });
+    assert.equal(r.status, 503);
+    await r.text();
     await h.call(BODY(), { cls: "chapter", code: TEST1, route: "openai" });
     await h.settle();
     assert.equal(h.calls.cc.length, 0);
     assert.equal(h.calls.oc.length, 0);
-    assert.equal(h.calls.deepseek.length, 2);
+    assert.equal(h.calls.deepseek.length, 1, "只有未知值那次");
   } finally { h.restore(); }
 });
 
@@ -744,6 +746,30 @@ test("12f3 cc 冷却中 → 直接打 OpenRouter（不先试 cc、不打直连�
     assert.equal(h.calls.or.length, 2);
     assert.equal(h.calls.deepseek.length, 0);
     assert.equal(h.calls.ae[1].blobs[3], "openrouter:200");
+  } finally { h.restore(); }
+});
+
+test("12h 测试码点名 cc、cc 回 length → 502 原样失败，响应里没有 deepseek，api.deepseek.com 0 次（12-16 Owen：测试期 DeepSeek 官方 0 次）", async () => {
+  const h = harness({
+    cc: () => J(200, { choices: [{ message: { content: "{\"a\":" }, finish_reason: "length" }] }),
+    env: { CMD_CHAT_KEY: "c", OPENROUTER_KEY: "r" },
+  });
+  try {
+    const r = await h.call(BODY({ max_tokens: 900 }), { cls: "atom", code: TEST1, route: "cc" });
+    assert.equal(r.status, 502);
+    assert.equal(r.headers.get("x-classlive-up"), "cmd:200:length");
+    assert.doesNotMatch(await r.text(), /deepseek/);
+    await h.settle();
+    assert.equal(h.calls.deepseek.length, 0);
+    assert.equal(h.calls.or.length, 0, "点名就是只测那一家，也不换 OpenRouter");
+    // 超时 → 504；4xx 原样；点名 deepseek 照常
+    const h2 = harness({ cc: () => J(429, {}), env: { CMD_CHAT_KEY: "c" } });
+    try {
+      assert.equal((await h2.call(BODY(), { cls: "atom", code: TEST1, route: "cc" })).status, 429);
+      assert.equal((await h2.call(BODY(), { cls: "atom", code: TEST1, route: "deepseek" })).status, 200);
+      await h2.settle();
+      assert.equal(h2.calls.deepseek.length, 1, "只有点名 deepseek 那次");
+    } finally { h2.restore(); }
   } finally { h.restore(); }
 });
 

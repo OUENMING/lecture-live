@@ -1,6 +1,17 @@
 # 架构治理（进度 · 决策 · 任务池）
 
-第一阶段（`web-split-20261211`）12-12 真课验收后进 main，电平条 / 暂停 / 字幕焦点三分支随后接上，CI 12-13 合入；main 已推到 origin；12-14 网页上线 a4c3bf2（Worker 仍是 12-13 版）。现查进度：`git log --oneline origin/main..main`。
+现查进度：`git log --oneline origin/main..main`；各会话分支：`git worktree list` + `git cherry main <分支>`。
+
+## 时间线（总筹维护，每次合并 / 上线后改这里）
+| 阶段 | 状态 | 在哪 |
+|---|---|---|
+| 第一阶段结构治理 + 电平条 / 暂停 / 字幕焦点 | ✅ 12-12 进 main，已上线（焦点默认不开 `?cap=focus`） | main |
+| 课后 AI 中心 v0 问答 | ✅ 12-16 上线：网页「问」、ask 走 1214·Together spot | `PLAN-ai-hub-v0-slice-20261216.md` |
+| **P2 生成**（笔记点了才生成 → 复习卡 / 提问卡） | 🔄 写规格（约 2–3 天） | `~/lecture-live-hub` · `ai-hub-p2-spec-20261216` |
+| P3 组件 sd + plot + no_fit | ⏸ 规格草案已有，等 P2 后（约 3–5 天） | `~/lecture-live-comp` · `ai-hub-components-20261216` |
+| 第二刀：跨课问答 + 首页 AI 界面 + 上课陪伴小球（实时总结从球出） | ⏸ P3 之后（Owen 12-16 定按原顺序） | `PLAN-ai-hub-20261213.md` 终局入口 |
+| 桌面换 Tauri 薄壳 | ⏸ spike 已定论，排在 AI 中心之后 | D8 |
+评测只在 `~/lecture-live-aieval`（`ai-hub-eval-20261216`），不进 main 的产品代码。
 目标：同一语义只留一份实现、业务键只有一个出口、规矩能被测试钉住。每批一个提交，提交说明写判据。
 
 ## 判据（每批都跑）
@@ -112,6 +123,12 @@
 截图自查：375 / 1280 宽，亮色字幕，Tab 焦点
 行为变化（用户能看到的）；要 Owen 拍板的问题
 ```
+
+**方向闸（规格和代码都要过，总筹逐条看）**
+1. 落点符合 D8：客户端逻辑写 TS（AI 引擎只在 `web/src/lib/ai/`），服务端只在 Worker `/v1/ai/*` 或 runner；AI 不往 `core-py` 加东西，桌面 Python 只删不加。
+2. 不重复：先 grep 现有出口（上面「接口」节 + `lib/ai/`），同一语义只留一份；新出口加 canon-contract 规则。
+3. 跟社区现行做法：关键做法（流式 parts、路由 / 回退、缓存、提示词结构）附官方文档或一手来源链接 + 查阅日期；偏离要写理由和实测对比。总筹回源抽查 1–2 条。
+4. 新代码不留「以后用」的层；捷径按 `shortcut:` 写上限。
 
 **总筹验收**：rebase 到最新 main 干净 → 对照本节逐条看 diff → 自己重跑全部判据 → grep 有没有新的重复实现 → 风险区（`Stream` 的 reflow / FLIP、`LiveSession` 暂停续上、`live/sync`）逐行读。过了才合；要拍板的先停下问 Owen。
 

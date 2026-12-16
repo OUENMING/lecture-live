@@ -192,6 +192,9 @@ function locate(lines, idx, cite) {
 // 规则（离线量过 5 轮 191 个回答：命中 11 / 误伤 1 / 漏 1）：3 个字母以上、不是全大写缩写、整节转录里没有的英文词。
 // 命中的段落标「未核实」（verified:false），不删内容。查不出：中文乱字（「此时收敛时」）、数字碎片（「386」）。
 const GARBLE_WORD = /[A-Za-z]{3,}/g;
+// 括注放过（or-live-1 c9）：「价格歧视（price discrimination）」—— 紧跟在中文字后面的括号里只有英文术语，是给中文配的原文，
+// 转录里不一定有这个词（老师没说过 / found:false 的回答），不算乱字。只认「汉字 + 括号 + 纯英文词组」；括号前不是汉字、括号里混了别的都照查。
+const GLOSS_PAREN = /([\u4e00-\u9fff])\s*[（(]\s*[A-Za-z][A-Za-z\s'’.\-/&]*[)）]/g;
 export function transcriptWords(lines) {
   const set = new Set();
   for (const l of lines) for (const w of String(l.en || "").toLowerCase().match(/[a-z]+/g) || []) set.add(w);
@@ -199,7 +202,7 @@ export function transcriptWords(lines) {
 }
 export function garbleWords(text, words) {
   const out = [];
-  for (const w of String(text || "").match(GARBLE_WORD) || []) {
+  for (const w of String(text || "").replace(GLOSS_PAREN, "$1").match(GARBLE_WORD) || []) {
     if (w === w.toUpperCase()) continue;          // CPI / PPP / CBDC 这类缩写
     if (!words.has(w.toLowerCase())) out.push(w);
   }

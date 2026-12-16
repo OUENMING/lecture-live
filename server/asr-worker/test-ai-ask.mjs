@@ -654,6 +654,11 @@ test("⑮ 乱字检查：3 个字母以上、非全大写、转录里没有的�
   const words = transcriptWords(lines);
   assert.deepEqual(garbleWords("需求大增 spec 增加，压低zia降低长期利率", words), ["spec", "zia"]);
   assert.deepEqual(garbleWords("CPI 与 PPP；domiciled PLCs 的净出口；250 ÷ 0.85 ≈ 290；dD/dP", words), []);
+  // 括注放过（or-live-1 c9）：汉字后面括号里的纯英文术语；括号前不是汉字 / 括号外的碎片照查
+  assert.deepEqual(garbleWords("这节课没讲到价格歧视（price discrimination）。", words), []);
+  assert.deepEqual(garbleWords("边际成本 (marginal cost) 与需求弹性（price-elasticity of demand）", words), []);
+  assert.deepEqual(garbleWords("需求大增 spec（price discrimination）增加，压低zia降低长期利率", words), ["spec", "discrimination", "zia"]);   // price 在转录里
+  assert.deepEqual(garbleWords("价格歧视（price discrimination）后面又串了zia", words), ["zia"]);
   const m = markGarble([{ text: "正常一段", verified: true, refs: [] }, { text: "欧洲hund欧洲央行", verified: true, refs: [] }], lines);
   assert.equal(m.hits, 1);
   assert.deepEqual(m.segments.map((x) => x.verified), [true, false]);

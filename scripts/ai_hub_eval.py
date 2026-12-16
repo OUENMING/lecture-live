@@ -474,6 +474,7 @@ def cmd_score(args) -> int:
     for p in args.runs:
         p = pathlib.Path(p)
         rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+        rows = list({r["id"]: r for r in rows}.values())            # 同一题出错后重问：以最后一条为准
         scored = [score_one(gold[r["id"]], r, args.data) for r in rows]
         rv = p.with_suffix(".review.json")
         raw = apply_review(scored, json.loads(rv.read_text(encoding="utf-8"))) if rv.exists() else None

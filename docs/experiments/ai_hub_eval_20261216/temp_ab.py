@@ -42,6 +42,7 @@ def ask(key: str, url: str, msgs: list, arm: dict, sid: str, lines: list) -> m.A
     import httpx
     import llm_client
     headers = {**llm_client.headers(key, "ask"), "X-ClassLive-Route": "cc", "X-ClassLive-Effort": "off",
+               "X-ClassLive-Header-Ms": "60000",               # 默认头超时 10 s，冷题（整节 12k 首次）会被判 cmd:timeout
                "content-type": "application/json"}
     body = {"model": "deepseek-chat", "max_tokens": 2000, "reasoning_effort": "off",
             "response_format": {"type": "json_object"}, "messages": msgs, **arm}
@@ -109,8 +110,9 @@ def main() -> int:
     gold = {g["id"]: g for g in m.load_golden(m.DATA)}
     ids = [i for i in gold if i in msgs and (not a.only or i in a.only.split(","))]
     outs = {arm: m.DATA / "runs" / f"t{arm}-{a.run}.jsonl" for arm in a.arms}
-    done = {arm: {json.loads(x)["id"] for x in p.read_text(encoding="utf-8").splitlines() if x.strip()}
-            if p.exists() else set() for arm, p in outs.items()}
+    done = {arm: {json.loads(x)["id"] for x in p.read_text(encoding="utf-8").splitlines()
+                  if x.strip() and not json.loads(x).get("error")}
+            if p.exists() else set() for arm, p in outs.items()}   # 出错的那题续跑时重问（score 以最后一条为准）
     for n, i in enumerate(ids):
         sid = gold[i]["scope"][0]
         lines = m.load_lines(m.DATA, sid)

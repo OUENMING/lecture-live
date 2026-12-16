@@ -806,3 +806,81 @@ test("⑲ 主为 or：cc（对冲备用）那份带乱字不许胜出 → 继续
     noDs(up);
   } finally { up.restore(); }
 });
+
+test("⑳ 换 1214（Owen 12-16）：OpenRouter 请求体的 model / models 回退 / order / ignore 全按 vars；改 vars 就改请求体；不设 = 老行为；实际模型进 data-meta 与 AE、按它选价档；api.deepseek.com 0 次", async () => {
+  // 线上那份 vars 原样读 wrangler.toml（改 vars 不改代码就能回滚，测的就是这份）
+  const toml = readFileSync(new URL("./wrangler.toml", import.meta.url), "utf8");
+  const vars = Object.fromEntries([...toml.matchAll(/^(AI_ASK_OR_[A-Z_]+)\s*=\s*"([^"]*)"/gm)].map((m) => [m[1], m[2]]));
+  assert.equal(vars.AI_ASK_OR_MODEL, "deepseek/deepseek-v4.1-flash-1214");
+  const points = [];
+  const usage = { prompt_tokens: 100000, completion_tokens: 10000, prompt_cache_hit_tokens: 0 };
+  const reply = (model) => ({ ...chatJson({ found: true, segments: [{ text: "弹性衡量反应。", cites: [] }] }, usage) });
+  const withModel = (model) => (u, body) => { const r = reply(); r.json = { ...r.json, model, provider: "Together" }; return r; };
+  const noDs = (up) => assert.equal(up.calls.filter((c) => c.url.includes("api.deepseek.com")).length, 0, "api.deepseek.com 0 次");
+
+  const h = harness({ env: { AI_ASK_PRIMARY: "or", AE: { writeDataPoint: (d) => points.push(d) }, ...vars } });
+  const code = await h.addCode();
+  const sid = await endedSession(h, code);
+  let up = fakeUpstreams(withModel("deepseek/deepseek-v4.1-flash-1214"));
+  try {
+    const r = await h.ask(code, sid);
+    const or = up.calls.find((c) => c.url === OR).body;
+    assert.deepEqual(or.models, ["deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash"], "主 1214、回退现行");
+    assert.equal(or.model, undefined, "用 models 就不再带 model（文档写法）");
+    assert.deepEqual(or.provider, {
+      order: ["together/spot", "together", "modelrun/fp4", "inference-net/fp8", "crusoe/fp8"],   // 主顺序在前、回退顺序接上、去重
+      allow_fallbacks: true, ignore: ["deepseek"],
+    });
+    assert.equal(r.meta.model, "deepseek/deepseek-v4.1-flash-1214");
+    assert.equal(r.meta.provider, "Together");
+    assert.equal(r.meta.fen, 24, "1214 价档 170/4/650：100k 入 + 10k 出 = 23.5 → 24");
+    const p = points.filter((x) => x.blobs[0] === "/v1/ai/ask").at(-1);
+    assert.equal(p.blobs[2], "deepseek/deepseek-v4.1-flash-1214", "AE blob3 = 实际模型");
+    noDs(up);
+  } finally { up.restore(); }
+
+  // OpenRouter 换成了回退模型：meta / AE 记回退那个，按老价档（210/6/810）扣
+  up = fakeUpstreams(withModel("deepseek/deepseek-v4.1-flash"));
+  try {
+    const r = await h.ask(code, sid, "什么是需求？");
+    assert.equal(r.meta.model, "deepseek/deepseek-v4.1-flash");
+    assert.equal(r.meta.fen, 30, "回退模型按老价档：21 + 8.1 = 29.1 → 30");
+    assert.equal(points.filter((x) => x.blobs[0] === "/v1/ai/ask").at(-1).blobs[2], "deepseek/deepseek-v4.1-flash");
+    noDs(up);
+  } finally { up.restore(); }
+
+  // 改 vars → 请求体跟着变（不改代码）
+  const h2 = harness({ env: { AI_ASK_PRIMARY: "or", AI_ASK_OR_MODEL: "x/m-a", AI_ASK_OR_ORDER: "p1, p2",
+    AI_ASK_OR_FALLBACK_MODEL: "x/m-b", AI_ASK_OR_FALLBACK_ORDER: "p2,p3", AI_ASK_OR_IGNORE: "deepseek,alibaba" } });
+  const code2 = await h2.addCode();
+  const sid2 = await endedSession(h2, code2);
+  up = fakeUpstreams(withModel("x/m-a"));
+  try {
+    await h2.ask(code2, sid2);
+    const or = up.calls.find((c) => c.url === OR).body;
+    assert.deepEqual(or.models, ["x/m-a", "x/m-b"]);
+    assert.deepEqual(or.provider, { order: ["p1", "p2", "p3"], allow_fallbacks: true, ignore: ["deepseek", "alibaba"] });
+    noDs(up);
+  } finally { up.restore(); }
+
+  // 不设 AI_ASK_OR_MODEL = 回滚：老请求体（现行模型 + FAST_LLM_ORDER、没有 models / ignore）
+  const h3 = harness({ env: { AI_ASK_PRIMARY: "or" } });
+  const code3 = await h3.addCode();
+  const sid3 = await endedSession(h3, code3);
+  up = fakeUpstreams(withModel("deepseek/deepseek-v4.1-flash"));
+  try {
+    await h3.ask(code3, sid3);
+    const or = up.calls.find((c) => c.url === OR).body;
+    assert.equal(or.model, "deepseek/deepseek-v4.1-flash");
+    assert.equal(or.models, undefined);
+    assert.deepEqual(or.provider, { order: ["inference-net/fp8", "crusoe/fp8", "together"], allow_fallbacks: true });
+    noDs(up);
+  } finally { up.restore(); }
+
+  // 价档单测：名字对不上 / 价档写坏 → 按老价档（不少扣）
+  const u = { tokens_in: 100000, tokens_out: 10000, cache_hit: 0 };
+  assert.equal(priceFen(vars, u, "deepseek/deepseek-v4.1-flash-1214"), 24);
+  assert.equal(priceFen(vars, u, "deepseek/deepseek-v4.1-flash-1214-preview"), 30);
+  assert.equal(priceFen(vars, u, ""), 30);
+  assert.equal(priceFen({ ...vars, AI_ASK_OR_MODEL_FEN: "170/4" }, u, "deepseek/deepseek-v4.1-flash-1214"), 30);
+});

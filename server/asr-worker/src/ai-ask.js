@@ -247,13 +247,25 @@ export function verifyCites(segments, lines, sid) {
   return { segments: out, stats };
 }
 
-/** 这一问扣几分（向上取整：宁可多扣一分也不白送）。cached 是 tokens_in 里命中缓存的那部分。 */
-export function priceFen(env, { tokens_in = 0, tokens_out = 0, cache_hit = 0 }) {
+//: 1214（2026-12-16 Owen 批）单独一档：OpenRouter 回包的 model 正好是 AI_ASK_OR_MODEL 时按 AI_ASK_OR_MODEL_FEN（"入/缓存/出"）算，
+//  其余（OpenRouter 换成了回退模型 / cc / 回包没写 model / 名字对不上）一律按上面那档 —— 对不上就按贵的扣，不少扣。
+//  2026-12-16 20:57Z 现查 https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1214/endpoints（$/百万 token）：
+//    together/spot 0.06 / 0.0012 / 0.24 · together 0.24 / 0.0048 / 0.96 · modelrun/fp4 0.035 / 0.001 / 0.22
+//  取 AI_ASK_OR_ORDER 三家里最贵的一档 × 6.7 = 160.8 / 3.2 / 643.2 → 往上取整 170 / 4 / 650（写在 wrangler vars）。
+function modelFen(env, model) {
+  const want = String(env?.AI_ASK_OR_MODEL || "").trim().toLowerCase();
+  if (!want || String(model || "").trim().toLowerCase() !== want) return null;
+  const f = String(env?.AI_ASK_OR_MODEL_FEN || "").split("/").map((x) => Number(x));
+  return f.length === 3 && f.every((x) => Number.isFinite(x) && x >= 0) ? f : null;
+}
+
+/** 这一问扣几分（向上取整：宁可多扣一分也不白送）。cached 是 tokens_in 里命中缓存的那部分。model = 上游实际用的模型（选价档）。 */
+export function priceFen(env, { tokens_in = 0, tokens_out = 0, cache_hit = 0 }, model = "") {
   const p = (k, d) => { const v = Number(env?.[k]); return Number.isFinite(v) && v >= 0 ? v : d; };
+  const [pin, pcache, pout] = modelFen(env, model) || [p("AI_ASK_FEN_PER_MTOK_IN", FEN_PER_MTOK_IN),
+    p("AI_ASK_FEN_PER_MTOK_CACHED", FEN_PER_MTOK_CACHED), p("AI_ASK_FEN_PER_MTOK_OUT", FEN_PER_MTOK_OUT)];
   const hit = Math.min(cache_hit, tokens_in);
-  const fen = ((tokens_in - hit) * p("AI_ASK_FEN_PER_MTOK_IN", FEN_PER_MTOK_IN)
-    + hit * p("AI_ASK_FEN_PER_MTOK_CACHED", FEN_PER_MTOK_CACHED)
-    + tokens_out * p("AI_ASK_FEN_PER_MTOK_OUT", FEN_PER_MTOK_OUT)) / 1e6;
+  const fen = ((tokens_in - hit) * pin + hit * pcache + tokens_out * pout) / 1e6;
   return Math.ceil(fen);
 }
 
@@ -294,7 +306,9 @@ export async function askUpstream(t, body, { deadline, ccMs, orMinMs, hedgeMs = 
   let spare = null;
   // provider：OpenRouter 回包里实际接单的供应商（cc 没有这个字段）—— 进 AE blob12 / data-meta，查「谁在思考 / 谁慢」用
   const win = (r, who, hedged) => ({ ok: true, content: contentOf(r), usage: r.json?.usage, up: [...tags, r.tag].join(","), winner: who, hedged,
-    provider: typeof r.json?.provider === "string" ? r.json.provider.slice(0, 60) : "" });
+    provider: typeof r.json?.provider === "string" ? r.json.provider.slice(0, 60) : "",
+    // model：上游回包里实际用的模型（OpenRouter 换了回退模型时就是回退那个；文档：按它计价）→ data-meta / AE blob3 / 计价
+    model: typeof r.json?.model === "string" ? r.json.model.slice(0, 80) : "" });
   let diag;   // 最后一次失败那一跳的时间线（传输给了才有）：进错误 data-meta，查线上超时用
   const lose = (hedged, extra = []) => (spare
     ? { ...win(spare.r, spare.who, hedged), up: [...tags, ...extra].join(","), spare: true }
@@ -535,8 +549,8 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
   const gb = markGarble(v.segments, c.lines);
   v.segments = gb.segments;
   const u = usageOf(res.usage);
-  Object.assign(ev, { tokens_in: u.tokens_in, tokens_out: u.tokens_out, cache_hit: u.cache_hit, reasoning_tok: u.reasoning, or_prov: res.provider || "" });
-  const fen = priceFen(env, u);
+  Object.assign(ev, { tokens_in: u.tokens_in, tokens_out: u.tokens_out, cache_hit: u.cache_hit, reasoning_tok: u.reasoning, or_prov: res.provider || "", model: res.model || "" });
+  const fen = priceFen(env, u, res.winner === "or" ? res.model : "");
   // ⑤ 记账（不等它：记账失败不该让已经答出来的回答丢掉；失败只记日志）
   const bill = deps.passes(env, "/ai/usage", { code: who.code, product: "ask", fen, asks: 1, ...u })
     .then((r) => r.body?.cancel?.()).catch((e) => console.log(JSON.stringify({ ask: "usage_failed", msg: String(e).slice(0, 120) })))
@@ -550,7 +564,7 @@ export async function askRoute(request, env, ctx, ev, who, deps) {
   }
   events.push({
     type: "data-meta", found: ans.found, cites_total: v.stats.total, cites_dropped: v.stats.dropped,
-    cites_moved: v.stats.moved, garble_hits: gb.hits, upstream: ev.up, hedged: !!res.hedged, winner: res.winner || "", provider: res.provider || "", reasoning_tok: u.reasoning,
+    cites_moved: v.stats.moved, garble_hits: gb.hits, upstream: ev.up, hedged: !!res.hedged, winner: res.winner || "", provider: res.provider || "", model: res.model || "", reasoning_tok: u.reasoning,
     ...(res.spare ? { kept_garbled: true } : {}),
     tokens_in: u.tokens_in, tokens_out: u.tokens_out, cache_hit: u.cache_hit, fen, ms: now() - t0, ...meta,
   });

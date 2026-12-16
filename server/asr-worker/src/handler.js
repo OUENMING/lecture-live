@@ -524,6 +524,31 @@ export function orChatBody(env, body, callClass = "", probe = {}) {
   return out;
 }
 
+//: AI 中心 ask 走 OpenRouter 时的模型 / 供应商（2026-12-16 Owen 批「换 1214」）—— 全在 wrangler vars，回滚只改 vars：
+//    AI_ASK_OR_MODEL            主模型（不设 = 老行为：同 orChatBody，FAST_LLM_MODEL + FAST_LLM_ORDER）
+//    AI_ASK_OR_ORDER            主模型的供应商顺序（逗号分隔，OpenRouter slug）
+//    AI_ASK_OR_FALLBACK_MODEL   主模型整体失败时 OpenRouter 自己换的模型（`models` 数组，文档 /docs/guides/routing/model-fallbacks）
+//    AI_ASK_OR_FALLBACK_ORDER   回退模型的供应商顺序（不设 = FAST_LLM_ORDER）
+//    AI_ASK_OR_IGNORE           不许接单的供应商（测试期不走 DeepSeek 官方：`deepseek`）
+//  ⚠️ 一个请求只有一份 `provider`（文档：order 是「for the model you're using」）：两份顺序拼成一份（主在前、去重），
+//    供应商不托管当前模型就跳过 —— 所以主模型会先按 主顺序 → 回退顺序里也托管主模型的几家 → 其他家（allow_fallbacks）走完，才换回退模型。
+const csv = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean);
+export function askOrBody(env, body, probe = {}) {
+  const out = orChatBody(env, body, "ask", probe);
+  const model = String(env.AI_ASK_OR_MODEL || "").trim();
+  if (!model) return out;
+  const fb = String(env.AI_ASK_OR_FALLBACK_MODEL || "").trim();
+  delete out.model;
+  delete out.models;
+  if (fb && fb !== model) out.models = [model, fb];
+  else out.model = model;
+  const order = [...new Set([...csv(env.AI_ASK_OR_ORDER),
+    ...(out.models ? csv(env.AI_ASK_OR_FALLBACK_ORDER || env.FAST_LLM_ORDER || FAST_LLM_ORDER_DEFAULT) : [])])];
+  const ignore = csv(env.AI_ASK_OR_IGNORE);
+  out.provider = { ...(order.length ? { order } : {}), allow_fallbacks: true, ...(ignore.length ? { ignore } : {}) };
+  return out;
+}
+
 async function fetchOrChat(env, body, callClass = "", probe = {}) {
   return fetchTwoPhase(OPENROUTER_URL, {
     authorization: `Bearer ${env.OPENROUTER_KEY}`,
@@ -678,7 +703,7 @@ function askTransport(env, request, ev) {
     },
     or: (body, ms, signal) => run(orState, () => attemptLongChat({ body, prefix: "or", state: orState, send: () => twoPhase(OPENROUTER_URL, {
       authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json",
-    }, orChatBody(env, body, "ask", probe), ms, signal) }), signal),
+    }, askOrBody(env, body, probe), ms, signal) }), signal),
   };
 }
 const askModel = (env, body, opts) => askUpstream(askTransport(env, opts.request, opts.ev), body, opts);

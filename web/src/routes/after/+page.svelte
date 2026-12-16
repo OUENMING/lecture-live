@@ -27,6 +27,7 @@
 	import { matchSession, rejectCourse, saveCourseMeta, type EndMatch } from '#lib/course/end-match.ts';
 	import NoteFrame from '#lib/ui/NoteFrame.svelte';
 	import AskPanel from '#lib/after/AskPanel.svelte';
+	import { askEnabled } from '#lib/ai/flag.ts';
 	import { seqFromHash } from '#lib/record/jump.ts';
 
 	let store = $state<LineStore | null>(null);
@@ -303,11 +304,13 @@
 		if (!lines.some((l) => l.seq === n)) return;
 		void tick().then(() => document.getElementById(`l${n}`)?.scrollIntoView({ block: 'center' }));
 	});
-	const viewItems: SegItem<View>[] = [
+	/** 「问」格默认关（lib/ai/flag.ts）：`?ask=1` 打开并记住 */
+	const askOn = $derived(askEnabled(page.url.searchParams));
+	const viewItems: SegItem<View>[] = $derived([
 		{ value: 'note', id: 'tab-note', controls: 'panel-note' },
 		{ value: 'lines', id: 'tab-lines', controls: 'panel-lines' },
-		{ value: 'ask', id: 'tab-ask', controls: 'panel-ask' }
-	];
+		...(askOn ? [{ value: 'ask' as const, id: 'tab-ask', controls: 'panel-ask' }] : [])
+	]);
 	/** 「问」格：问不了的原因（null = 能问）。只认服务器上有逐句的课（v0 第一刀） */
 	const askBlocked = $derived(
 		!serverId
@@ -519,11 +522,13 @@
 				{/if}
 			</div>
 
-			<div class="panel-ask" id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" hidden={view !== 'ask'}>
-				{#if view === 'ask'}
-					<AskPanel sessionId={askBlocked ? null : serverId} blocked={askBlocked} {lines} onjump={jumpTo} {track} />
-				{/if}
-			</div>
+			{#if askOn}
+				<div class="panel-ask" id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" hidden={view !== 'ask'}>
+					{#if view === 'ask'}
+						<AskPanel sessionId={askBlocked ? null : serverId} blocked={askBlocked} {lines} onjump={jumpTo} {track} />
+					{/if}
+				</div>
+			{/if}
 
 			<div class="body" id="panel-lines" role="tabpanel" aria-labelledby="tab-lines" hidden={view !== 'lines'} class:has-marks={markedLines.length > 0}>
 				{#if markedLines.length}

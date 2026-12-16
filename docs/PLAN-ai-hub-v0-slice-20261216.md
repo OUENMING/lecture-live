@@ -1,4 +1,4 @@
-# 课后 AI 中心 v0 · 第一刀切片（2026-12-16，待总筹批）
+# 课后 AI 中心 v0 · 第一刀切片（2026-12-16，总筹已批；实现与偏离见 §8）
 
 上位文档：`PLAN-ai-hub-20261213.md`（R1–R9、§4 引擎接口、§5 Owen 已定）。本文只写**第一刀**做什么、接口长什么样、怎么判。
 判据集与跑量器由 owen-6a 会话出（`scripts/ai_hub_eval.py`、`docs/experiments/ai_hub_eval_20261216/`），以它为准；本文 §3 的接口就是给它接的。
@@ -24,13 +24,13 @@
   上限：整节超过约 30k token（约 3 小时的课）时，退到 bigram 检索出的前若干窗口，v0 先只记一条遥测。
 - **调用类 `ask`**：走 cc，`CMD_REASONING` 配档；off 还是 low 由 golden 跑完再定（效果优先）。**cc 失败只退 OpenRouter**（`deepseek/deepseek-v4.1-flash`，关推理），不退 DeepSeek 直连（Owen 12-16）。这条链在 `/v1/ai/ask` 里单独写，不改 `/v1/chat/completions` 的老退回顺序。
 - **不需要提示词闸**：prompt 全在 Worker 里拼，客户端只传问题文本（≤ 500 字）和历史（≤ 2 轮、每轮 ≤ 1200 字），按长度截断，当数据用。
-- **钱包**：调用前 `aiCheck`（与 BLDdoc 共用上限，Owen 定 ②），用完 `aiUsage` 记到 `by.ask`。cc 是订阅额度，fen 按 env 单价折算（`AI_ASK_FEN_PER_MTOK`，默认值上线前按 OpenRouter 现价定）。钱包空了回 `402 wallet_empty`。
+- **钱包**：调用前过 Passes `/ai/ask-gate`（码能用 + 每码每分钟 6 问 + 钱包余额，一次 DO 往返；与 BLDdoc 共用上限，Owen 定 ②），用完 `aiUsage` 记到 `by.ask`。钱包按市场价扣、不按 cc 实际成本（总筹 12-16 ③）：env `AI_ASK_FEN_PER_MTOK_IN / _OUT / _CACHED`，代码里是保守占位，**上线前现查**。钱包空了回 `402 wallet_empty`，超频回 `429 rate_limited`。
 - **检索只有一个入口（R2）**：把 `library.searchLibrary` 的匹配抽成 `web/src/lib/ai/search.ts` 的 `find(q, scope) → Hit{ref, text, score}`，加中文 bigram，笔记库改调它。第一刀里它管「问」格输入框上方的即时命中（打字就出本节的原句命中，点了同样跳句），也是第二刀跨课检索的底子。
 
 ### 引文校验（Worker 里，代码做，不靠模型自觉）
 
 模型对每个论断给 `cites: [{seq, quote}]`。`quote` 必须是那句 EN 里逐字抄来的一小段（4–20 词）。核对：
-1. `seq` 在本节里，且 `quote`（规整空白、不分大小写）确实出现在那句里 → `verified`，原样保留。
+1. `seq` 在本节里，且 `quote`（NFKC、不分大小写、标点当空格）**逐字**出现在那句里（或真跨到相邻一句）→ `verified`。不做近似匹配（调研打包 L1；v0-a 试过「词 ≥80%」一档，总筹 12-16 定去掉）。
 2. 那句里没有，但出现在 `seq` **±3 分钟窗口**（Owen 定 ④）里的另一句 → 改指到那句 → `moved`。
 3. 窗口里也没有 → **丢掉这条引文**。论断如果一条引文都不剩，就整段标「未核实」（界面灰字）或删掉（golden 看哪种更好）。
 4. 最后用 `record_ref.quote_for`（TS 同款）造成标准 Ref，前端 `resolveRef` 再核一次。
@@ -62,7 +62,7 @@ data: {"type":"data-meta","found":true,"cites_total":4,"cites_dropped":0,"cites_
 data: {"type":"done"}
 ```
 - `cite` 紧跟在它所支持的那段 `text` 后面。`found:false` = 这节没讲到（此时 `text` 说明没找到，`cite` 可以给最接近的句子，`status` 照常）。
-- 出错：`data: {"type":"error","code":"wallet_empty|upstream|bad_scope|session_not_found|too_long"}`，然后 `done`；HTTP 层的 4xx（没码、坏 body）照老规矩回 JSON。
+- 出错（实现定稿）：问模型**之前**就知道的失败回普通 JSON + HTTP 状态 —— `400 bad_body`（含 scope 不对、问题超 500 字）· `402 wallet_empty` · `404 session_not_found`（含别人码下的课，不回 403，不暴露存在）· `410 session_deleted` · `413 too_long`（整节批对象超 900 个）· `429 rate_limited`；只有上游失败走流里的 `error{code:"upstream"}` → `data-meta` → `done`（不扣钱）。
 - 前端存线程用的也是这个形状：`Message{role, parts[]}`（R3），未知 `type` 只显示文字。
 
 ## 4. 成本（每问，按真课实测字数估）
@@ -95,3 +95,38 @@ cc 走订阅额度；退到 OpenRouter 时按它的现价算，上线前现查�
 - 文档：`API-web` 新增 §3.15 `/v1/ai/ask`；`web/DESIGN.md` 加「问答」一节。
 
 预计：Worker 一天，网页一天，联调和截图半天。
+
+## 8. 实现与批准的偏离（总筹 12-16 批）
+
+实现在分支 `ai-hub-v0-20261216`：Worker `src/ai-ask.js`（问答本体，纯函数 + `askRoute` + 上游链 `askUpstream`）、`handler.js`（路由 + cc / OpenRouter 传输 `askTransport`）、`passes-core.js`（`/ai/ask-gate`、钱包 `ask` 一格）；判据 `test-ai-ask.mjs`；本机验收服务 `scripts/ask-local.mjs`。
+
+**和本文前几节不一样的地方**
+
+| 改了什么 | 原来 | 现在 | 理由 |
+|---|---|---|---|
+| 鉴权 | `/v1/ai/ask` 过 `checkPassInfo` | 不过；码能用 / 吊销 / 过期 / 每分钟 6 问 / 钱包由 `/ai/ask-gate` 一次判完；不占设备名额，AE blob15 记安装号 sha256 前 12 位，查得到几台设备在问 | 下课后问问题不该被「今天实时转写额度用完」挡住 |
+| 线程存哪 | 主库 `classlive` 升到版本 2 | 单开库 `cl-hub`（版本 1），主库一个字节都不动 | 升主库时别的标签页开着旧版在上课 → 新页 open 被 blocked → 退回内存库，课上字幕不落盘 |
+| 整节缓存 | 没写 | 结课后把拼好的整节存成 R2 `web/<hash>/sessions/<sid>/askctx.json`（带 `lines_confirmed`，对不上就重建；上课中不缓存）；删数据按前缀一起删 | 实测冷读整节：102 个批对象约 1.0–1.6 s，351 个约 6 s（> 300 ms 门槛）；缓存后 1 个对象 |
+| 上游链 | — | cc →（截断时）cc 按 2 倍 `max_tokens` 重试 → OpenRouter；截断不记进冷却；`api.deepseek.com` 0 次（单测钉着） | v0-a 的 d7 截断后经老链退到 DeepSeek（422） |
+| `max_tokens` | 未定 | 2000（回答 ~600 + 引文 JSON ~300，留 2 倍） | v0-a 1500 截断 1 题 |
+| prompt | — | 转录包进 `<transcript>` 信封（原文里伪造的标签换全角）；「讲没讲过」= 有解释 / 推导 / 举例才算讲过；先答所问，题外最多 1 段「延伸：」；每条论断引 1–2 句 | 调研打包 §9.5 信封；v0-a：f6 顺口提过判成讲过、回答是基线 3 倍长 |
+
+**和调研不一样、但不改的地方**（逐条核对见总筹 12-16 的对照表）
+
+| 调研怎么说 | v0 怎么做 | 理由 |
+|---|---|---|
+| 上下文 = 锚点 ±3 分钟 + 硬预算（打包 §9.1） | 整节；±3 分钟只用来核 quote | Owen 12-16「按你推荐」（审读 §4.1）。代价：每问 ~1.2 万输入、比打包 p95 2.5 s 慢；v0-a 缓存命中 82% |
+| strict 模式靠 DeepSeek 官方 `/beta`（审读 §3.2） | `json_object` + 代码校形状 | Owen：AI 中心不走 DeepSeek 官方 API |
+| 答案流式（打包 §9.1） | 一次性吐出，事件格式不变 | cc 流式首字太慢；能流式的只有 DeepSeek 直连 |
+| 失败修复 1 次（打包 L0/L1） | 不修：形状坏换上游、quote 核不上丢引文 | 课后多一来回 3–5 s；丢引文比造引文安全。看 `cites_dropped` 占比再议 |
+| 提示词闸白名单（审读 R5） | 用不上：浏览器只发问题，system 在 Worker 里拼 | 比白名单更紧 |
+| 每码每天 ~30 次（打包 §9.5） | 钱包月 / 日上限 + 每分钟 6 问 | Owen 定钱包共用 |
+| Jev 预路由、visual、L2 断言、事件记录器 | v0 不做 | v0 只到「问 + 带引用」；组件 P3、学习记忆 P4 |
+
+**实测（golden v1，owen-6a 跑，复核规矩见 `docs/experiments/ai_hub_eval_20261216/`）**
+
+| 跑次 | 错指（复核后） | 召回 | found | 每题引文中位 | 输出 tok 中位 | 耗时 p50 / p90 | cache_hit |
+|---|---|---|---|---|---|---|---|
+| base1（整节，单答 ≤3 引文） | 0 | 85% | — | 3 | 88 | 2.5 / 3.9 s | — |
+| v0-a | 0 / 240 | 93% | 37/38 | 7 | 262 | 4.2 / 9.4 s | 82% |
+| v0-b | 待跑 | | | | | | |

@@ -107,6 +107,7 @@ ai.produce({ kind, scope })          → 事件流                 // 系统主�
 - 事件名照 Vercel AI SDK 的 UI message parts 起（text / tool-* / data-*），以后要换成 SDK，可以一一对应。
 - Worker 这边：新增的 AI 调用都放在 `/v1/ai/*` 前缀下，提示词闸、钱包、遥测统一挂在这一层。老接口（`/v1/chat/completions`、`/v1/doc/*`）不动，新能力不再另开前缀。
 - 对话线程按 `(surface, scope)` 存；同一个 scope 从不同入口进来，看到的是同一条线程，不会各存一份。
+- **v0 落地（总筹 12-16 批）**：第一个 `/v1/ai/*` 是 `POST /v1/ai/ask`（单节）。鉴权复用网页那一套（通行码 + 网页客户端 + 来源白名单 + install），**不过** `checkPassInfo`，改由 Passes `/ai/ask-gate` 一次判码 / 限流（每码每分钟 6 问）/ 钱包；线程存本机单独的 IndexedDB 库 `cl-hub`，不升主库版本。细节与偏离表见 `PLAN-ai-hub-v0-slice-20261216.md` §8。
 - 现在就要遵守的（写在 R1–R9 里）：产出挂 Ref、parts 格式、检索只有一个入口、写操作要用户确认、通用钱包。其余等 P1。
 
 ## 5. Owen 已定（2026-12-16，「按你推荐」）

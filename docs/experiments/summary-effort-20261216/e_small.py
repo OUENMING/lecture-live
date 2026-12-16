@@ -116,6 +116,8 @@ def main():
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--ref", type=int, default=5)
     ap.add_argument("--gap", type=float, default=1.5)
+    ap.add_argument("--effort", default="off", help="cc 臂的档位（off / low / …）")
+    ap.add_argument("--only", default="", help="只跑这些类，逗号分隔")
     a = ap.parse_args()
     key = cloud_translator.load_test_key()
     out = Path(a.out)
@@ -124,9 +126,12 @@ def main():
     rows, fails = [], 0
     with (out / "calls.jsonl").open("a", encoding="utf-8") as f:
         for cls, lst in cs.items():
-            plan = [(c, "cc", "off") for c in lst] + [(c, "deepseek", "") for c in lst[:a.ref]]
+            if a.only and cls not in a.only.split(","):
+                continue
+            plan = [(c, "cc", a.effort) for c in lst] + [(c, "deepseek", "") for c in lst[:a.ref]]
             for c, route, eff in plan:
                 r = one(key, c, route, eff)
+                r["effort"] = a.effort
                 rows.append(r)
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
                 f.flush()

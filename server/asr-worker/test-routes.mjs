@@ -759,3 +759,23 @@ test("12c 端到端：test1 带档位头 -> cc 收到该档 + 回 x-classlive-up
     assert.equal(h.calls.cc[1].body.reasoning_effort, "off", "真用户：表里的 chapter:off 照旧");
   } finally { h.restore(); }
 });
+
+test("12d 测试码 + 点名 cc + X-ClassLive-Stream:1 + 流式 -> cc 收到 stream:true 并原样流回；真用户 / 不带头 -> 照旧不走 cc", async () => {
+  const sse = () => new Response("data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}\n\ndata: [DONE]\n\n",
+    { status: 200, headers: { "content-type": "text/event-stream" } });
+  const h = harness({ env: { CMD_CHAT_KEY: "cc-key" }, cc: () => sse() });
+  try {
+    const body = () => BODY({ stream: true, max_tokens: 220 });
+    const r1 = await h.call(body(), { cls: "", code: TEST1, route: "cc",
+      extra: { "x-classlive-stream": "1", "x-classlive-effort": "off" } });
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get("x-classlive-up"), "cmd-stream:200");
+    assert.match(await r1.text(), /\[DONE\]/);
+    await h.call(body(), { cls: "", route: "cc", extra: { "x-classlive-stream": "1" } });
+    await h.call(body(), { cls: "", code: TEST1, route: "cc" });
+    await h.settle();
+    assert.equal(h.calls.cc.length, 1, "只有测试码 + 带头那一次走 cc");
+    assert.equal(h.calls.cc[0].body.stream, true);
+    assert.equal(h.calls.cc[0].body.reasoning_effort, "off");
+  } finally { h.restore(); }
+});

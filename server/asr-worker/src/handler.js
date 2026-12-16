@@ -432,6 +432,8 @@ export function testProbe(env, name, getHeader) {
   if (eff === "none" || CMD_EFFORTS.has(eff)) out.effort = eff;
   const ms = Number(getHeader("x-classlive-header-ms"));
   if (Number.isFinite(ms) && ms >= 1000 && ms <= 240_000) out.headerMs = Math.round(ms);
+  // `X-ClassLive-Stream: 1`（2026-12-16 测 CC 流式能不能接实时翻译）：配合 `X-ClassLive-Route: cc` 用，见 chat()
+  if (String(getHeader("x-classlive-stream") || "").trim() === "1") out.stream = true;
   return out;
 }
 
@@ -889,6 +891,19 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   // 测试码点名上游 = A/B 要的就是**那一家**：不换备用通道（主通道不可用就照旧退 DeepSeek）。
   const forced = !!(override && UPSTREAMS.includes(override) && routeOverrideAllowed(env, ev.name));
   const probe = testProbe(env, ev.name, (k) => request.headers.get(k));
+  // ⭐ 2026-12-16 测试码专用：流式请求点名 cc → 原样发给 CC（stream:true）、原样流回，不对冲、不退、不记用量。
+  //    生产里流式永远不走 cc（`chatUpstream` 第一道闸），这条只为量 CC 流式首字；真用户带这个头也不认。
+  if (probe.stream && forced && override === "cc" && body.stream && ccReady(env)) {
+    const r = await fetch(CMD_CHAT_URL, {
+      method: "POST",
+      headers: { authorization: `Bearer ${env.CMD_CHAT_KEY || env.JEV_CC_KEY}`, "content-type": "application/json",
+        "user-agent": CMD_CHAT_UA },
+      body: JSON.stringify(cmdChatBody(env, body, callClass, probe)),
+    });
+    ev.up = `cmd-stream:${r.status}`;
+    return new Response(r.body, { status: r.status, headers: {
+      "content-type": r.headers.get("content-type") || "text/event-stream", "x-classlive-up": ev.up } });
+  }
   const target = forced
     ? chatUpstream(env, { "*": override }, body, callClass, rawMaxTok, { backup: false })
     : await pickChatUpstream(env, body, callClass, rawMaxTok);

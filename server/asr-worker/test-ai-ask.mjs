@@ -1,0 +1,379 @@
+// 2026-12-16 判据：课后 AI 中心 v0 —— POST /v1/web/ask（src/ai-ask.js；docs/PLAN-ai-hub-v0-slice-20261216.md）。
+// 全链路真源码（handler → Passes DO → 每码 DO → 内存 R2）；只把两家模型上游（CommandCode / OpenRouter）换成假 fetch。
+//   ① 引文核对四档：原位 verified / 挪位 moved / 规整后近似 verified(fuzzy) / 丢弃；Ref 带 quoteFor 重造的引文
+//   ② 稳定前缀：同一节两问 system 逐字相同，历史接在后面；cc 请求带 reasoning_effort off
+//   ③ 缓存：结课后第二问读 askctx.json（1 个对象）；lines_confirmed 对不上 → 不读旧缓存、重建；上课中不写缓存
+//   ④ DELETE /v1/web/data → askctx.json 跟着删，再问 410
+//   ⑤ 每码每分钟 6 问，第 7 问 429 rate_limited；钱包空 402 wallet_empty
+//   ⑥ cc 失败 → OpenRouter（不走 DeepSeek）；两家都失败 → SSE error upstream、不记账
+//   ⑦ 别的码 404、坏 body 400、批对象超上限 413 too_long
+//   ⑧ quoteFor 与 contracts/record-ref.cases.json 一致；计价向上取整
+//   cd server/asr-worker && node --test test-ai-ask.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import worker from "./src/handler.js";
+import { _resetAsk, _resetCmdChat } from "./src/handler.js";
+import { PassCore } from "./src/passes-core.js";
+import { QuotaCore } from "./src/quota-core.js";
+import { WebSessions } from "./src/web-session.js";
+import { codeHashHex } from "./src/web-session-core.js";
+import { ASK_MAX_OBJECTS, askCtxKey, buildMessages, priceFen, quoteFor, verifyCites } from "./src/ai-ask.js";
+
+const ORIGIN = "https://web.example.test";
+const INSTALL = "0123456789abcdef0123456789abcdef";
+const CC = "https://api.commandcode.ai/provider/v1/chat/completions";
+const OR = "https://openrouter.ai/api/v1/chat/completions";
+
+function memStorage() {
+  const m = new Map();
+  return {
+    get: async (k) => (m.has(k) ? structuredClone(m.get(k)) : undefined),
+    put: async (k, v) => {
+      if (typeof k === "object") { for (const [kk, vv] of Object.entries(k)) m.set(kk, structuredClone(vv)); return; }
+      m.set(k, structuredClone(v));
+    },
+    delete: async (k) => { for (const kk of [].concat(k)) m.delete(kk); },
+    list: async ({ prefix = "" } = {}) => new Map([...m].filter(([k]) => k.startsWith(prefix))),
+  };
+}
+function memR2() {
+  const m = new Map();
+  const obj = (k) => ({ body: m.get(k), text: async () => m.get(k), json: async () => JSON.parse(m.get(k)) });
+  return {
+    map: m,
+    put: async (k, v) => { m.set(k, String(v)); },
+    get: async (k) => (m.has(k) ? obj(k) : null),
+    delete: async (keys) => { for (const k of [].concat(keys)) m.delete(k); },
+    list: async ({ prefix = "", limit = 1000, cursor } = {}) => {
+      const all = [...m.keys()].filter((k) => k.startsWith(prefix)).sort();
+      const from = cursor ? all.indexOf(cursor) + 1 : 0;
+      const page = all.slice(from, from + limit);
+      const truncated = from + limit < all.length;
+      return { objects: page.map((key) => ({ key })), truncated, cursor: truncated ? page.at(-1) : undefined };
+    },
+  };
+}
+const doStub = (core) => ({ idFromName: () => 0, get: () => ({ fetch: async (u, init) => core.handle(new Request(u, init)) }) });
+const doNS = (Cls, env) => {
+  const instances = new Map();
+  return {
+    idFromName: (n) => n,
+    get: (n) => {
+      if (!instances.has(n)) instances.set(n, new Cls({ storage: memStorage() }, env));
+      return instances.get(n);
+    },
+  };
+};
+
+// 假上游：按 URL 分两家；reply(url, body) 回 {status, json}。记下每次请求体。
+function fakeUpstreams(reply) {
+  const calls = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u !== CC && u !== OR) return orig(url, init);
+    const body = JSON.parse(init.body);
+    calls.push({ url: u, body });
+    const r = await reply(u, body);
+    return new Response(JSON.stringify(r.json ?? {}), { status: r.status ?? 200, headers: { "content-type": "application/json" } });
+  };
+  return { calls, restore: () => { globalThis.fetch = orig; } };
+}
+const chatJson = (obj, usage = { prompt_tokens: 1000, completion_tokens: 100, prompt_cache_hit_tokens: 0 }) =>
+  ({ status: 200, json: { choices: [{ message: { content: JSON.stringify(obj) }, finish_reason: "stop" }], usage } });
+
+function harness({ env: extra = {}, now = () => Date.UTC(2026, 11, 16, 10) } = {}) {
+  _resetAsk(); _resetCmdChat();
+  const env = {
+    CLIENT_TOKEN: "tok-public", ADMIN_TOKEN: "adm", WEB_ORIGIN: ORIGIN, ROUTE_OVERRIDE_PASSES: "test1",
+    CMD_CHAT_KEY: "cc-key", OPENROUTER_KEY: "or-key", DEEPSEEK_KEY: "ds-key",
+    PER_INSTALL: { limit: async () => ({ success: true }) },
+    PER_IP: { limit: async () => ({ success: true }) },
+    QUOTA: doStub(new QuotaCore(memStorage(), now)),
+    WEB_DATA: memR2(),
+    ...extra,
+  };
+  env.PASSES = doStub(new PassCore(memStorage(), now, env));
+  env.WEB_SESSIONS = doNS(WebSessions, env);
+  const ctx = { waitUntil: (p) => { Promise.resolve(p).catch(() => {}); } };
+  const send = (req) => worker.fetch(req, env, ctx);
+  const req = (path, { method = "POST", headers = {}, body } = {}) => {
+    const h = {};
+    for (const [k, v] of Object.entries(headers)) if (v !== undefined && v !== null) h[k] = v;
+    return new Request(`https://asr.bldcam.page${path}`, { method, headers: h, body: method === "GET" || body === undefined ? undefined : body });
+  };
+  const web = (path, { code, method = "POST", body, headers = {} } = {}) => req(path, {
+    method,
+    headers: { authorization: code ? `Bearer ${code}` : undefined, "x-classlive-install": INSTALL, origin: ORIGIN,
+      "x-classlive-client": "web", "content-type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const addCode = async (name = "amy") => (await (await send(req("/v1/admin/add", {
+    headers: { authorization: "Bearer adm", "content-type": "application/json" }, body: JSON.stringify({ name }),
+  }))).json()).code;
+  const open = async (code) => (await (await send(web("/v1/web/session", { code, body: { course: "ZZTEST" } }))).json()).session_id;
+  const putLines = (code, sid, lines) => send(web(`/v1/web/session/${sid}/lines`, { code, method: "PUT", body: { lines } }));
+  const end = (code, sid, n) => send(web(`/v1/web/session/${sid}/end`, { code, body: { ended_at: "2026-12-16T10:00:00Z", lines_total: n, level: "none" } }));
+  const ask = async (code, sid, q = "什么是弹性？", { history = [], headers = {} } = {}) => {
+    const r = await send(web("/v1/web/ask", { code, headers, body: { v: 1, scope: { kind: "session", session_id: sid }, q, history, surface: "after" } }));
+    if (!(r.headers.get("content-type") || "").startsWith("text/event-stream")) return { status: r.status, json: await r.json() };
+    const events = (await r.text()).split("\n\n").filter(Boolean).map((b) => JSON.parse(b.replace(/^data: /, "")));
+    return { status: r.status, events, meta: events.find((e) => e.type === "data-meta") };
+  };
+  const wallet = async (code) => (await (await env.PASSES.get().fetch("https://passes/ai/check", { method: "POST", body: JSON.stringify({ code }) })).json());
+  return { env, send, web, addCode, open, putLines, end, ask, wallet };
+}
+
+const LINES = [
+  "Today we talk about elasticity.",
+  "Price elasticity of demand measures how much quantity responds to price.",
+  "If demand is elastic, a small price change moves quantity a lot.",
+  "Let me give you an example with coffee.",
+  "When the price of coffee rises, people switch to tea.",
+  "The midterm is on Friday in the main hall.",
+].map((en, i) => ({ seq: i + 1, t: i * 30, en, zh: "", state: "final" }));
+
+async function endedSession(h, code) {
+  const sid = await h.open(code);
+  assert.equal((await h.putLines(code, sid, LINES.slice(0, 3))).status, 200);
+  assert.equal((await h.putLines(code, sid, LINES.slice(3))).status, 200);
+  assert.ok([200, 202].includes((await h.end(code, sid, LINES.length)).status));
+  return sid;
+}
+
+test("① 引文四档 + Ref 引文按句号重造 + 记账", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const sid = await endedSession(h, code);
+  const up = fakeUpstreams(() => chatJson({ found: true, segments: [
+    { text: "弹性衡量需求量对价格的反应。", cites: [
+      { seq: 2, quote: "measures how much quantity responds" },          // 原位
+      { seq: 2, quote: "how much quantity" },                             // 同一句：去重
+      { seq: 9, quote: "anything" },                                      // 句号不存在：丢
+    ] },
+    { text: "例子是咖啡。", cites: [{ seq: 4, quote: "people switch to tea" }] },   // 在第 5 句（±180 s 内）：挪位
+    { text: "大小写与标点差异照认。", cites: [{ seq: 3, quote: "IF DEMAND IS ELASTIC, a small price" }] },
+    { text: "近似抄写。", cites: [{ seq: 6, quote: "the midterm is on friday in main hall" }] },    // 少一个词：fuzzy
+    { text: "编的。", cites: [{ seq: 1, quote: "supply curves shift right" }] },                    // 全丢 → 未核实
+  ] }, { prompt_tokens: 2000, completion_tokens: 200, prompt_cache_hit_tokens: 1500 }));
+  try {
+    const r = await h.ask(code, sid);
+    assert.equal(r.status, 200);
+    const texts = r.events.filter((e) => e.type === "text");
+    const cites = r.events.filter((e) => e.type === "cite");
+    assert.equal(r.events[0].type, "start");
+    assert.equal(r.events.at(-1).type, "done");
+    assert.deepEqual(texts.map((t) => t.verified), [true, true, true, true, false]);
+    assert.deepEqual(cites[0].refs.map((x) => [x.seq, x.status]), [[[2, 2], "verified"]]);
+    assert.deepEqual(cites[1].refs.map((x) => [x.seq, x.status]), [[[5, 5], "moved"]]);
+    assert.deepEqual(cites[2].refs.map((x) => x.status), ["verified"]);
+    assert.deepEqual(cites[3].refs.map((x) => [x.seq, x.status]), [[[6, 6], "verified"]]);
+    assert.deepEqual(cites[4].refs, []);
+    // Ref 的 quote 是按句号从原文重造的整句（前端 resolveRef 能核上），不是模型抄的那几个词
+    assert.equal(cites[0].refs[0].quote.exact, LINES[1].en);
+    assert.equal(cites[0].refs[0].quote.prefix, LINES[0].en);
+    assert.deepEqual(cites[0].refs[0].t, [30, 30]);
+    assert.equal(cites[0].refs[0].sid, sid);
+    const m = r.meta;
+    assert.equal(m.found, true);
+    assert.deepEqual([m.cites_total, m.cites_dropped, m.cites_moved, m.cites_fuzzy], [7, 2, 1, 1]);
+    assert.equal(m.upstream, "cmd:200");
+    assert.deepEqual([m.tokens_in, m.tokens_out, m.cache_hit], [2000, 200, 1500]);
+    assert.equal(m.fen, priceFen({}, { tokens_in: 2000, tokens_out: 200, cache_hit: 1500 }));
+    // 只打了 cc，一次；reasoning_effort 按 CMD_REASONING 默认表补 off
+    assert.equal(up.calls.length, 1);
+    assert.equal(up.calls[0].url, CC);
+    assert.equal(up.calls[0].body.reasoning_effort, "off");
+    assert.equal(up.calls[0].body.response_format.type, "json_object");
+    // 记账进 ask 那一格
+    await new Promise((r) => setTimeout(r, 0));
+    const w = await h.wallet(code);
+    assert.equal(w.by.ask.asks, 1);
+    assert.equal(w.by.ask.tokens_in, 2000);
+    assert.equal(w.by.ask.cache_hit, 1500);
+    assert.equal(w.used_fen, m.fen);
+  } finally { up.restore(); }
+});
+
+test("② 稳定前缀：同一节两问 system 逐字相同、历史与问题在后面", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const sid = await endedSession(h, code);
+  const up = fakeUpstreams(() => chatJson({ found: false, segments: [{ text: "这节课没讲到。", cites: [] }] }));
+  try {
+    const a = await h.ask(code, sid, "第一问");
+    const b = await h.ask(code, sid, "第二问", { history: [{ role: "user", text: "第一问" }, { role: "assistant", text: "这节课没讲到。" }] });
+    assert.equal(a.meta.found, false);
+    assert.equal(b.status, 200);
+    const [m1, m2] = up.calls.map((c) => c.body.messages);
+    assert.equal(m1[0].role, "system");
+    assert.equal(m1[0].content, m2[0].content, "system（说明 + 整节）逐字相同 = 前缀缓存能命中");
+    assert.ok(m1[0].content.includes("[2] Price elasticity of demand measures"));
+    assert.deepEqual(m2.slice(1).map((m) => [m.role, m.content]), [["user", "第一问"], ["assistant", "这节课没讲到。"], ["user", "第二问"]]);
+    // 纯函数同一判据：lines 一样 → system 一样，与问题无关
+    assert.equal(buildMessages(LINES, [], "x")[0].content, buildMessages(LINES, [], "y")[0].content);
+  } finally { up.restore(); }
+});
+
+test("③ 缓存：结课后第二问读 askctx.json；lines_confirmed 对不上不读旧缓存；上课中不写缓存", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const hash = await codeHashHex(code, 16);
+  const up = fakeUpstreams(() => chatJson({ found: true, segments: [{ text: "x", cites: [{ seq: 1, quote: "today we talk about" }] }] }));
+  try {
+    // 上课中：每问现读，不写缓存
+    const live = await h.open(code);
+    await h.putLines(code, live, LINES.slice(0, 2));
+    const r0 = await h.ask(code, live);
+    assert.equal(r0.meta.ctx_cached, false);
+    assert.equal(h.env.WEB_DATA.map.has(askCtxKey(hash, live)), false);
+
+    const sid = await endedSession(h, code);
+    const r1 = await h.ask(code, sid);
+    assert.equal(r1.meta.ctx_cached, false);
+    assert.equal(r1.meta.ctx_objects, 2);
+    assert.ok(h.env.WEB_DATA.map.has(askCtxKey(hash, sid)));
+    const r2 = await h.ask(code, sid);
+    assert.equal(r2.meta.ctx_cached, true);
+    assert.equal(r2.meta.ctx_objects, 1);
+    assert.equal(r2.meta.lines, LINES.length);
+
+    // 旧缓存（confirmed_seq 对不上，且内容不同）→ 不读它，重建
+    h.env.WEB_DATA.map.set(askCtxKey(hash, sid), JSON.stringify({ v: 1, confirmed_seq: 2, lines: [[1, 0, "STALE"], [2, 30, "STALE"]] }));
+    const r3 = await h.ask(code, sid);
+    assert.equal(r3.meta.ctx_cached, false);
+    assert.equal(r3.meta.lines, LINES.length);
+    assert.ok(!up.calls.at(-1).body.messages[0].content.includes("STALE"));
+    assert.equal(JSON.parse(h.env.WEB_DATA.map.get(askCtxKey(hash, sid))).confirmed_seq, LINES.length);
+  } finally { up.restore(); }
+});
+
+test("④ DELETE /v1/web/data：askctx.json 跟着删，再问 410", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const hash = await codeHashHex(code, 16);
+  const sid = await endedSession(h, code);
+  const up = fakeUpstreams(() => chatJson({ found: true, segments: [{ text: "x", cites: [] }] }));
+  try {
+    await h.ask(code, sid);
+    assert.ok(h.env.WEB_DATA.map.has(askCtxKey(hash, sid)));
+    const d = await h.send(h.web("/v1/web/data", { code, method: "DELETE", body: { confirm: "delete-all-my-data" } }));
+    assert.equal(d.status, 200);
+    assert.equal(h.env.WEB_DATA.map.has(askCtxKey(hash, sid)), false);
+    const r = await h.ask(code, sid);
+    assert.equal(r.status, 410);
+    assert.equal(r.json.error, "session_deleted");
+  } finally { up.restore(); }
+});
+
+test("⑤ 每码每分钟 6 问，第 7 问 429；别的码不受影响；钱包空 402", async () => {
+  const h = harness();
+  const a = await h.addCode("amy");
+  const b = await h.addCode("bob");
+  const sid = await endedSession(h, a);
+  const up = fakeUpstreams(() => chatJson({ found: true, segments: [{ text: "x", cites: [] }] }));
+  try {
+    for (let i = 0; i < 6; i++) assert.equal((await h.ask(a, sid)).status, 200);
+    const r = await h.ask(a, sid);
+    assert.equal(r.status, 429);
+    assert.equal(r.json.error, "rate_limited");
+    assert.equal(up.calls.length, 6, "被限流的那问不打模型");
+    assert.equal((await h.ask(b, sid)).status, 404, "别的码：不限流，但这节课不是它的");
+  } finally { up.restore(); }
+
+  const h2 = harness({ env: { AI_DEFAULT_FEN: "0" } });
+  const c = await h2.addCode();
+  const sid2 = await endedSession(h2, c);
+  const up2 = fakeUpstreams(() => chatJson({ found: true, segments: [] }));
+  try {
+    const r = await h2.ask(c, sid2);
+    assert.equal(r.status, 402);
+    assert.equal(r.json.error, "wallet_empty");
+    assert.equal(up2.calls.length, 0);
+  } finally { up2.restore(); }
+});
+
+test("⑥ cc 失败 → OpenRouter（不打 DeepSeek）；两家都失败 → SSE error、不记账", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const sid = await endedSession(h, code);
+  let up = fakeUpstreams((u) => (u === CC ? { status: 500 } : chatJson({ found: true, segments: [{ text: "备用", cites: [] }] })));
+  try {
+    const r = await h.ask(code, sid);
+    assert.equal(r.meta.upstream, "cmd:500,or:200");
+    assert.deepEqual(up.calls.map((c) => c.url), [CC, OR]);
+    const orBody = up.calls[1].body;
+    assert.equal(orBody.model, "deepseek/deepseek-v4.1-flash");
+    assert.deepEqual(orBody.reasoning, { enabled: false });
+    assert.equal(orBody.reasoning_effort, undefined);
+  } finally { up.restore(); }
+
+  _resetAsk();
+  up = fakeUpstreams(() => ({ status: 503 }));
+  try {
+    const before = (await h.wallet(code)).by.ask?.asks || 0;
+    const r = await h.ask(code, sid);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.events.map((e) => e.type), ["start", "error", "data-meta", "done"]);
+    assert.equal(r.events[1].code, "upstream");
+    assert.ok(up.calls.every((c) => c.url === CC || c.url === OR), "不退 DeepSeek 直连");
+    await new Promise((res) => setTimeout(res, 0));
+    assert.equal((await h.wallet(code)).by.ask?.asks || 0, before, "失败不记账");
+  } finally { up.restore(); }
+
+  // 测试码点名 cc：cc 失败也不换 OpenRouter（A/B 要的就是 cc）
+  _resetAsk();
+  const t = await h.addCode("test1");
+  const sid3 = await endedSession(h, t);
+  up = fakeUpstreams((u) => (u === CC ? { status: 500 } : chatJson({ found: true, segments: [] })));
+  try {
+    const r = await h.ask(t, sid3, "q", { headers: { "x-classlive-route": "cc", "x-classlive-effort": "low" } });
+    assert.deepEqual(up.calls.map((c) => c.url), [CC]);
+    assert.equal(up.calls[0].body.reasoning_effort, "low");
+    assert.equal(r.events[1].code, "upstream");
+  } finally { up.restore(); }
+});
+
+test("⑦ 坏 body 400、没这节 404、批对象超上限 413 too_long", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const hash = await codeHashHex(code, 16);
+  const up = fakeUpstreams(() => chatJson({ found: true, segments: [] }));
+  try {
+    const bad = (body) => h.send(h.web("/v1/web/ask", { code, body }));
+    assert.equal((await bad({ v: 1, scope: { kind: "session", session_id: "nope" }, q: "x" })).status, 400);
+    assert.equal((await bad({ v: 1, scope: { kind: "session", session_id: "s_0123456789ab" }, q: "" })).status, 400);
+    assert.equal((await bad({ v: 1, scope: { kind: "session", session_id: "s_0123456789ab" }, q: "x".repeat(501) })).status, 400);
+    assert.equal((await bad({ v: 1, scope: { kind: "session", session_id: "s_0123456789ab" }, q: "x", history: [{ role: "system", text: "x" }] })).status, 400);
+    assert.equal((await h.ask(code, "s_0123456789ab")).status, 404);
+    assert.equal((await h.send(h.web("/v1/web/ask", { code, method: "GET" }))).status, 404);
+    // 鉴权那族同其它 /v1/web/*
+    assert.equal((await h.send(h.web("/v1/web/ask", { code: null, body: {} }))).status, 401);
+
+    const sid = await h.open(code);
+    for (let i = 1; i <= ASK_MAX_OBJECTS + 1; i++) {
+      h.env.WEB_DATA.map.set(`web/${hash}/sessions/${sid}/lines-${String(i).padStart(6, "0")}.json`, JSON.stringify({ seq: i, t: i, en: `l${i}` }));
+    }
+    const r = await h.ask(code, sid);
+    assert.equal(r.status, 413);
+    assert.equal(r.json.error, "too_long");
+    assert.equal(up.calls.length, 0);
+  } finally { up.restore(); }
+});
+
+test("⑧ quoteFor 与 contracts/record-ref.cases.json 一致；verifyCites 纯函数；计价向上取整", () => {
+  const cases = JSON.parse(readFileSync(new URL("../../contracts/record-ref.cases.json", import.meta.url)));
+  for (const c of cases.quote) {
+    const q = quoteFor(cases.lines, c.a, c.b);
+    assert.equal(q.exact, c.exact);
+    assert.equal(q.prefix, c.prefix);
+    assert.equal(q.suffix, c.suffix);
+  }
+  const lines = cases.lines.map((l, i) => ({ ...l, t: i * 10 }));
+  const v = verifyCites([{ text: "x", cites: [{ seq: 2, quote: "measures how much quantity" }] }], lines, "s");
+  assert.deepEqual(v.segments[0].refs[0].seq, [2, 3], "跨两句的引文：区间覆盖两句");
+  assert.equal(priceFen({}, { tokens_in: 1, tokens_out: 0, cache_hit: 0 }), 1);
+  assert.equal(priceFen({ AI_ASK_FEN_PER_MTOK_IN: "100", AI_ASK_FEN_PER_MTOK_OUT: "0", AI_ASK_FEN_PER_MTOK_CACHED: "0" },
+    { tokens_in: 3_000_000, tokens_out: 5, cache_hit: 1_000_000 }), 200);
+});

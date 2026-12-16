@@ -75,13 +75,18 @@ export function webRtS(env) {
 export const DEFAULT_AI_FEN = 1000;
 export const TEL_PER_MIN = 6;   // BLDdoc 浏览器遥测：每码每分钟最多几批（前端 60 s 一批 + 藏页面时补一批，6 很宽）
 export const UPLOAD_CREATE_PER_DAY = 20;   // BLDdoc 每码每天最多开几次分片上传（没传完的分片 R2 list 看不到，只能数次数）
+export const ASK_PER_MIN = 6;   // 课后问答：每码每分钟最多几问（总筹 12-16 ④；超了 429 rate_limited）
 export function aiDefaultFen(env) {
   const n = Number(String(env?.AI_DEFAULT_FEN ?? "").trim() || NaN);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_AI_FEN;
 }
 const AI_PRODUCT_RE = /^[a-z]{2,12}$/;
 // 每个产品那一格只收这几个计数（形状由这里管，调用方多给的字段丢掉）
-const AI_FIELDS = { doc: ["fen", "pages", "ocr_pages", "refine_pages", "tokens_in", "tokens_out"] };
+// ask = 课后 AI 中心问答（2026-12-16）：一问一笔，cache_hit = 输入里命中前缀缓存的 token。
+const AI_FIELDS = {
+  doc: ["fen", "pages", "ocr_pages", "refine_pages", "tokens_in", "tokens_out"],
+  ask: ["fen", "asks", "tokens_in", "tokens_out", "cache_hit"],
+};
 const month = (now) => new Date(now).toISOString().slice(0, 7);
 const day = (now) => new Date(now).toISOString().slice(0, 10);
 export const DEFAULT_AI_DAY_FACTOR = 2;
@@ -203,6 +208,7 @@ export class PassCore {
       case "/ai/who": return json(await this.aiWho(body));
       case "/ai/nick": return json(await this.aiNick(body));
       case "/ai/upload-gate": return json(await this.aiUploadGate(body));
+      case "/ai/ask-gate": return json(await this.aiAskGate(body));
       case "/admin/add": return json(await this.add(body));
       case "/admin/list": return json(await this.list());
       case "/admin/revoke": return json(await this.#edit(body, (c) => { c.revoked = true; }));
@@ -361,6 +367,20 @@ export class PassCore {
     this.telCount.set(code, n);
     if (n > TEL_PER_MIN) return { ok: false, reason: "rate" };
     return w;
+  }
+
+  // 课后问答前过的闸（2026-12-16）：码能用 + 每码每分钟 ≤ ASK_PER_MIN 问 + 钱包剩多少（同 aiCheck 的口径）。
+  // 一次 DO 往返把三件事办完；计数只放内存，同 aiTelGate（被驱逐就清零、最多多放几问，可接受）。
+  // 被限流的那一问也算进计数（狂点不会因为被拒就不算）。钱用完照样 ok:true + fen_left:0，由调用方回 402。
+  async aiAskGate({ code }) {
+    const c = await this.aiCheck({ code });
+    if (!c.ok) return c;
+    const minute = Math.floor(this.now() / 60000);
+    if (this.askMinute !== minute) { this.askMinute = minute; this.askCount = new Map(); }
+    const n = (this.askCount.get(code) || 0) + 1;
+    this.askCount.set(code, n);
+    if (n > ASK_PER_MIN) return { ok: false, reason: "rate" };
+    return c;
   }
 
   // BLDdoc 开一次分片上传前过的闸：码能用 + 每码每天 ≤ UPLOAD_CREATE_PER_DAY 次（UTC 日）。

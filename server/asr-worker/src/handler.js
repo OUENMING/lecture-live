@@ -119,6 +119,7 @@ import { adminTail } from "./admin-tail.js";
 import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, coursePoolRoute, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { docRoute } from "./doc-routes.js";
+import { askRoute } from "./ai-ask.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
 import { RECAP_KINDS, attachSessionTitles, matchRecapPath, webRecapRoute } from "./web-recap.js";
 import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, webLinesGetRoute, withTimeout } from "./runner-routes.js";
@@ -400,7 +401,7 @@ export function cmdContentTag(body, j) {
 //    换到 CC 补 off = 同一个模型、同样不思考，只换服务商；不补的话 1400 预算的 chapter 以前 10/10 卡满 10 s 头超时。
 //    env `CMD_REASONING` 整串覆盖默认（格式同默认：`类:档`，逗号分隔；设成空串 = 一个都不补）。
 //    档只收 CC 认的 off / low / medium / high / xhigh / max，写错的那一项当没写。
-const CMD_REASONING_DEFAULT = "chapter:off,merge:off,recap-ref:off";
+const CMD_REASONING_DEFAULT = "chapter:off,merge:off,recap-ref:off,ask:off";
 const CMD_EFFORTS = new Set(["off", "low", "medium", "high", "xhigh", "max"]);
 export function cmdReasoningFor(env, callClass) {
   const want = String(callClass || "").trim().toLowerCase();
@@ -595,6 +596,38 @@ const cmdChatAttempt = (env, body, callClass = "", probe = {}) =>
 
 const orChatAttempt = (env, body, callClass = "", probe = {}) =>
   attemptLongChat({ body, prefix: "openrouter", state: orChatState, send: () => fetchOrChat(env, body, callClass, probe) });
+//: 课后问答（ai-ask.js）的上游：**cc 优先、OpenRouter 唯一备用，不退 DeepSeek 直连**（Owen 12-16 定）。
+//    预算按总截止切：cc 最多 ccMs（且留够 orMinMs 给备用），剩下的全给 OpenRouter。
+//    自己一份冷却状态：问答失败不连累笔记 / 实时总结的 cc（cmdState）；但 cmdState 冷却中也不打 cc（尊重全局判断）。
+//    测试码点名档位（X-ClassLive-Effort）照认；点名 X-ClassLive-Route: cc 时不换 OpenRouter（A/B 要的就是 cc）。
+const askCcState = { down: 0, bad: 0 };
+const askOrState = { down: 0, bad: 0 };
+export function _resetAsk() { askCcState.down = 0; askCcState.bad = 0; askOrState.down = 0; askOrState.bad = 0; }
+async function askModel(env, body, { deadline, ccMs, orMinMs, request, ev }) {
+  const probe = testProbe(env, ev.name, (k) => request.headers.get(k));
+  const forcedCc = request.headers.get("x-classlive-route") === "cc" && routeOverrideAllowed(env, ev.name);
+  const tags = [];
+  const done = (r, tag) => r.r.json().then((j) => ({ ok: true, content: j.choices[0].message.content, usage: j.usage, up: [...tags, tag].join(",") }));
+  const ccKey = env.CMD_CHAT_KEY || env.JEV_CC_KEY;
+  if (ccKey && Date.now() >= cmdState.down && Date.now() >= askCcState.down) {
+    const ms = Math.max(1000, Math.min(probe.headerMs || ccMs, deadline - Date.now() - (forcedCc ? 0 : orMinMs)));
+    const state = probe.effort || probe.headerMs || forcedCc ? { down: 0, bad: 0 } : askCcState;
+    const r = await attemptLongChat({ body, prefix: "cmd", state, send: () => fetchTwoPhase(CMD_CHAT_URL, {
+      authorization: `Bearer ${ccKey}`, "content-type": "application/json", "user-agent": CMD_CHAT_UA,
+    }, cmdChatBody(env, body, "ask", probe), ms, 3000) });
+    if (r.r) return done(r, r.tag);
+    tags.push(r.tag);
+  } else {
+    tags.push("cmd:cooldown");
+  }
+  if (forcedCc || !env.OPENROUTER_KEY || Date.now() < askOrState.down) return { ok: false, up: [...tags, forcedCc ? "" : "or:skip"].filter(Boolean).join(",") };
+  const ms = Math.max(1000, deadline - Date.now());
+  const r = await attemptLongChat({ body, prefix: "or", state: askOrState, send: () => fetchTwoPhase(OPENROUTER_URL, {
+    authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json",
+  }, fastLlmBody(env, body), ms, 3000) });
+  if (r.r) return done(r, r.tag);
+  return { ok: false, up: [...tags, r.tag].join(",") };
+}
 
 const openCodeAttempt = (env, body, session, ver = "", deadlineS = 0) =>
   attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver, deadlineS) });
@@ -1659,6 +1692,8 @@ const WEB_GONE_MS = 12 * 3600000;   // tombstone 可读窗口（契约 §3.4）
 function webMatch(method, path) {
   if (path === "/v1/web/session") return method === "POST" ? { kind: "open" } : null;
   if (path === "/v1/web/sessions") return method === "GET" ? { kind: "list" } : null;
+  // 课后 AI 中心 v0（2026-12-16）：问一节课，ai-ask.js
+  if (path === "/v1/web/ask") return method === "POST" ? { kind: "ask" } : null;
   // 按内容认课（2026-12-08，P2）：签名存 / 全量读 / 课元数据 / 否定表；2026-12-09 加认课词池
   if (path === "/v1/web/sigs") return method === "GET" ? { kind: "sigs" } : null;
   if (path === "/v1/web/course-neg") return method === "PUT" ? { kind: "neg" } : null;
@@ -1737,6 +1772,12 @@ async function webRoute(request, env, ctx, ev, path) {
   }
   // `hash` 就是这枚码在存储里的身份（不明文进键，同 web-session 的分片方式）
   const hash = await codeHashHex(code, 16);
+  // 问答（2026-12-16）：不过 checkPassInfo —— 下课后问问题不该被「今天实时转写额度用完」挡住；
+  // 码在不在 / 吊销 / 过期 / 每分钟限流 / 钱包由 Passes 的 /ai/ask-gate 一次判完（ai-ask.js）。
+  if (hit.kind === "ask") {
+    ev.name = code.split("-")[1];
+    return askRoute(request, env, ctx, ev, { hash, code }, { passes, callModel: askModel });
+  }
   const terms = TERMS_KINDS.includes(hit.kind);
   const data = DATA_KINDS.includes(hit.kind);
   const mats = MATERIALS_KINDS.includes(hit.kind);

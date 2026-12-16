@@ -206,7 +206,7 @@ export async function fetchLinesPage(env, { hash, sid, after, cursor, pageLimit 
       if (Number.isInteger(row.seq) && row.seq > after) rows.set(row.seq, row);
     }
   }
-  return { rows, cursor: page.truncated && page.cursor ? String(page.cursor) : undefined };
+  return { rows, objects: page.objects.length, cursor: page.truncated && page.cursor ? String(page.cursor) : undefined };
 }
 
 // 拉逐句：该课 `lines-<seq>.json` 批按 **cursor 分页** 列出来，本页的合并、只留 seq>after、升序、

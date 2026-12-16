@@ -409,7 +409,7 @@ test("9 admin routes/set 写入 + routes/get 回三层全貌，DO 表立即生�
     const snap = await h.admin("routes/get");
     assert.deepEqual(snap.json.stored, { note: "opencode", "*": "cc" });
     assert.deepEqual(snap.json.env, { chapter: "cc" });
-    assert.deepEqual(snap.json.defaults, { note: "cc", polish: "cc", prep: "cc", "recap-ref": "cc", recap: "cc" });
+    assert.deepEqual(snap.json.defaults, { note: "cc", polish: "cc", prep: "cc", "recap-ref": "cc", recap: "cc", ask: "cc" });
     assert.equal(snap.json.effective.note, "opencode", "DO 表赢");
     assert.equal(snap.json.effective.chapter, "cc", "env 次之");
     assert.deepEqual(snap.json.upstreams, ["deepseek", "cc", "opencode"]);

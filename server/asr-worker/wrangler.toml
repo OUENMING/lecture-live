@@ -217,7 +217,7 @@ FAST_LLM_HEDGE = "deepseek"
 # 2026-12-15 实时总结走 CommandCode（Owen 定）：按调用类关思考（handler.js cmdChatBody；代码默认只有 chapter / merge）。
 #   atom 也关：12-15 bldcn 一节 47 次 atom 走 CC 开着思考，12 次 10 s 头超时退 DeepSeek、首字 p50 8.4 s；
 #   atom 在切 CC 之前走 DeepSeek 直连 / OpenCode，都是不思考，关掉 = 回到原来的行为。回退：删掉这一行再部署。
-CMD_REASONING = "chapter:off,merge:off,atom:off,recap-ref:off"
+CMD_REASONING = "chapter:off,merge:off,atom:off,recap-ref:off,ask:off"
 FAST_LLM_HEDGE_MS = "800"
 # 2026-12-08 亚洲供应商测速（作者定：上课时同时测、不发用户原文；src/probe.js，设计 docs/experiments/probe_asia_20261208/）。
 #   中国区实时翻译按 PROBE_RATE 抽样，真请求流完后发合成句给各臂。到 PROBE_UNTIL 自动停；马上关 = PROBE_ARMS 置空再部署。

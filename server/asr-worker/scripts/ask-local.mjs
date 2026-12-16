@@ -1,4 +1,4 @@
-// 本机跑 /v1/web/ask（部署前验收用，2026-12-16）：**真 askRoute 代码**，只换三样依赖 ——
+// 本机跑 /v1/ai/ask（部署前验收用，2026-12-16）：**真 askRoute 代码**，只换三样依赖 ——
 //   · 逐句：读本机 ~/.classlive/eval/ai_hub_20261216/sessions/<stem>.json，按 ai_hub_seed.json 映到服务器 s_…
 //     （内存 R2 + 假账本「已结课」；句号与服务器上那份逐字相同，灌课时抽查过）；
 //   · 钱包 / 限流：放行（这两样有 test-ai-ask.mjs 钉着）；
@@ -7,7 +7,7 @@
 // 不碰线上 R2 / 账本，不写任何文件。
 //
 //   node scripts/ask-local.mjs [端口=8787]
-//   CLASSLIVE_AI_ASK_URL=http://127.0.0.1:8787/v1/web/ask python3 scripts/ai_hub_eval.py run --backend hub --name …
+//   CLASSLIVE_AI_ASK_URL=http://127.0.0.1:8787/v1/ai/ask python3 scripts/ai_hub_eval.py run --backend hub --name …
 import http from "node:http";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -88,9 +88,9 @@ http.createServer(async (req, res) => {
   const request = new Request(`http://127.0.0.1:${PORT}${req.url}`, {
     method: req.method, headers: req.headers, body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
   });
-  if (req.method !== "POST" || !req.url.startsWith("/v1/web/ask")) { res.writeHead(404); res.end(); return; }
+  if (req.method !== "POST" || !/^\/v1\/(ai|web)\/ask/.test(req.url)) { res.writeHead(404); res.end(); return; }
   const ev = { name: "test1", up: "" };
   const out = await askRoute(request, env, { waitUntil: () => {} }, ev, { hash: HASH, code: "local" }, { passes, callModel });
   res.writeHead(out.status, Object.fromEntries(out.headers));
   res.end(Buffer.from(await out.arrayBuffer()));
-}).listen(PORT, "127.0.0.1", () => console.log(`ask-local: http://127.0.0.1:${PORT}/v1/web/ask（${Object.keys(seed).length} 节，effort=${EFFORT}）`));
+}).listen(PORT, "127.0.0.1", () => console.log(`ask-local: http://127.0.0.1:${PORT}/v1/ai/ask（${Object.keys(seed).length} 节，effort=${EFFORT}）`));

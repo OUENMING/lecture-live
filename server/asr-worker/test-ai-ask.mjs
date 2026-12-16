@@ -1,4 +1,4 @@
-// 2026-12-16 判据：课后 AI 中心 v0 —— POST /v1/web/ask（src/ai-ask.js；docs/PLAN-ai-hub-v0-slice-20261216.md）。
+// 2026-12-16 判据：课后 AI 中心 v0 —— POST /v1/ai/ask（src/ai-ask.js；docs/PLAN-ai-hub-v0-slice-20261216.md）。
 // 全链路真源码（handler → Passes DO → 每码 DO → 内存 R2）；只把两家模型上游（CommandCode / OpenRouter）换成假 fetch。
 //   ① 引文核对四档：原位 verified / 挪位 moved / 规整后近似 verified(fuzzy) / 丢弃；Ref 带 quoteFor 重造的引文
 //   ② 稳定前缀：同一节两问 system 逐字相同，历史接在后面；cc 请求带 reasoning_effort off
@@ -13,7 +13,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import worker from "./src/handler.js";
-import { _resetAsk, _resetCmdChat } from "./src/handler.js";
+import { _resetAsk, _resetCmdChat, aePath } from "./src/handler.js";
 import { PassCore } from "./src/passes-core.js";
 import { QuotaCore } from "./src/quota-core.js";
 import { WebSessions } from "./src/web-session.js";
@@ -116,7 +116,7 @@ function harness({ env: extra = {}, now = () => Date.UTC(2026, 11, 16, 10) } = {
   const putLines = (code, sid, lines) => send(web(`/v1/web/session/${sid}/lines`, { code, method: "PUT", body: { lines } }));
   const end = (code, sid, n) => send(web(`/v1/web/session/${sid}/end`, { code, body: { ended_at: "2026-12-16T10:00:00Z", lines_total: n, level: "none" } }));
   const ask = async (code, sid, q = "什么是弹性？", { history = [], headers = {} } = {}) => {
-    const r = await send(web("/v1/web/ask", { code, headers, body: { v: 1, scope: { kind: "session", session_id: sid }, q, history, surface: "after" } }));
+    const r = await send(web("/v1/ai/ask", { code, headers, body: { v: 1, scope: { kind: "session", session_id: sid }, q, history, surface: "after" } }));
     if (!(r.headers.get("content-type") || "").startsWith("text/event-stream")) return { status: r.status, json: await r.json() };
     const events = (await r.text()).split("\n\n").filter(Boolean).map((b) => JSON.parse(b.replace(/^data: /, "")));
     return { status: r.status, events, meta: events.find((e) => e.type === "data-meta") };
@@ -341,15 +341,25 @@ test("⑦ 坏 body 400、没这节 404、批对象超上限 413 too_long", async
   const hash = await codeHashHex(code, 16);
   const up = fakeUpstreams(() => chatJson({ found: true, segments: [] }));
   try {
-    const bad = (body) => h.send(h.web("/v1/web/ask", { code, body }));
+    const bad = (body) => h.send(h.web("/v1/ai/ask", { code, body }));
     assert.equal((await bad({ v: 1, scope: { kind: "session", session_id: "nope" }, q: "x" })).status, 400);
     assert.equal((await bad({ v: 1, scope: { kind: "session", session_id: "s_0123456789ab" }, q: "" })).status, 400);
     assert.equal((await bad({ v: 1, scope: { kind: "session", session_id: "s_0123456789ab" }, q: "x".repeat(501) })).status, 400);
     assert.equal((await bad({ v: 1, scope: { kind: "session", session_id: "s_0123456789ab" }, q: "x", history: [{ role: "system", text: "x" }] })).status, 400);
     assert.equal((await h.ask(code, "s_0123456789ab")).status, 404);
-    assert.equal((await h.send(h.web("/v1/web/ask", { code, method: "GET" }))).status, 404);
-    // 鉴权那族同其它 /v1/web/*
-    assert.equal((await h.send(h.web("/v1/web/ask", { code: null, body: {} }))).status, 401);
+    assert.equal((await h.send(h.web("/v1/ai/ask", { code, method: "GET" }))).status, 404);
+    // 鉴权那族同其它 /v1/web/*（复用 webRoute）：没码 401、不是网页客户端 403、来源不对 403
+    assert.equal((await h.send(h.web("/v1/ai/ask", { code: null, body: {} }))).status, 401);
+    assert.equal((await h.send(h.web("/v1/ai/ask", { code, body: {}, headers: { "x-classlive-client": "macos" } }))).status, 403);
+    assert.equal((await h.send(h.web("/v1/ai/ask", { code, body: {}, headers: { origin: "https://evil.example" } }))).status, 403);
+    // CORS：预检只放 POST；真请求补 Allow-Origin；别的来源不给头
+    const pre = await h.send(new Request("https://asr.bldcam.page/v1/ai/ask", { method: "OPTIONS", headers: { origin: ORIGIN } }));
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get("access-control-allow-methods"), "POST, OPTIONS");
+    assert.equal((await h.send(h.web("/v1/ai/ask", { code, body: {} }))).headers.get("access-control-allow-origin"), ORIGIN);
+    const preBad = await h.send(new Request("https://asr.bldcam.page/v1/ai/ask", { method: "OPTIONS", headers: { origin: "https://evil.example" } }));
+    assert.notEqual(preBad.status, 204);
+    assert.equal(aePath("/v1/ai/ask"), "/v1/ai/ask");
 
     const sid = await h.open(code);
     for (let i = 1; i <= ASK_MAX_OBJECTS + 1; i++) {

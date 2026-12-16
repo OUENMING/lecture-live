@@ -799,7 +799,7 @@ const AE_PATHS = new Set(["/v1/transcribe", "/v1/chat/completions", "/v1/jev", "
 /** AE 的 path 维度（2026-12-10）：/v1/web/* 按路由模板记（会话 / 任务 id 换成 :id），不再一律 "other"。
  * 只认字母数字、- 和 /，最长 64；其余（含别的前缀）照旧 "other" —— 基数有界，事件条数不变（原来就每请求一条）。 */
 export function aePath(path) {
-  if (AE_PATHS.has(path)) return path;
+  if (AE_PATHS.has(path) || path === "/v1/ai/ask") return path;
   if (!path.startsWith("/v1/web/")) return "other";
   const t = path.replace(/\/(?:s|j)_[0-9a-f]{8,32}(?=\/|$)/g, "/:id");
   return /^[a-z0-9/:_-]{1,64}$/.test(t) ? t : "other";
@@ -1592,7 +1592,8 @@ export default {
 async function route(request, env, ctx, ev, path, t0) {
   // 网页版会话账本（/v1/web/*，docs/API-web-v0-20261117.md §3）：方法不止 POST，所以排在白名单之前。
   // ⚠️ 老的四条路由与「未知路径 404」逐字不变（那一行白名单一个字都没动）。
-  if (path === "/v1/web/" || path.startsWith("/v1/web/")) return webRoute(request, env, ctx, ev, path);
+  // /v1/ai/*（课后 AI 中心，PLAN-ai-hub §4）：同一套网页鉴权（通行码 + 网页客户端 + 来源白名单 + install），见 webRoute
+  if (path === "/v1/web/" || path.startsWith("/v1/web/") || path === "/v1/ai/ask") return webRoute(request, env, ctx, ev, path);
   // runner 接口（W22，契约 CONTRACT-runner-20261120.md §3）：只认 RUNNER_TOKEN，不吃通行码、不进 passGate。
   if (path.startsWith("/v1/runner/")) return runnerRoute(request, env, path);
   // BLDdoc 服务接口（2026-12-13）：只认 DOC_SERVICE_TOKEN，不吃通行码头、不进 passGate。见 doc-routes.js。
@@ -1692,8 +1693,9 @@ const WEB_GONE_MS = 12 * 3600000;   // tombstone 可读窗口（契约 §3.4）
 function webMatch(method, path) {
   if (path === "/v1/web/session") return method === "POST" ? { kind: "open" } : null;
   if (path === "/v1/web/sessions") return method === "GET" ? { kind: "list" } : null;
-  // 课后 AI 中心 v0（2026-12-16）：问一节课，ai-ask.js
-  if (path === "/v1/web/ask") return method === "POST" ? { kind: "ask" } : null;
+  // 课后 AI 中心 v0（2026-12-16）：问一节课，ai-ask.js。路径在 /v1/ai/* 下（PLAN-ai-hub §4：AI 调用统一挂这一层），
+  // 鉴权复用 webRoute 这一套
+  if (path === "/v1/ai/ask") return method === "POST" ? { kind: "ask" } : null;
   // 按内容认课（2026-12-08，P2）：签名存 / 全量读 / 课元数据 / 否定表；2026-12-09 加认课词池
   if (path === "/v1/web/sigs") return method === "GET" ? { kind: "sigs" } : null;
   if (path === "/v1/web/course-neg") return method === "PUT" ? { kind: "neg" } : null;

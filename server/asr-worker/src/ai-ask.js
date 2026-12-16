@@ -1,4 +1,4 @@
-// 课后 AI 中心 v0：问一节课（POST /v1/web/ask，docs/PLAN-ai-hub-v0-slice-20261216.md）。
+// 课后 AI 中心 v0：问一节课（POST /v1/ai/ask，docs/PLAN-ai-hub-v0-slice-20261216.md）。
 //
 // 对外只有 `askRoute(request, env, ctx, ev, who, deps)`（handler.webRoute 鉴权 / 查码过了才调）；其余导出给测试用。
 // 一次问答 = 钱包与限流一道闸（Passes /ai/ask-gate）→ 读整节 EN（R2，结课后缓存成一个对象）→

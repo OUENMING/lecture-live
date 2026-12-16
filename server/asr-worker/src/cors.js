@@ -9,7 +9,8 @@
 // W18 加 `PATCH …/session/:id`（改课名）—— PATCH 也只在这一族放行。
 
 // /v1/doc/client-telemetry：BLDdoc 读者浏览器（class.bldcam.page/doc/，同 WEB_ORIGIN）直发阅读遥测，见 doc-routes.js
-const PATHS = new Set(["/v1/soniox/key", "/v1/chat/completions", "/v1/doc/client-telemetry"]);
+// /v1/ai/ask：课后 AI 中心问答（2026-12-16，ai-ask.js）—— 新的 AI 调用都放 /v1/ai/* 下（PLAN-ai-hub §4），只放 POST
+const PATHS = new Set(["/v1/soniox/key", "/v1/chat/completions", "/v1/doc/client-telemetry", "/v1/ai/ask"]);
 const WEB_PREFIX = "/v1/web/";
 // BLDdoc 大文件上传（doc-upload.js）：create / complete / abort 是 POST，分片是 PUT；只此一族多放 PUT
 const UPLOAD_PREFIX = "/v1/doc/upload/";

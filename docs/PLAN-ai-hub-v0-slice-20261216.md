@@ -167,3 +167,15 @@ cc 回答命中乱字检查（`garble_hits > 0`）时，用同一份请求在 Op
 2. 计费：单独一栏 `by.ask_redo`；AE 那条能看出重问没有、or 胜还是保留 cc；data-meta 加 `redo: "or_won" | "kept_cc" | "skipped_time"`。
 3. 判定：OR 那份过乱字 + 引文 + 形状三道全干净才整份替换，否则保留 cc；替换后不再在 OR 上重试。
 4. 单测：cc 乱字 OR 干净 → or_won；cc 乱字 OR 也乱 → kept_cc；时间不够 → skipped_time；cc 干净 → OR 0 次；api.deepseek.com 0 次。
+
+## 11. 模型与供应商（12-16 定，改动只动 wrangler vars）
+
+| 用途 | 现行 | 依据 |
+|---|---|---|
+| ask | OpenRouter `deepseek-v4.1-flash-1214`，order together/spot → together → modelrun/fp4，ignore deepseek；全挂回退 v4.1-flash | cc 乱字 11–18%（236 次，与温度无关）；1214·Together spot 0/39 乱字、召回 97%、p50 1.5 s、$0.00011/问 |
+| 实时翻译 | 不变：OpenRouter v4.1-flash（inference-net 优先）+ 800 ms 对冲 DeepSeek 官方 | 1214·Together spot 30 句：首字 p50 打平、p90 +240 ms（不显著）、0 乱字、便宜 57%；草稿句更短 prompt 未测。Owen：先不换 |
+
+- 价格（$/百万 token，入/缓存/出，12-16 现查）：Together spot 0.06/0.0012/0.24；DeepInfra 1214 促销 0.098/0.003/0.294（fp8，零留存）；InferenceNet v4.1-flash 0.103/0.008/0.60；DeepSeek 官方 0.30/0.006/1.20，闲时半价。
+- 待测：DeepInfra 1214 作 ask 稳定退路（Together spot 可能被抢占）。
+- 不用：fp4 当主路（回答偏短、召回 −4 点）；1214 短 prompt + 温度 0 有已知乱码（我们 ask 12k prompt 未触发）。
+- 实测数据：aieval 分支 README（runs/oA–oD、tA/tB、tr1214）。

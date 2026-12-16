@@ -554,7 +554,10 @@ async function attemptLongChat({ body, prefix, state, send }) {
 
 // callClass 只用来按类补 `reasoning_effort`（见 cmdChatBody）；**每个调用处都要传**，救援那条也一样。
 const cmdChatAttempt = (env, body, callClass = "", probe = {}) =>
-  attemptLongChat({ body, prefix: "cmd", state: cmdState, send: () => fetchCmdChat(env, body, callClass, probe) });
+  // 测试码点名档位 / 头等待的 A/B 请求：失败**不进**共享冷却（2026-12-16）——开思考的小预算会故意撞 length / 超时，
+  //   要是记进 cmdState，同一 isolate 里真用户的 cc 会被一起关 1–10 分钟。用一份用完即扔的状态。
+  attemptLongChat({ body, prefix: "cmd", state: (probe.effort || probe.headerMs || probe.stream) ? { down: 0, bad: 0 } : cmdState,
+    send: () => fetchCmdChat(env, body, callClass, probe) });
 
 const openCodeAttempt = (env, body, session, ver = "", deadlineS = 0) =>
   attemptLongChat({ body, prefix: "opencode", state: ocState, send: () => fetchOpenCode(env, body, session, ver, deadlineS) });

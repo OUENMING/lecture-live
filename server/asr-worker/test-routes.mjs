@@ -779,3 +779,16 @@ test("12d 测试码 + 点名 cc + X-ClassLive-Stream:1 + 流式 -> cc 收到 str
     assert.equal(h.calls.cc[0].body.reasoning_effort, "off");
   } finally { h.restore(); }
 });
+
+test("12e 测试码点名档位的 cc 失败不进共享冷却：之后真用户照样走 cc", async () => {
+  let n = 0;
+  const h = harness({ env: { CMD_CHAT_KEY: "cc-key", CHAT_ROUTES: "chapter=cc" },
+    cc: () => (++n === 1 ? new Response("{}", { status: 429 }) : completion("cc")) });
+  try {
+    await h.call(BODY(), { cls: "chapter", code: TEST1, extra: { "x-classlive-effort": "none" } });
+    const r = await h.call(BODY(), { cls: "chapter" });
+    await h.settle();
+    assert.equal(r.status, 200);
+    assert.equal(h.calls.cc.length, 2, "429 是测试请求吃的，真用户不该被冷却挡到 deepseek");
+  } finally { h.restore(); }
+});

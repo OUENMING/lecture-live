@@ -129,6 +129,7 @@ class Answer:
     upstream: str = ""                             # Worker 回的 x-classlive-up
     error: str = ""
     note: str = ""
+    meta: dict = field(default_factory=dict)       # hub 的 data-meta 其余字段（核引文计数、读上下文耗时…）
 
 
 SYSTEM = """你是课后学习助手。下面给你一节或几节课的逐句转录（语音识别，可能有错字）。每句开头的方括号是它的编号，例如 [S1:123]。
@@ -209,7 +210,7 @@ class Baseline:
 
 
 class Hub:
-    """AI 中心 v0：`POST /v1/ai/ask`（docs/PLAN-ai-hub-v0-slice-20261216.md §3，分支 ai-hub-v0-20261216）。
+    """AI 中心 v0：`POST /v1/web/ask`（12-16 由 /v1/ai/ask 改名；docs/PLAN-ai-hub-v0-slice-20261216.md §3，分支 ai-hub-v0-20261216）。
 
     只收单节 `session` 范围，会话要在服务器上有逐句：本机 sid → 服务器 `s_…` 的对照放
     `<data>/server_map.json`（`{"<本机 sid>": "s_…"}`），上传时句号保持 1..N 不变。
@@ -222,7 +223,7 @@ class Hub:
         import llm_client
         from cloud_translator import load_test_key
         self.key = load_test_key()
-        self.url = os.environ.get("CLASSLIVE_AI_ASK_URL") or (llm_client.base_for(self.key).rsplit("/v1", 1)[0] + "/v1/ai/ask")
+        self.url = os.environ.get("CLASSLIVE_AI_ASK_URL") or (llm_client.base_for(self.key).rsplit("/v1", 1)[0] + "/v1/web/ask")
         # 与灌课脚本同一个安装号，不多占 test1 的设备名额
         self.install = os.environ.get("AI_HUB_INSTALL", "a1b05eed0000000000000000000a1b05")
         self.effort = os.environ.get("AI_HUB_EFFORT", "")          # 测试码可点名 off / low
@@ -276,7 +277,10 @@ class Hub:
         a.text = "".join(texts)
         a.not_covered = meta.get("found") is False
         a.upstream = str(meta.get("upstream") or "")
-        a.usage = {"prompt": meta.get("tokens_in", 0), "completion": meta.get("tokens_out", 0), "cached": 0}
+        a.usage = {"prompt": meta.get("tokens_in", 0), "completion": meta.get("tokens_out", 0),
+                   "cached": meta.get("cache_hit", 0) or 0}
+        a.meta = {k: meta.get(k) for k in ("cites_total", "cites_dropped", "cites_moved", "cites_fuzzy",
+                                           "ctx_ms", "ctx_cached", "ms") if k in meta}
         if meta and not a.error and not re.match(r"^cmd:200", a.upstream):
             a.note = f"upstream:{a.upstream}"                          # v0 允许 cc → OpenRouter，记下不判废
         return a

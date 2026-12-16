@@ -7,7 +7,7 @@
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { mmss } from '#lib/time.ts';
-	import { askSession, ASK_Q_MAX, type AskErrorCode, type AskResult } from '#lib/ai/ask.ts';
+	import { askSession, ASK_Q_MAX, ASK_FIRST_TIMEOUT_MS, ASK_TIMEOUT_MS, ASK_SLOW_MS, type AskErrorCode, type AskResult } from '#lib/ai/ask.ts';
 	import { openThreads, historyOf, type ThreadMessage, type ThreadPart, type ThreadStore } from '#lib/ai/thread.ts';
 	import { findLines, type SearchLine } from '#lib/ai/search.ts';
 
@@ -31,7 +31,7 @@
 		session_not_found: '服务器上找不到这节课（可能换过通行码），这节问不了。',
 		session_deleted: '这节课在服务器上已经删除，问不了。',
 		too_long: '这节课太长，暂时问不了。',
-		timeout: '等了 15 秒没回来：问题还在，再问一次试试。',
+		timeout: '等太久没回来：问题还在，再问一次试试。',
 		upstream: '这次没答上来：问题还在，再问一次试试。',
 		network: '没连上服务器：问题还在，连上网再问一次。',
 		passcode: '通行码不能用了 —— 问给你码的人。',
@@ -46,6 +46,10 @@
 	let q = $state('');
 	let busy = $state(false);
 	let failed = $state<AskErrorCode | null>(null);
+	/** 等了超过 ASK_SLOW_MS 还没回来 */
+	let slow = $state(false);
+	/** 这一节在本页答成过一次 = 服务端缓存热了，之后按短超时等 */
+	let warm = false;
 	let input = $state<HTMLTextAreaElement>();
 
 	const tOf = $derived(new Map(lines.map((l) => [l.seq, l.t_s ?? 0])));
@@ -61,6 +65,7 @@
 		ready = false;
 		msgs = [];
 		failed = null;
+		warm = false;
 		if (!sid) {
 			ready = true;
 			return;
@@ -99,14 +104,22 @@
 		}
 		busy = true;
 		failed = null;
-		const r = await ask({ sessionId: sid, q: qq, history: historyOf(before) });
+		slow = false;
+		const slowTimer = setTimeout(() => (slow = true), ASK_SLOW_MS);
+		const r = await ask(
+			{ sessionId: sid, q: qq, history: historyOf(before) },
+			{ timeoutMs: warm ? ASK_TIMEOUT_MS : ASK_FIRST_TIMEOUT_MS }
+		);
+		clearTimeout(slowTimer);
 		busy = false;
+		slow = false;
 		if (sessionId !== sid) return;
 		if (!r.ok) {
 			failed = r.code;
 			track('hub_error', { code: r.code, ms: r.ms });
 			return;
 		}
+		warm = true;
 		const m: ThreadMessage = { role: 'assistant', parts: partsOf(r), found: r.found, meta: r.meta, at: Date.now() };
 		msgs = [...msgs, m];
 		void store.append(sid, m).catch(() => {});
@@ -120,6 +133,8 @@
 			tokens_in: r.meta?.tokens_in ?? 0,
 			tokens_out: r.meta?.tokens_out ?? 0,
 			cache_hit: r.meta?.cache_hit ?? 0,
+			hedged: r.meta?.hedged ?? false,
+			winner: r.meta?.winner ?? '',
 			again
 		});
 	}
@@ -181,8 +196,8 @@
 					<li class="a" class:none={!m.found} in:fade={{ duration: 200 }}>
 						{#each m.parts as p, i (i)}
 							{#if p.type === 'text'}
-								<p class:unverified={!p.verified} class:aside={p.text.startsWith('延伸：')}>
-									{p.text}{#if !p.verified && m.found}<span class="tag">未核实</span>{/if}
+								<p class:unverified={!p.verified && m.found}>
+									{#if p.text.startsWith('延伸：')}<span class="lead">延伸：</span>{p.text.slice(3)}{:else}{p.text}{/if}{#if !p.verified && m.found}<span class="tag">未核实</span>{/if}
 									{#if m.parts[i + 1]?.type === 'cite'}
 										{@const next = m.parts[i + 1]}
 										{#if next.type === 'cite'}
@@ -205,7 +220,7 @@
 			{/each}
 			{#if busy}
 				<li class="a loading" aria-busy="true">
-					<p class="sub">正在这节课里找…</p>
+					<p class="sub">{slow ? '这节课比较长，正在读…' : '正在这节课里找…'}</p>
 					<div class="bones" aria-hidden="true"><span></span><span></span><span class="short"></span></div>
 				</li>
 			{:else if failed}
@@ -326,8 +341,8 @@
 		line-break: strict;
 		overflow-wrap: anywhere;
 	}
-	.a p.aside {
-		color: var(--ink-2);
+	.lead {
+		color: var(--ink-3);
 	}
 	.a p.unverified {
 		color: var(--ink-3);
@@ -340,9 +355,13 @@
 		color: var(--ink-3);
 	}
 	.tag {
-		margin-left: 6px;
+		margin-left: 8px;
+		padding: 1px 6px;
+		border-radius: var(--radius-s);
+		box-shadow: inset 0 0 0 1px var(--line-2);
 		font-size: var(--fs-xs);
 		color: var(--ink-3);
+		vertical-align: 1px;
 	}
 	.cite {
 		margin-left: 6px;
@@ -465,9 +484,10 @@
 			border-color var(--fast) var(--ease),
 			box-shadow var(--fast) var(--ease);
 	}
+	/* 聚焦只有一道细环：1px 边框提到 --ink-3，不加外环。文本框在 Chrome 里鼠标点进去也算 :focus-visible，
+	   另加 outline 就永远是双环；这道边框鼠标、键盘都看得见 */
 	.box:focus-within {
-		border-color: var(--ink);
-		box-shadow: 0 0 0 3px var(--focus-ring);
+		border-color: var(--ink-3);
 	}
 	textarea {
 		flex: 1;

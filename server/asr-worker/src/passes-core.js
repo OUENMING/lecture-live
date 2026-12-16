@@ -80,12 +80,14 @@ export function aiDefaultFen(env) {
   const n = Number(String(env?.AI_DEFAULT_FEN ?? "").trim() || NaN);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_AI_FEN;
 }
-const AI_PRODUCT_RE = /^[a-z]{2,12}$/;
+const AI_PRODUCT_RE = /^[a-z][a-z_]{1,15}$/;
 // 每个产品那一格只收这几个计数（形状由这里管，调用方多给的字段丢掉）
 // ask = 课后 AI 中心问答（2026-12-16）：一问一笔，cache_hit = 输入里命中前缀缓存的 token。
 const AI_FIELDS = {
   doc: ["fen", "pages", "ocr_pages", "refine_pages", "tokens_in", "tokens_out"],
   ask: ["fen", "asks", "tokens_in", "tokens_out", "cache_hit"],
+  // 问答对冲输掉、被取消的那一路（ai-ask.js hedgeBill）：拿不到真用量，按输入估
+  ask_hedge: ["fen", "calls", "tokens_in"],
 };
 const month = (now) => new Date(now).toISOString().slice(0, 7);
 const day = (now) => new Date(now).toISOString().slice(0, 10);

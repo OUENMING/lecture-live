@@ -27,6 +27,9 @@ export interface AskMeta {
 	tokens_out: number;
 	cache_hit: number;
 	ms: number;
+	/** cc 慢时并发了 OpenRouter（服务端对冲）；winner = 用了哪家的回答 */
+	hedged?: boolean;
+	winner?: 'cc' | 'or' | '';
 }
 
 export type AskErrorCode =
@@ -58,8 +61,12 @@ export interface AskInput {
 	history?: { role: 'user' | 'assistant'; text: string }[];
 }
 
-/** 前端判超时的墙钟：服务端总截止 14 s，这里 15 s（总筹 12-16 ③：15 s 后给可重试的错） */
-export const ASK_TIMEOUT_MS = 15_000;
+/** 前端判超时的墙钟（v0-d，总筹 12-16）：每节第一问要现读整节、模型没缓存，实测 9–23 s → 45 s；
+ *  之后同一节缓存热了 → 25 s。服务端总截止 40 s（ai-ask.js ASK_DEADLINE_MS）。到点给可重试的错。 */
+export const ASK_FIRST_TIMEOUT_MS = 45_000;
+export const ASK_TIMEOUT_MS = 25_000;
+/** 等过这么久还没回来，加载文案换成「这节课比较长，正在读…」 */
+export const ASK_SLOW_MS = 8_000;
 export const ASK_Q_MAX = 500;
 export const ASK_HISTORY_MAX = 4;
 

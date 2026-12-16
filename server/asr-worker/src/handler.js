@@ -455,8 +455,13 @@ function openCodeBody(env, body) {
 // 两段预算：先等响应头，拿到头之后换成正文预算。**cc / opencode 共用这一份**。
 // ⚠️ 原来只有头那一段，`r.text()` 没有上限 —— 慢滴流能把整条笔记链拖死（同 `llm_client.CALL_DEADLINE_S` 的理由）。
 // 回 `{ r, done, phase }`：`done()` 必须调（清定时器）；`phase()` 给 catch 用，区分是头超时还是正文超时。
-async function fetchTwoPhase(url, headers, payload, headerMs, bodyMs) {
+async function fetchTwoPhase(url, headers, payload, headerMs, bodyMs, signal) {
   const ac = new AbortController();
+  // 外面要取消（问答对冲输掉的那一路）：一并 abort
+  if (signal) {
+    if (signal.aborted) ac.abort();
+    else signal.addEventListener("abort", () => ac.abort(), { once: true });
+  }
   let phase = "header";
   let timer = setTimeout(() => { phase = "header"; ac.abort(); }, headerMs);
   const done = () => clearTimeout(timer);
@@ -609,9 +614,14 @@ function askTransport(env, request, ev) {
   const ccKey = env.CMD_CHAT_KEY || env.JEV_CC_KEY;
   const ccState = probe.effort || probe.headerMs || forcedCc ? { down: 0, bad: 0 } : askCcState;
   // 截断（:length）是预算给小了、不是这家坏了：不记进冷却 / 连坏计数（不然自家那次加倍重试就把 cc 关 1–10 分钟）
-  const run = async (state, attempt) => {
+  // 对冲输掉、被我们自己取消的那一路也一样：不是这家坏了，冷却还原，记成 :cancel
+  const run = async (state, attempt, signal) => {
     const snap = { down: state.down, bad: state.bad };
     const a = await attempt();
+    if (!a.r && signal?.aborted) {
+      Object.assign(state, snap);
+      return { ok: false, tag: `${a.tag.split(":")[0]}:cancel` };
+    }
     if (!a.r && /:length$/.test(a.tag)) Object.assign(state, snap);
     return a.r ? { ok: true, json: await a.r.json(), tag: a.tag } : { ok: false, tag: a.tag };
   };
@@ -620,12 +630,12 @@ function askTransport(env, request, ev) {
     headerMs: probe.headerMs,
     ccReady: () => !!ccKey && Date.now() >= cmdState.down && Date.now() >= ccState.down,
     orReady: () => !forcedCc && !!env.OPENROUTER_KEY && Date.now() >= askOrState.down,
-    cc: (body, ms) => run(ccState, () => attemptLongChat({ body, prefix: "cmd", state: ccState, send: () => fetchTwoPhase(CMD_CHAT_URL, {
+    cc: (body, ms, signal) => run(ccState, () => attemptLongChat({ body, prefix: "cmd", state: ccState, send: () => fetchTwoPhase(CMD_CHAT_URL, {
       authorization: `Bearer ${ccKey}`, "content-type": "application/json", "user-agent": CMD_CHAT_UA,
-    }, cmdChatBody(env, body, "ask", probe), ms, 3000) })),
-    or: (body, ms) => run(askOrState, () => attemptLongChat({ body, prefix: "or", state: askOrState, send: () => fetchTwoPhase(OPENROUTER_URL, {
+    }, cmdChatBody(env, body, "ask", probe), ms, 3000, signal) }), signal),
+    or: (body, ms, signal) => run(askOrState, () => attemptLongChat({ body, prefix: "or", state: askOrState, send: () => fetchTwoPhase(OPENROUTER_URL, {
       authorization: `Bearer ${env.OPENROUTER_KEY}`, "content-type": "application/json",
-    }, fastLlmBody(env, body), ms, 3000) })),
+    }, fastLlmBody(env, body), ms, 3000, signal) }), signal),
   };
 }
 const askModel = (env, body, opts) => askUpstream(askTransport(env, opts.request, opts.ev), body, opts);

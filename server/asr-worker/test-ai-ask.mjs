@@ -72,6 +72,7 @@ function fakeUpstreams(reply) {
   const orig = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url);
+    if (u.includes("api.deepseek.com")) { calls.push({ url: u, body: null }); return new Response("{}", { status: 500 }); }
     if (u !== CC && u !== OR) return orig(url, init);
     const body = JSON.parse(init.body);
     calls.push({ url: u, body });
@@ -302,7 +303,7 @@ test("⑥ cc 失败 → OpenRouter（不打 DeepSeek）；两家都失败 → SS
   try {
     const r = await h.ask(code, sid);
     assert.equal(r.meta.upstream, "cmd:500,or:200");
-    assert.deepEqual(up.calls.map((c) => c.url), [CC, OR]);
+    assert.deepEqual(up.calls.map((c) => c.url), [CC, OR], "cc → OpenRouter，api.deepseek.com 零次");
     const orBody = up.calls[1].body;
     assert.equal(orBody.model, "deepseek/deepseek-v4.1-flash");
     assert.deepEqual(orBody.reasoning, { enabled: false });
@@ -318,6 +319,7 @@ test("⑥ cc 失败 → OpenRouter（不打 DeepSeek）；两家都失败 → SS
     assert.deepEqual(r.events.map((e) => e.type), ["start", "error", "data-meta", "done"]);
     assert.equal(r.events[1].code, "upstream");
     assert.ok(up.calls.every((c) => c.url === CC || c.url === OR), "不退 DeepSeek 直连");
+    assert.equal(up.calls.filter((c) => c.url.includes("api.deepseek.com")).length, 0, "api.deepseek.com 零次调用（Owen 12-16）");
     await new Promise((res) => setTimeout(res, 0));
     assert.equal((await h.wallet(code)).by.ask?.asks || 0, before, "失败不记账");
   } finally { up.restore(); }

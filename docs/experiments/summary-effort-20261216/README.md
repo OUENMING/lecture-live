@@ -18,9 +18,9 @@
 - low · ECON10770 S0.3：英文里出现 `2008_header8`（乱码）。
 - low · ECON10740 章 0：标题「1970–80年代企业适应与就业转移」只来自第 1 句，这一章 1–171 讲的是 AI 与就业（张冠李戴）。
 
-结论：实时总结保持 **off**（线上 chapter / merge 已是 off）。low 在三方面都更差：
+结论：实时总结保持 **off**（线上 chapter / merge / atom 已是 off）。low 在三方面都更差：
 - 慢一倍：章节 p50 约 15 s，贴着 20 s 超时。
 - 超时重试使章节调用数翻倍。
 - 4 章只出了标题，内容是空的。
 
-atom 目前在 `CMD_REASONING` 表里没有配档，建议补上 `atom:off`。原子 p50 在 off 下是 4.8 s，low 下是 11 s。
+atom 已是 off（`wrangler.toml` 里的 `CMD_REASONING` 含 `atom:off`；代码默认值里没有，只靠 env），不用改。

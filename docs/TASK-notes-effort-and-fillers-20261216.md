@@ -54,6 +54,20 @@ Owen 的标准：**可以略差，但不能有错**（与原文不符、张冠�
    核错用人工规则 + 原文定位（record-ref 的 Ref 能点回原句），不用另一个 LLM 打分当唯一判据。
 4. 交回：臂 × 错误数 × 延迟 表 + 每条错误的原文对照 + 推荐。若 off 有错而 low 没有，写清 low 的延迟代价。
 
+## 任务 D：网页自动小窗在 Windows Chrome 上 0/4（Owen 12-16 加；先诊断）
+
+现象：boluo（Windows，Chrome 159）12-15 四节课自动小窗一次都没成：
+- 09:00、09:45 两节：`pip_auto_miss`（Chrome 没触发自动进小窗；`routes/class/+page.svelte:349`）。
+- 16:03、17:10 两节：`pip_fail {auto:true, err:"Failed to execute 'requestWindow' on 'DocumentPictureInPicture': Internal error: no window"}`
+  （`lib/class/pip.svelte.ts:132`）。四节开课时都报 `pip_cap: auto`（能力探测说能用）。
+遥测：`~/.classlive/web-data/telemetry/2026-12-15/boluo/web-20261215-*/`。
+
+1. 先加载 `diagnosing-bugs`；查 Chrome 自动 PiP（`navigator.mediaSession` "enterpictureinpicture" 动作 / Document PiP 自动进入）
+   的触发条件与已知限制（Windows、Chrome 15x 版本、需要正在播放媒体 / 用户手势 / 站点设置），每条带来源 + 日期。
+2. 对照我们的代码判定两种失败各是什么原因；查别的用户 / Owen 自己（Mac）同期有没有成功过，算成功率分母。
+3. 交回：原因 + 证据 + 最小修法（含失败后给用户的手动入口提示是否到位）。修法写分支；改 `.svelte` 要 autofixer 0 问题、
+   `npm run check` 0 错，界面变化要截图；不部署。
+
 ## 硬边界
 
 - 只写分支和 `docs/experiments/` 下新目录；不 push、不部署、不改 `wrangler.toml` 的线上值。

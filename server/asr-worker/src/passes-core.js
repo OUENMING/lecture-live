@@ -455,7 +455,7 @@ export class PassCore {
       for (const f of AI_FIELDS[product]) cell[f] = num(cell[f]) + Math.floor(num(Number(body[f])));
       by[product] = cell;
       rec.by = by;
-          if (!AI_LEDGER_ONLY.has(product)) rec.fen = num(rec.fen) + Math.floor(num(Number(body.fen)));
+      if (!AI_LEDGER_ONLY.has(product)) rec.fen = num(rec.fen) + Math.floor(num(Number(body.fen)));
       return rec;
     };
     const km = `aim:${month(now)}:${code}`, kd = `aid:${day(now)}:${code}`;

@@ -132,10 +132,16 @@ export function renameCourse(meta, rawCourse) {
 // job 存在 -> dedupe（参数与首次不一致只报告，不改账本）；不存在 -> 让 DO 新建 queued 任务。
 // level "none"（2026-12-02 Owen：下课问一句要不要笔记）= 只收尾、不建任务（skip）；之后再来一次 std
 // （课后页「生成笔记」）照常建任务。已有任务时 none 也走 dedupe —— 笔记已经在排了，不撤。
+// 2026-12-17（Owen 定 P2a，笔记点了才生成）：任务已 failed、再来 std = 课后页「再试一次」→ retry（换一条新任务），
+// 每节最多 NOTE_RETRY_MAX 次（`meta.note_retries` 计数）；用完了照旧 dedupe，回那条 failed。
+export const NOTE_RETRY_MAX = 2;
 export function endDecision(meta, job, { lines_total, level } = {}) {
   if (meta.state === "deleted") return { error: "session_deleted" };
   if (level !== undefined && level !== null && level !== "std" && level !== "none") return { error: "bad_body" };
   if (job) {
+    if (job.status === "failed" && level === "std" && (Number(meta.note_retries) || 0) < NOTE_RETRY_MAX) {
+      return { dedupe: false, retry: true };
+    }
     return { dedupe: true, conflict: Number.isFinite(lines_total) && lines_total !== job.lines_total };
   }
   if (level === "none") return { skip: true };

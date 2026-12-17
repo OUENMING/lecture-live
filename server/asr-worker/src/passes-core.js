@@ -46,6 +46,7 @@
 
 import { REGION_NAMES, splitRef, webRef } from "./soniox-core.js";
 import { UPSTREAMS, normalizeUpstream, CLASS_RE } from "./routes.js";
+import { codeHashHex } from "./web-session-core.js";
 
 const DAY_MS = 86400000;
 export const DEFAULT_DAYS = 120;
@@ -90,7 +91,12 @@ const AI_FIELDS = {
   ask_hedge: ["fen", "calls", "tokens_in"],
   // 问答首问预热（ai-ask.js ③'）：max_tokens 1 那一次的真用量
   ask_warm: ["fen", "calls", "tokens_in", "cache_hit"],
+  // 课后笔记（2026-12-17 P2a）：runner 代用户跑的每次调用（handler 按 X-ClassLive-Bill-To 记），fen 按市场价折算
+  note: ["fen", "calls", "tokens_in", "tokens_out", "cache_hit"],
 };
+// 只记账、不扣钱包的产品：by.<产品> 照记（fen 也记），但不进月 / 日总账 `fen`，所以不占 fen_left。
+// note：Owen 12-17 D1②，测试期笔记只记账（cc 是订阅额度）；要开始扣就从这里删掉。
+const AI_LEDGER_ONLY = new Set(["note"]);
 const month = (now) => new Date(now).toISOString().slice(0, 7);
 const day = (now) => new Date(now).toISOString().slice(0, 10);
 export const DEFAULT_AI_DAY_FACTOR = 2;
@@ -434,10 +440,11 @@ export class PassCore {
   }
 
   // 记一笔：只加不减（负数 / 非数当 0），计数取整。product 缺省 doc。码不能用照样拒（别给吊销的码记账也别报错吞掉）。
+  // 不给 code、给 hash（码的 sha256 前 16 hex，runner 的 X-ClassLive-Bill-To）也行：在码表里反查（P2a 笔记记账）。
   async aiUsage(body) {
-    const { code } = body || {};
     const product = body?.product ?? "doc";
     if (!AI_PRODUCT_RE.test(product) || !AI_FIELDS[product]) return { ok: false, reason: "product" };
+    const code = body?.code !== undefined ? body.code : await this.#codeOfHash(body?.hash);
     if (!CODE_RE.test(code || "")) return { ok: false, reason: "unknown" };
     const c = await this.storage.get(`code:${code}`);
     if (!c) return { ok: false, reason: "unknown" };
@@ -448,14 +455,28 @@ export class PassCore {
       for (const f of AI_FIELDS[product]) cell[f] = num(cell[f]) + Math.floor(num(Number(body[f])));
       by[product] = cell;
       rec.by = by;
-      rec.fen = num(rec.fen) + Math.floor(num(Number(body.fen)));
+          if (!AI_LEDGER_ONLY.has(product)) rec.fen = num(rec.fen) + Math.floor(num(Number(body.fen)));
       return rec;
     };
     const km = `aim:${month(now)}:${code}`, kd = `aid:${day(now)}:${code}`;
     const a = add((await this.storage.get(km)) || {});
     const t = add((await this.storage.get(kd)) || {});
     await this.storage.put({ [km]: a, [kd]: t });
-    return { ok: true, ...this.#aiLeft(c, a.fen, t.fen, now) };
+    return { ok: true, ...this.#aiLeft(c, num(a.fen), num(t.fen), now) };
+  }
+
+  // hash -> 码：先查内存表；没有就扫一遍码表重建（码表几十条，一次 list + 几十次 sha256）。
+  // 内存表只放这个 DO 实例里（被驱逐就清空、下次再扫），不写 storage：明文码不进任何新键。
+  async #codeOfHash(hash) {
+    if (!/^[0-9a-f]{16}$/.test(hash || "")) return null;
+    if (!this.hashCode?.has(hash)) {
+      this.hashCode = new Map();
+      for (const k of (await this.storage.list({ prefix: "code:" })).keys()) {
+        const c = k.slice(5);
+        this.hashCode.set(await codeHashHex(c, 16), c);
+      }
+    }
+    return this.hashCode.get(hash) ?? null;
   }
 
   async add({ name, days, max_devices }) {

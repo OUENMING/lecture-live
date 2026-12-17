@@ -19,7 +19,7 @@
 // 规则全在 web-session-core.js（幂等 / confirmed_seq / seq_too_far / 批大小 / 状态机），这里只做 I/O。
 // ⚠️ 30 天生命周期配在桶上（`wrangler r2 bucket lifecycle add …`），代码里不删 —— 未部署。
 import {
-  SessionLedger, endDecision, jobUpdate, newSession, newId, normalizeMarks, marksUpdate, clientSidOf, renameCourse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, looseCourseKey,
+  SessionLedger, endDecision, NOTE_RETRY_MAX, jobUpdate, newSession, newId, normalizeMarks, marksUpdate, clientSidOf, renameCourse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, looseCourseKey,
   checkSig, checkCourseMeta, courseNegKey, SIG_LIST_LIMIT, NEG_MAX_PER_SESSION,
 } from "./web-session-core.js";
 
@@ -183,7 +183,10 @@ export class WebSessions extends DurableObjectBase {
     // 先选了不要、后来在课后页补要：下课时间沿用第一次的；live 表那时已删，课名 / 时区随回包交给 hub 入队
     const endedAt = meta.state === "ended" && meta.ended_at ? meta.ended_at : ended;
     const { note_skipped: _skipped, ...rest } = meta;
-    await this.storage.put(`meta:${session_id}`, withMarks({ ...rest, state: "ended", ended_at: endedAt, job_id: task.job_id }));
+    const retries = (Number(meta.note_retries) || 0) + (d.retry ? 1 : 0);   // 「再试一次」用了几次（P2a，上限在 core）
+    await this.storage.put(`meta:${session_id}`, withMarks({
+      ...rest, state: "ended", ended_at: endedAt, job_id: task.job_id, ...(retries ? { note_retries: retries } : {}),
+    }));
     return json({
       job_id: task.job_id, status: task.status, dedupe: false,
       fallback: { course: meta.course, tz: meta.tz, started_at: meta.created_at, ended_at: endedAt },
@@ -223,7 +226,11 @@ export class WebSessions extends DurableObjectBase {
       session_id: meta.session_id, course: meta.course, state: meta.state,
       created_at: meta.created_at, ended_at: meta.ended_at, lines_confirmed: meta.confirmed_seq,
       // queued / running 时 note_md 为 null（前端要显示「排队中」，M6）；笔记本身由 runner 写，W12 不做。
-      note: job ? { job_id: job.job_id, state: job.status, attempt: job.attempts || 0 } : null,
+      // P2a（12-17）：retries_left = 课后页「再试一次」还能点几次（0 就不给按钮）；queued_at = 这条任务什么时候排上的（页上「已等 N 分钟」）
+      note: job ? {
+        job_id: job.job_id, state: job.status, attempt: job.attempts || 0,
+        retries_left: Math.max(0, NOTE_RETRY_MAX - (Number(meta.note_retries) || 0)), queued_at: job.queued_at || null,
+      } : null,
       note_skipped: !job && !!meta.note_skipped,
       marks: Array.isArray(meta.marks) ? meta.marks : [],
       client_sid: meta.client_sid || "",

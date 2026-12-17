@@ -24,7 +24,10 @@ function memStorage() {
   return {
     m,
     get: async (k) => (m.has(k) ? structuredClone(m.get(k)) : undefined),
-    put: async (k, v) => { m.set(k, structuredClone(v)); },
+    put: async (k, v) => {                     // DO 的两种写法：put(k, v) 和 put({k: v, …})（钱包记账用后一种）
+      if (typeof k === "object") for (const [kk, vv] of Object.entries(k)) m.set(kk, structuredClone(vv));
+      else m.set(k, structuredClone(v));
+    },
     delete: async (k) => { for (const kk of [].concat(k)) m.delete(kk); },
     list: async ({ prefix = "" } = {}) => new Map([...m].filter(([k]) => k.startsWith(prefix))),
   };
@@ -128,7 +131,7 @@ function harness() {
   const settle = () => Promise.all(pending.splice(0));
   const open = async (code, course = "ECON10740") =>
     (await (await send(web("/v1/web/session", { code, body: { course, tz: "Europe/Dublin" } }))).json()).session_id;
-  return { env, ae, req, send, web, run, addCode, settle, open };
+  return { env, ae, pass, req, send, web, run, addCode, settle, open };
 }
 
 // 一节课从头走到「可领任务」：开课（通知点①）→ 两批逐句（通知点②）→ 下课（通知点③）。
@@ -452,6 +455,48 @@ test("R6 计费头：只有 runner 码认 X-ClassLive-Bill-To（chat / jev 两�
   } finally {
     globalThis.fetch = origFetch;
     console.log = origLog;
+  }
+});
+
+// P2a（Owen 12-17 D1②）：runner 代跑笔记的调用按 Bill-To 记进那枚码的 by.note，只记账不扣（fen_left 不动）；
+// 实时总结（atom）不记；不带 Bill-To 的不记。
+test("R6b 笔记记账：note / legacy 记进 by.note（calls / token / 市场价分），不占钱包；atom / 无头不记", async () => {
+  const h = harness();
+  const runnerCode = await h.addCode("runner");
+  const amyCode = await h.addCode("amy");
+  const billTo = await codeHashHex(amyCode, 16);
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith("https://api.deepseek.com/")) {
+      return new Response(JSON.stringify({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 100000, completion_tokens: 50000, prompt_cache_hit_tokens: 40000 } }),
+      { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error("unexpected upstream " + url);
+  };
+  h.env.DEEPSEEK_KEY = "sk-test";
+  try {
+    const before = await h.pass.aiCheck({ code: amyCode });
+    const chat = (cls, bill = billTo) => h.send(h.req("/v1/chat/completions", {
+      headers: {
+        authorization: `Bearer ${runnerCode}`, "x-classlive-install": INSTALL, "content-type": "application/json",
+        ...(cls ? { "x-classlive-call": cls } : {}), ...(bill ? { "x-classlive-bill-to": bill } : {}),
+      },
+      body: JSON.stringify({ model: "deepseek-flash", max_tokens: 64, messages: [{ role: "user", content: "hi" }] }),
+    })).then((r) => r.text());
+    await chat("note");
+    await chat("");          // legacy = runner 补译漏译句
+    await chat("atom");      // 课上实时总结：不算笔记
+    await chat("note", null); // 不带 Bill-To：不知道记给谁
+    await h.settle();
+    const after = await h.pass.aiCheck({ code: amyCode });
+    // 210/6/810 分每百万：60k×210 + 40k×6 + 50k×810 = 12.6 + 0.24 + 40.5 = 53.34 → 向上取整 54 分 / 次（priceFen）
+    assert.deepEqual(after.by.note, { fen: 108, calls: 2, tokens_in: 200000, tokens_out: 100000, cache_hit: 80000 });
+    assert.equal(after.used_fen, before.used_fen, "只记账：月总账不动");
+    assert.equal(after.fen_left, before.fen_left, "只记账：钱包余额不动");
+    assert.equal((await h.pass.aiCheck({ code: runnerCode })).by.note, undefined, "不记到 runner 自己头上");
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });
 

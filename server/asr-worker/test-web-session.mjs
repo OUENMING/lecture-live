@@ -83,8 +83,7 @@ const doStub = (core) => ({
   get: () => ({ fetch: async (u, init) => core.handle(new Request(u, init)) }),
 });
 
-function harness() {
-  const now = T0;
+function harness(now = T0) {
   const pass = new PassCore(memStorage(), () => now);
   const quota = new QuotaCore(memStorage(), () => now);
   const env = {
@@ -347,6 +346,85 @@ test("S7b end 带标记：记进账本（去重升序、只留正整数）；不
   const c = await open();
   assert.equal((await end(c, { lines_total: 2 })).status, 202);
   assert.deepEqual((await state(c)).marks, [], "老网页不带 marks：空数组");
+});
+
+// ---------- P2a 笔记点了才生成（Owen 12-17：D1② 门槛只看 fen_left > 0；失败可「再试一次」≤ 2 次）----------
+const sessionDo = async (h, code) => h.env.WEB_SESSIONS.get(await codeHashHex(code, 16));
+const failJob = async (h, code, sid) => {
+  const st = await (await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "GET" }))).json();
+  const r = await (await sessionDo(h, code)).fetch(new Request("https://web-sessions/job_update", {
+    method: "POST", body: JSON.stringify({ session_id: sid, job_id: st.note.job_id, status: "failed", attempt: 3 }),
+  }));
+  assert.equal(r.status, 200);
+};
+
+test("S7f 钱包门槛：月初（12-01）新码、零用量也能生成（日闸 64 分 > 0）；钱包空了照样下课、回 402、标只要字幕", async () => {
+  const h = harness(Date.UTC(2026, 11, 1, 8));
+  const code = await h.addCode();
+  const w = await h.pass.aiCheck({ code });
+  assert.equal(w.day_fen, 64, "floor(2 × 1000 ÷ 31)");
+  const open = async () => (await (await h.send(h.web("/v1/web/session", { code, body: { course: "X" } }))).json()).session_id;
+  const end = (sid, body) => h.send(h.web(`/v1/web/session/${sid}/end`, { code, body }));
+  const state = async (sid) => (await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "GET" }))).json();
+
+  const a = await open();
+  assert.equal((await end(a, { lines_total: 2, level: "std" })).status, 202, "月初新码能生成");
+
+  const c = await h.pass.storage.get(`code:${code}`);
+  await h.pass.storage.put(`code:${code}`, { ...c, monthly_ai_fen: 0 });   // 钱包空
+  const b = await open();
+  const r = await end(b, { lines_total: 2, level: "std" });
+  assert.equal(r.status, 402);
+  assert.equal((await r.json()).error, "wallet_empty");
+  const st = await state(b);
+  assert.equal(st.state, "ended", "照样下课（不卡在 live）");
+  assert.equal(st.note, null);
+  assert.equal(st.note_skipped, true);
+  assert.equal((await end(b, { lines_total: 2, level: "none" })).status, 200, "只要字幕不查钱包");
+  assert.equal((await end(a, { lines_total: 2, level: "std" })).status, 200, "已有任务：dedupe 照常回");
+});
+
+test("S7g 失败后「再试一次」：每次换一条新任务（retries 记在账本），第 3 次起回那条 failed", async () => {
+  const h = harness();
+  const code = await h.addCode();
+  const sid = (await (await h.send(h.web("/v1/web/session", { code, body: { course: "X" } }))).json()).session_id;
+  const end = (level = "std") => h.send(h.web(`/v1/web/session/${sid}/end`, { code, body: { lines_total: 2, level } }));
+  const state = async () => (await h.send(h.web(`/v1/web/session/${sid}`, { code, method: "GET" }))).json();
+
+  assert.equal((await end("none")).status, 200);
+  const first = await (await end()).json();
+  assert.equal((await state()).note.retries_left, 2);
+  await failJob(h, code, sid);
+  assert.equal((await end("none")).status, 200, "none 不触发重试");
+  assert.equal((await state()).note.state, "failed");
+  const ids = [first.job_id];
+  for (const n of [1, 2]) {
+    const r = await end();
+    assert.equal(r.status, 202, `第 ${n} 次重试建新任务`);
+    const jb = await r.json();
+    assert.ok(!ids.includes(jb.job_id), "新 job_id（全局队列按 job_id 去重）");
+    ids.push(jb.job_id);
+    const st = await state();
+    assert.equal(st.note.state, "queued");
+    assert.equal(st.note.retries_left, 2 - n);
+    assert.match(st.note.queued_at, /^\d{4}-\d{2}-\d{2}T/);
+    await failJob(h, code, sid);
+  }
+  const last = await end();
+  assert.equal(last.status, 200);
+  assert.equal((await last.json()).dedupe, true, "用完 2 次：回那条 failed，不再建");
+  assert.equal((await state()).note.state, "failed");
+
+  const c = await h.pass.storage.get(`code:${code}`);
+  await h.pass.storage.put(`code:${code}`, { ...c, monthly_ai_fen: 0 });
+  const sid2 = (await (await h.send(h.web("/v1/web/session", { code, body: { course: "Y" } }))).json()).session_id;
+  await h.pass.storage.put(`code:${code}`, c);
+  assert.equal((await h.send(h.web(`/v1/web/session/${sid2}/end`, { code, body: { lines_total: 2, level: "std" } }))).status, 202);
+  await failJob(h, code, sid2);
+  await h.pass.storage.put(`code:${code}`, { ...c, monthly_ai_fen: 0 });
+  const empty = await h.send(h.web(`/v1/web/session/${sid2}/end`, { code, body: { lines_total: 2, level: "std" } }));
+  assert.equal(empty.status, 402, "钱包空时点「再试一次」：402，不建任务");
+  assert.equal((await state()).note.retries_left, 0);
 });
 
 test("S7c 课上标记 PUT …/marks：全量覆盖、同一份回 dedupe（core 判 changed=false 时 DO 不写）、只收 live；下课后 409 不改 /end 那份", async () => {

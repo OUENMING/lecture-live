@@ -52,7 +52,7 @@ export interface LiveHandle {
 	readonly sync: SyncView | null;
 	/** 下课：收尾会话 → 推完最后几句 → 记下课时间 / 报下课 → 释放 Python。幂等（只认第一次的 reason）。
 	 *  `reason` 进 class_report / class_end 遥测：谁收的这节课（2026-11-30 前看不出来，只能靠时间对） */
-	end(reason?: EndReason, opts?: { note?: boolean }): Promise<void>;
+	end(reason?: EndReason): Promise<void>;
 	/**
 	 * 今天的网页额度大约在哪一刻（墙钟毫秒）用完；`null` = 不限 / Worker 没给。
 	 * 每领一次 key 按 `web_rt_left_s` 刷新（2026-11-30 前没读它：额度提示是死代码）。
@@ -275,7 +275,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 	}
 
 	let ending: Promise<void> | null = null;
-	const end = (reason: EndReason = 'unknown', opts: { note?: boolean } = {}) =>
+	const end = (reason: EndReason = 'unknown') =>
 		(ending ??= (async () => {
 			// 先同步摘掉「正在上的课」记录、停心跳（第一个 await 之前）：收尾要好几秒，这期间回到上课页不许把
 			// 这节正在下课的课「接回」去。2026-12-02 Owen 实测：离开上课页马上回来 → 接回 → 旧页面那边按「要笔记」
@@ -294,7 +294,6 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 					caps: session.caps(),
 					sync: syncer?.state() ?? null,
 					persistent: !!store,
-					note: opts.note !== false,
 					// ❓ 课上标记（桌面 `.lost.jsonl` 的网页版）：只记句号，不记内容
 					marks: marksSafe(session_id)
 				});
@@ -302,7 +301,7 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 				for (const r of session.rows) persist(r.id, r.en, r.zh);
 				await writing.catch(() => {});
 				// 先把最后几句推完再记下课：顺序反过来服务端会拒收尾批（409 session_ended）
-				await syncer?.end({ note: opts.note, marks: marksSafe(session_id) }).catch(() => {});
+				await syncer?.end({ marks: marksSafe(session_id) }).catch(() => {});
 				await store?.closeSession(session_id).catch(() => {});
 				// 不等：录音最后一段 / 遥测尾批在后台收（≤4 s），下课跳课后页不被它拖住
 				void tele;

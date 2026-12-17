@@ -46,7 +46,12 @@ function fake(views: (SessionView | Error)[], html: (string | null)[] = []) {
 test('还没开始写 → waiting，带上实时总结垫着，继续轮询', async () => {
 	const { api } = fake([sess({ state: 'queued' })]);
 	const r = await noteLoader(api, ID)();
-	assert.deepEqual(r, { value: { status: 'waiting', summary: SUM, expires: null } });
+	assert.deepEqual(r, { value: { status: 'waiting', summary: SUM, expires: null, queuedAt: null } });
+});
+
+test('排上队的时刻（P2a「已等 N 分钟」）：queued_at 换成毫秒；老 Worker 不给 = null', async () => {
+	const r = await noteLoader(fake([sess({ state: 'running', queued_at: '2026-12-17T10:00:00Z' })]).api, ID)();
+	assert.equal(r.value.queuedAt, Date.parse('2026-12-17T10:00:00Z'));
 });
 
 test('正在写 → writing；没有任务也没跳过 → waiting', async () => {
@@ -71,15 +76,17 @@ test('账本说 done、HTML 还没到 → 当作还在写，下一轮再取', as
 	assert.deepEqual(calls, ['session', 'note', 'session', 'note']);
 });
 
-test('下课时选了只要字幕 → skipped 并停（不再问总结）', async () => {
+test('还没要笔记（P2a：下课都不排）→ skipped 并停，实时总结照样垫在生成卡下面', async () => {
 	const { api, calls } = fake([sess(null, { note_skipped: true })]);
-	assert.deepEqual(await noteLoader(api, ID)(), { value: { status: 'skipped' }, done: true });
-	assert.deepEqual(calls, ['session']);
+	assert.deepEqual(await noteLoader(api, ID)(), { value: { status: 'skipped', summary: SUM }, done: true });
+	assert.deepEqual(calls, ['session', 'summary']);
 });
 
-test('写失败 → failed 并停，总结照给', async () => {
-	const r = await noteLoader(fake([sess({ state: 'failed' })]).api, ID)();
-	assert.deepEqual(r, { value: { status: 'failed', summary: SUM, expires: null }, done: true });
+test('写失败 → failed 并停，总结照给；「再试一次」次数从服务端来，老 Worker 不给 = 0', async () => {
+	const r = await noteLoader(fake([sess({ state: 'failed', retries_left: 2 })]).api, ID)();
+	assert.deepEqual(r, { value: { status: 'failed', summary: SUM, expires: null, retriesLeft: 2 }, done: true });
+	const old = await noteLoader(fake([sess({ state: 'failed' })]).api, ID)();
+	assert.equal(old.value.retriesLeft, 0);
 });
 
 test('服务器上没这节 / 已删 → missing / gone 并停；别的错往外抛（交给轮询退避）', async () => {

@@ -11,7 +11,7 @@
 	import { page } from '$app/state';
 	import Stream from '#lib/ui/Stream.svelte';
 	import PipCaptions from '#lib/ui/PipCaptions.svelte';
-	import EndDialog, { defaultNote } from '#lib/ui/EndDialog.svelte';
+	import EndDialog from '#lib/ui/EndDialog.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
 	import MicMenu from '#lib/ui/MicMenu.svelte';
 	import LevelBars from '#lib/ui/LevelBars.svelte';
@@ -175,7 +175,7 @@
 		void elapsed;
 		return live?.sync ?? null;
 	});
-	/** 下课弹窗开着（点「下课」先问要不要笔记，见 EndDialog） */
+	/** 下课确认弹窗开着（点「下课」先确认一下，见 EndDialog） */
 	let endAsk = $state(false);
 	/** 整节课上了多少秒：接回的课把之前那页也算上 */
 	const classS = () => elapsed + (live?.t_base ?? 0);
@@ -450,7 +450,7 @@
 				.then((h) => {
 					if (gone) {
 						// 还没连上就离开了：一句都没上过，不排笔记（原来不带 note → 默认生成，2026-12-02 e2e 抓到）
-						void h.end('leave', { note: false });
+						void h.end('leave');
 						return;
 					}
 					live = h;
@@ -483,9 +483,8 @@
 			gone = true;
 			screenLock?.release();
 			unHidden();
-			// 离开上课页 = 下课；要不要笔记按整节时长（同自动下课，≥10 分钟才生成）。原来不带 note → 默认生成，
-			// 坐了半分钟走开也排一份笔记（2026-12-02）
-			void live?.end('leave', { note: defaultNote(classS()) });
+			// 离开上课页 = 下课（只收尾；笔记在课后页点了才生成，Owen 12-17 P2a）
+			void live?.end('leave');
 		};
 	});
 
@@ -557,10 +556,10 @@
 	}
 
 	/**
-	 * 下课。`force=false`（点「下课」）→ 先弹卡问要不要笔记，选了再带着 `note` 回来；
-	 * 自动下课 / 离开回来答「下课了」不弹卡，按整节课时长定（`defaultNote`：≥10 分钟生成）。
+	 * 下课。`force=false`（点「下课」）→ 先弹卡确认；自动下课 / 离开回来答「下课了」不弹卡。
+	 * 下课都不排笔记：课后页点「生成笔记」才生成（Owen 12-17 P2a）。
 	 */
-	async function endClass(force = false, reason: EndReason = 'user', note?: boolean) {
+	async function endClass(force = false, reason: EndReason = 'user') {
 		if (!force && live) {
 			if (!ending) endAsk = true;
 			return;
@@ -573,7 +572,7 @@
 			ending = true;
 			const h = live;
 			// OCR C：end 抛了（断网 / 写盘失败）也要接着进课后页，别卡在「正在收尾…」
-			await h.end(reason, { note: note ?? defaultNote(classS()) }).catch((e: unknown) => console.warn('下课收尾出错', e));
+			await h.end(reason).catch((e: unknown) => console.warn('下课收尾出错', e));
 			// 下课不再自动下载（Owen 12-09）：字幕都在服务器和这台电脑上，课后页随时能下
 			await goto(`/after?session=${encodeURIComponent(h.session_id)}`);
 			return;
@@ -706,9 +705,9 @@
 		</div>
 	</div>
 
-	<!-- 下课问要不要笔记：挂在 .stage 外面（.stage > * 的 margin / max-width 会把居中的弹窗顶到左上） -->
+	<!-- 下课确认：挂在 .stage 外面（.stage > * 的 margin / max-width 会把居中的弹窗顶到左上） -->
 	{#if endAsk}
-		<EndDialog classS={classS()} theme={prefs.theme} onchoose={(note) => void endClass(true, 'user', note)} oncancel={() => (endAsk = false)} />
+		<EndDialog classS={classS()} theme={prefs.theme} onend={() => void endClass(true, 'user')} oncancel={() => (endAsk = false)} />
 	{/if}
 
 	<main class="stage">

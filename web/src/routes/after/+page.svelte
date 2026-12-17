@@ -20,7 +20,7 @@
 	import { renameCourse, retryPendingRenames, COURSE_MAX } from '#lib/after/rename.ts';
 	import { downloadMarkdown, downloadNoteHtml as saveNoteHtml, noteTitle } from '#lib/after/export.ts';
 	import { createTelemetry, type Telemetry } from '#lib/telemetry/index.ts';
-	import { isServerSessionId, type LiveSummary } from '#lib/api/index.ts';
+	import { ApiError, isServerSessionId, type LiveSummary } from '#lib/api/index.ts';
 	import { watchNote, type NoteStatus } from '#lib/after/note-watch.ts';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import NameAsk from '#lib/after/NameAsk.svelte';
@@ -285,6 +285,10 @@
 	let noteHtml = $state('');
 	let noteSummary = $state<LiveSummary | null>(null);
 	let noteError = $state('');
+	/** failed 时「再试一次」还能点几次（服务端给，P2a） */
+	let noteRetriesLeft = $state(0);
+	/** 任务排上的时刻（毫秒）：写笔记那几分钟显示「已等 N 分钟」 */
+	let noteQueuedAt = $state<number | null>(null);
 	type View = 'note' | 'lines' | 'ask';
 	let view = $state<View>('note');
 	/** 用户自己点过「字幕」就别再替他切回来 */
@@ -328,17 +332,19 @@
 		pickView('lines');
 	}
 
-	/** 下课时选了「只要字幕」→ 这里补要：重新下课一次（level std，服务端只在还没有任务时建一条），再从头轮询 */
+	/** 笔记点了才生成（Owen 12-17 P2a）：下课只收尾，这里要笔记 = 再下课一次（level std）。
+	 *  服务端只在还没有任务、或上一条失败且还能重试时建一条；钱包空了回 402（照常显示生成卡 + 一句原因），再从头轮询 */
 	let askAgain = $state(0);
 	let asking = $state(false);
 	async function wantNote() {
 		if (!serverId || asking) return;
 		asking = true;
+		noteError = '';
 		try {
 			await api.endSession(serverId, { ended_at: Date.now(), lines_total: lines.length, level: 'std', marks: [...marked] });
 			askAgain += 1;
-		} catch {
-			noteError = '没连上服务器，等会儿再点一次';
+		} catch (e) {
+			noteError = e instanceof ApiError && e.reason === 'wallet_empty' ? e.message : '没连上服务器，等会儿再点一次';
 		} finally {
 			asking = false;
 		}
@@ -365,11 +371,28 @@
 				return;
 			}
 			noteStatus = v.status;
-			if (v.status === 'skipped' && !viewPicked) view = 'lines';
+			noteRetriesLeft = v.retriesLeft ?? 0;
+			noteQueuedAt = v.queuedAt ?? null;
 			if (v.html) noteHtml = v.html;
 			if (v.summary) noteSummary = v.summary;
 		});
 		return () => w.stop();
+	});
+	// 写笔记时「已等 N 分钟」：30 s 走一格，不写了就停
+	let nowMs = $state(Date.now());
+	$effect(() => {
+		if (!noteQueuedAt) return;
+		nowMs = Date.now();
+		const t = setInterval(() => (nowMs = Date.now()), 30_000);
+		return () => clearInterval(t);
+	});
+	const waitedMin = $derived(noteQueuedAt ? Math.max(0, Math.floor((nowMs - noteQueuedAt) / 60_000)) : null);
+	// 笔记真出现在屏幕上记一次（P2a 量具）：after_view 只在进页时记，人在页上等到笔记出来它不会再记
+	let shownFor = '';
+	$effect(() => {
+		if (!meta || noteStatus !== 'done' || !noteHtml || view !== 'note' || shownFor === meta.session_id) return;
+		shownFor = meta.session_id;
+		track('note_shown', {});
 	});
 	function downloadNoteHtml() {
 		if (!noteHtml) return;
@@ -490,8 +513,8 @@
 					</div>
 				{:else if noteStatus === 'skipped'}
 					<div class="state">
-						<h2>下课时选了只要字幕</h2>
-						<p class="muted">想要笔记的话现在也能生成：服务器把整节课整理成速览、知识点、例题、自测，一般几分钟。</p>
+						<h2>这节还没有笔记</h2>
+						<p class="muted">点一下，服务器把整节课整理成速览、知识点、例题、自测。一般 5–15 分钟，可以先关掉页面，好了再回来看。</p>
 						<div class="state-actions">
 							<button class="btn primary" type="button" onclick={wantNote} disabled={asking}>{asking ? '正在排队…' : '生成笔记'}</button>
 							<button class="btn quiet" type="button" onclick={() => pickView('lines')}>看字幕</button>
@@ -501,14 +524,23 @@
 				{:else if noteStatus === 'failed'}
 					<div class="state">
 						<h2>笔记没写成</h2>
-						<p class="muted">服务器整理笔记那一步没跑完。字幕都在，可以下载；{noteSummary?.chapters.length ? '下面是课上的实时总结。' : ''}</p>
+						<p class="muted">
+							服务器整理笔记那一步没跑完。{noteRetriesLeft > 0 ? '可以再试一次；' : ''}字幕都在，可以下载{noteSummary?.chapters.length ? '，下面是课上的实时总结' : ''}。
+						</p>
+						<div class="state-actions">
+							{#if noteRetriesLeft > 0}
+								<button class="btn primary" type="button" onclick={wantNote} disabled={asking}>{asking ? '正在排队…' : '再试一次'}</button>
+							{/if}
+							<button class="btn quiet" type="button" onclick={() => pickView('lines')}>看字幕</button>
+						</div>
+						{#if noteError}<p class="hint" role="alert">{noteError}</p>{/if}
 					</div>
 				{:else}
 					<div class="state writing" aria-live="polite">
 						<div class="track" aria-hidden="true"><span></span></div>
 						<h2>{noteStatus === 'writing' ? '笔记正在写' : noteStatus === 'loading' ? '正在问服务器…' : '笔记排上队了'}</h2>
 						<p class="muted">
-							服务器把整节课的字幕整理成笔记：速览、知识点、例题、自测。一般几分钟，好了这里自动出来，不用刷新，也可以先关掉页面晚点再来。
+							服务器把整节课的字幕整理成笔记：速览、知识点、例题、自测。{waitedMin !== null ? `已等 ${waitedMin} 分钟，` : ''}一般 5–15 分钟，好了这里自动出来，不用刷新，也可以先关掉页面晚点再来。
 						</p>
 						{#if noteError}<p class="hint">这会儿连不上服务器，稍后自动再试。</p>{/if}
 					</div>

@@ -383,19 +383,16 @@ test('下课：先 flush 补齐再 endSession（lines_total 是本节句数）�
 	sync.stop();
 });
 
-test('下课选了「只要字幕」：endSession 带 level none；默认（不说）是 std', async () => {
-	for (const [opts, level, say] of [
-		[{ note: false }, 'none', '已上传'],
-		[undefined, 'std', '已上传 —— 笔记在生成']
-	] as const) {
+test('下课只收尾、不排笔记（Owen 12-17 P2a：笔记点了才生成）：endSession 一律 level none', async () => {
+	for (const opts of [undefined, { marks: [3] }]) {
 		const store = memoryStore({ now: () => 0 });
 		await store.append(line(1));
 		const clk = fakeClock();
 		const { api, ends } = fakeApi();
 		const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api, clock: clk.clock });
 		await sync.end(opts);
-		assert.equal(ends[0]?.level, level);
-		assert.equal(sync.state().message, say);
+		assert.equal(ends[0]?.level, 'none');
+		assert.equal(sync.state().message, '已上传');
 		sync.stop();
 	}
 });
@@ -403,7 +400,7 @@ test('下课选了「只要字幕」：endSession 带 level none；默认（不�
 test('下课把课上标记（服务端句号）随 endSession 交出去；没给就是 undefined', async () => {
 	for (const [opts, want] of [
 		[{ marks: [49, 153] }, [49, 153]],
-		[{ note: false, marks: [7] }, [7]],
+		[{ marks: [7] }, [7]],
 		[undefined, undefined]
 	] as const) {
 		const store = memoryStore({ now: () => 0 });
@@ -411,7 +408,7 @@ test('下课把课上标记（服务端句号）随 endSession 交出去；没�
 		const clk = fakeClock();
 		const { api, ends } = fakeApi();
 		const sync = attachSync({ store, local_session_id: LOCAL, course: 'X', api, clock: clk.clock });
-		await sync.end(opts as { note?: boolean; marks?: number[] } | undefined);
+		await sync.end(opts as { marks?: number[] } | undefined);
 		assert.deepEqual(ends[0]?.marks, want);
 		sync.stop();
 	}

@@ -65,9 +65,10 @@ export interface AttachedSync {
 	marks(seqs: readonly number[]): void;
 	/** 不等防抖，现在把待发的标记发出去（页面隐藏时）；没有待发就什么都不做 */
 	flushMarks(): Promise<void>;
-	/** 下课：flush → endSession；可重复调用，只发一次。`note: false` = 只收尾、不排笔记（下课弹窗选了「只要字幕」）。
+	/** 下课：flush → endSession；可重复调用，只发一次。下课只收尾、不排笔记（level none）——
+	 *  笔记改成课后页点了才生成（Owen 12-17 P2a）。
 	 *  `marks` = 课上标记的服务端句号，随下课一起交给服务端（笔记里的 ❓ 没听懂那一节靠它） */
-	end(opts?: { note?: boolean; marks?: number[] }): Promise<void>;
+	end(opts?: { marks?: number[] }): Promise<void>;
 	/** 停掉所有定时器（不改服务端状态） */
 	stop(): void;
 }
@@ -292,8 +293,7 @@ export function attachSync(p: AttachParams): AttachedSync {
 	/** 本机还有没推上去的句子吗（读不了就当没有：别卡住下课） */
 	const hasPending = async () => (await p.store.pending(p.local_session_id).catch(() => [])).length > 0;
 
-	const end = (opts: { note?: boolean; marks?: number[] } = {}) => {
-		const note = opts.note !== false;
+	const end = (opts: { marks?: number[] } = {}) => {
 		// 标记随下课一起交（最终版）：还没发的防抖不用再发
 		marksDone = true;
 		marksTimer?.();
@@ -317,9 +317,9 @@ export function attachSync(p: AttachParams): AttachedSync {
 			syncher?.stop();
 			const lines = await p.store.linesOf(p.local_session_id).catch(() => []);
 			try {
-				await p.api.endSession(id, { ended_at: clock.now(), lines_total: lines.length, level: note ? 'std' : 'none', marks: opts.marks });
+				await p.api.endSession(id, { ended_at: clock.now(), lines_total: lines.length, level: 'none', marks: opts.marks });
 				phase = 'synced';
-				message = note ? '已上传 —— 笔记在生成' : '已上传';
+				message = '已上传';
 			} catch (e) {
 				if (kindOf(e) === 'gone') return gone();
 				if (reasonOf(e) === 'session_ended') return alreadyEnded();

@@ -119,7 +119,7 @@ import { adminTail } from "./admin-tail.js";
 import { TERMS_KINDS, adminTermsAll, adminTermsSeed, adminTermsStats, coursePoolRoute, matchTermsPath, mergeSessionTerms, termsRoute } from "./web-terms.js";
 import { DATA_KINDS, adminWeb, dataRoute, matchDataPath, purgeTestData } from "./web-telemetry.js";
 import { docRoute } from "./doc-routes.js";
-import { askRoute, askUpstream, _resetAskWarm } from "./ai-ask.js";
+import { askRoute, askUpstream, _resetAskWarm, priceFen } from "./ai-ask.js";
 import { MATERIALS_KINDS, matchMaterialsPath, materialsRoute } from "./web-materials.js";
 import { RECAP_KINDS, attachSessionTitles, matchRecapPath, webRecapRoute } from "./web-recap.js";
 import { artifactRoute, hubSend, hubFetch, matchArtifactPath, runnerRoute, webLinesGetRoute, withTimeout } from "./runner-routes.js";
@@ -855,6 +855,18 @@ function reportUsage(env, ctx, payload) {
   ctx?.waitUntil?.(p);
 }
 
+// 课后笔记记账（2026-12-17 P2a，Owen 定 D1②）：runner 代用户跑笔记的那几类调用，按 X-ClassLive-Bill-To
+// 记进 Passes 的 by.note（市场价折分，同 ask 的 priceFen）。测试期只记账不扣钱包（passes-core AI_LEDGER_ONLY）。
+// 实时总结（atom / chapter）是课上的事，不算笔记、不记；legacy = runner 补译漏译句（没带调用类）。
+const NOTE_BILL_CLASSES = new Set(["note", "note-build", "merge", "polish", "recap", "recap-ref", "legacy"]);
+function billNote(env, ctx, ev, u) {
+  if (!ev.bill_to || !u || !NOTE_BILL_CLASSES.has(ev.call_class)) return;
+  const f = usageFields(u);
+  const p = passes(env, "/ai/usage", { hash: ev.bill_to, product: "note", calls: 1, ...f, fen: priceFen(env, f, ev.model) })
+    .catch((e) => logPassesErr("ai_usage_note", e));
+  ctx?.waitUntil?.(p);
+}
+
 // 客户端版本（3.9.4.1 起发）。⚠️ 这个头**由客户端控制**：这里先砍长度，
 // 形状合法性由 passes-core.usage() 自己判 —— 存储不变量归那个模块管。
 const clientVer = (request) => (request.headers.get("x-classlive-version") || "").slice(0, 16);
@@ -1217,6 +1229,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
         usage = u;
         Object.assign(ev, usageFields(u));
         ev.done_ms = Date.now() - ev.t0;
+        billNote(env, ctx, ev, u);
         if (await ok) return passes(env, "/usage", { code, ver: clientVer(request), ...usageFields(u) });
       })
       .catch(() => {});
@@ -1243,6 +1256,7 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   }
   ev.reasoning_tok = Number(u?.completion_tokens_details?.reasoning_tokens ?? 0) || 0;
   ctx?.waitUntil?.(ok.then((y) => { if (y) reportUsage(env, ctx, { code, ver: clientVer(request), ...usageFields(u) }); }));
+  billNote(env, ctx, ev, u);
   return new Response(text, { status: up.status, headers });
 }
 
@@ -1972,12 +1986,25 @@ async function webRoute(request, env, ctx, ev, path) {
   if (hit.kind === "end") {
     const body = await readWebBody(request);
     if (body.error) return json(413, { error: body.error });
+    // 钱包门槛（2026-12-17 P2a，Owen 定 D1②）：要笔记（level 不是 none）先看 AI 钱包还有没有余额（fen_left > 0，同 ask）。
+    // 空了照样下课（改成 none：只收尾、标「只要字幕」），回 402 wallet_empty —— 老网页下课时带 std 也不会卡在没下课。
+    // 已有任务（dedupe）照常回；查不到钱包（Passes 出错）放行：测试期笔记只记账，不为它挡下课。
+    let level = body.json?.level;
+    let wallet = null;
+    if (level !== "none") {
+      wallet = await passes(env, "/ai/check", { code }).then((r) => r.json()).catch((e) => { logPassesErr("ai_check_note", e); return null; });
+      if (wallet?.ok && !(wallet.fen_left > 0)) level = "none";
+      else wallet = null;
+    }
     const dr = await call("/end", {
       session_id: hit.id, ended_at: body.json?.ended_at,
-      lines_total: body.json?.lines_total, level: body.json?.level, marks: body.json?.marks,
+      lines_total: body.json?.lines_total, level, marks: body.json?.marks,
     });
     const jb = await dr.json().catch(() => ({ error: "upstream" }));
     if (jb.error) return json(DO_ERROR_STATUS[jb.error] ?? 502, jb);
+    if (wallet && (jb.status === "skipped" || jb.status === "failed")) {
+      return json(402, { error: "wallet_empty", limit: wallet.limit || "month" });
+    }
     // hub 通知点③（§2 表）：**新建**了任务（202）才入队 + 删 live（dedupe 的 200 不动）。
     // await 最多 2 s；失败只记日志，照常回 202 —— cron 的 /sweep 只补 live，丢 enqueue 的补救不做（记账）。
     if (dr.status === 202) {

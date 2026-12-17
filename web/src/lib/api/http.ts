@@ -25,6 +25,8 @@ const REASONS: Record<string, { kind: ApiErrorKind; say: string }> = {
 	devices: { kind: 'devices', say: '这个码能用的设备数满了 —— 问给你码的人' },
 	quota_exceeded: { kind: 'quota', say: '今天的额度用完了，明天自动恢复' },
 	rate_limited: { kind: 'quota', say: '请求太密了，等一分钟再试' },
+	// AI 钱包空了（课后笔记 / 问答，2026-12-17 P2a）
+	wallet_empty: { kind: 'quota', say: 'AI 额度不够生成这节笔记：明天再来；还不行就问给你码的人' },
 	// 网页会话账本（API-web-v0 §3）：这几种是「这节课怎么了」，不是码的问题
 	not_found: { kind: 'not_found', say: '服务器上没有这节课 —— 可能换过通行码' },
 	session_ended: { kind: 'server', say: '这节课已经下课了 —— 后续的句子不再上传' },

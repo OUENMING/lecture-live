@@ -74,8 +74,8 @@ export class RunnerHub extends DurableObjectBase {
     return status === 204 ? new Response(null, { status: 204 }) : json(out, status);
   }
 
-  // 关页没下课的课：把每码账本那一节标成已结束（ended_at = 最后一句的时间）。
-  // 有句子 -> DO 建好笔记任务（202），这里再入全局队列；一句都没有 -> DO 只收尾不建任务（200 abandoned）。
+  // 关页没下课的课：把每码账本那一节标成已结束（ended_at = 最后一句的时间），**不排笔记**
+  // （Owen 12-17 P2a：笔记点了才生成 —— 有句子的标「只要字幕」，课后页点「生成笔记」再走正常下课那条路入队；一句都没有 -> abandoned）。
   // 任何一节失败只记日志、不影响别的（cron 没有重试；下一轮 live 已删就不会再来，账本里残留 live 属已知小缺口）。
   async #endIdle(idle) {
     if (!this.env.WEB_SESSIONS) return 0;
@@ -83,17 +83,10 @@ export class RunnerHub extends DurableObjectBase {
     for (const v of idle) {
       try {
         const stub = this.env.WEB_SESSIONS.get(this.env.WEB_SESSIONS.idFromName(v.hash));
-        const r = await stub.fetch(new Request("https://web-sessions/end", {
+        await stub.fetch(new Request("https://web-sessions/end", {
           method: "POST",
-          body: JSON.stringify({ session_id: v.session_id, ended_at: v.last_line_at, idle: true }),
+          body: JSON.stringify({ session_id: v.session_id, ended_at: v.last_line_at, idle: true, level: "none" }),
         }));
-        const jb = await r.json().catch(() => ({}));
-        if (r.status === 202 && jb.job_id) {
-          await this.core.enqueue({
-            hash: v.hash, session_id: v.session_id, job_id: jb.job_id, ended_at: v.last_line_at,
-            lines_total: v.high_water, fallback: { course: v.course, tz: v.tz, started_at: v.started_at },
-          });
-        }
         n += 1;
       } catch (e) {
         console.log(JSON.stringify({ runner_hub: "idle_end_failed", session_id: v.session_id, msg: String(e).slice(0, 120) }));

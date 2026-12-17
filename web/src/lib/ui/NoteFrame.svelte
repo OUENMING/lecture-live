@@ -11,16 +11,19 @@
 	}
 	let { html, dark, title = '课后笔记' }: Props = $props();
 
+	let box = $state<HTMLDivElement>();
 	let frame = $state<HTMLIFrameElement>();
 	let height = $state(640);
 	let ready = $state(false);
 	let doc = $state('');
 
-	// 先挂上框、读到 token 再出 srcdoc（token 在 [data-surface] 上，框本身读得到继承值）
+	// 先挂上外框、读到 token 再出 srcdoc（token 在 [data-surface] 上，外框读得到继承值）。
+	// iframe 等 doc 有了才挂：Chrome 里框刚插进页面、同一轮里再改 srcdoc 会被忽略（框一直空白，
+	// 笔记从「正在写」变「好了」那一下就是这样）；带着 srcdoc 出生就没有这个窗口。换主题时框早已载完，改 srcdoc 照常重载。
 	$effect(() => {
-		if (!frame) return;
+		if (!box) return;
 		ready = false;
-		doc = embedNote(html, readTheme(frame, dark));
+		doc = embedNote(html, readTheme(box, dark));
 	});
 
 	$effect(() => {
@@ -40,20 +43,23 @@
 	});
 </script>
 
-<div class="note" class:ready style:--h={`${height}px`}>
-	<iframe
-		bind:this={frame}
-		{title}
-		srcdoc={doc}
-		sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-		referrerpolicy="no-referrer"
-		loading="eager"
-	></iframe>
+<div class="note" class:ready style:--h={`${height}px`} bind:this={box}>
+	{#if doc}
+		<iframe
+			bind:this={frame}
+			{title}
+			srcdoc={doc}
+			sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+			referrerpolicy="no-referrer"
+			loading="eager"
+		></iframe>
+	{/if}
 </div>
 
 <style>
 	.note {
 		position: relative;
+		min-height: var(--h);
 	}
 	iframe {
 		display: block;

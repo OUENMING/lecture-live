@@ -1,7 +1,7 @@
-// 关页没下课的课（3 h 没新句子）由 cron 的 /sweep 收尾：每码账本那一节标成已结束，有句子的补一条笔记任务。
+// 关页没下课的课（3 h 没新句子）由 cron 的 /sweep 收尾：每码账本那一节标成已结束，**不排笔记**（Owen 12-17 P2a：点了才生成）。
 // 真 RunnerHub + 真 WebSessions + 内存 storage / R2，上游一条都不碰。
 //   cd server/asr-worker && node --test test-web-idle.mjs
-// 钉住：① 有句子 -> 账本 ended + 笔记任务（全局队列里有，course 取自 live 老底）
+// 钉住：① 有句子 -> 账本 ended + 只要字幕（不建任务）；课后页再要 -> 照常建任务
 //      ② 一句都没有 -> 账本 ended + abandoned，不建任务 ③ 已下课的不动、不重复建任务
 //      ④ 3 h 内的 live 不碰 ⑤ 单节失败不拖累别的节
 import { test } from "node:test";
@@ -46,7 +46,7 @@ function rig() {
 }
 const H4 = 4 * 3600 * 1000;
 
-test("I1 有句子的残课：账本 ended + 入全局队列，course 取 live 老底", async () => {
+test("I1 有句子的残课：账本 ended + 只要字幕（P2a 不排笔记）；课后页再要照常建任务，课名留在账本里", async () => {
   const g = rig();
   const sid = await g.open("ECON10740");
   await g.lines(sid, 3);
@@ -57,11 +57,12 @@ test("I1 有句子的残课：账本 ended + 入全局队列，course 取 live �
   assert.equal(out.idle, undefined, "idle 清单不外露");
   const st = await g.state(sid);
   assert.equal(st.state, "ended");
-  assert.equal(st.note.state, "queued");
-  const js = g.jobs();
-  assert.equal(js.length, 1);
-  assert.equal(js[0].course, "ECON10740");
-  assert.equal(js[0].session_id, sid);
+  assert.equal(st.note, null);
+  assert.equal(st.note_skipped, true, "课后页看到的是「生成笔记」卡");
+  assert.equal(g.jobs().length, 0, "全局队列里没有任务");
+  const e = await g.doCall("/end", { session_id: sid, lines_total: 3, level: "std" });
+  assert.equal(e.status, 202);
+  assert.equal(e.body.fallback.course, "ECON10740", "入队用的课名从账本带（live 已删）");
 });
 
 test("I2 一句都没有的空壳：只标 ended，不建任务", async () => {
@@ -109,5 +110,6 @@ test("I5 一节收尾失败不拖累别的节", async () => {
   g.hub.env.WEB_SESSIONS.get = (id) => (++n === 1 ? { fetch: async () => { throw new Error("boom"); } } : real(id));
   const out = await g.sweep();
   assert.equal(out.idle_ended, 1);
-  assert.equal(g.jobs().length, 1);
+  assert.equal((await g.state(ok)).state, "ended");
+  assert.equal((await g.state(bad)).state, "live");
 });

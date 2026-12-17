@@ -57,6 +57,10 @@ export interface SessionView {
 		note_md: string | null;
 		note_html: string | null;
 		expires_at: string | null;
+		/** 课后页「再试一次」还能点几次（Worker 12-17 P2a 起才有；老 Worker 不给 = undefined） */
+		retries_left?: number;
+		/** 这条任务什么时候排上的（ISO；同上，老 Worker 不给） */
+		queued_at?: string | null;
 	} | null;
 	/** 下课时选了「只要字幕」、后来也没补要（Worker 12-02 起才有；老 Worker 不给 = undefined） */
 	note_skipped?: boolean;

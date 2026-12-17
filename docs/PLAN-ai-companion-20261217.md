@@ -66,8 +66,14 @@ Owen 12-17 从 9 个候选里按审美选出两个：**Aora Bot**、**Livelings*
 | 浅色 / 深色 | 跟页面 `color-scheme` 自动换墨色 | 固定调色板，浅色页要自己挑色（未测） |
 | CPU（无头，2 颗） | ~19% | ~25% |
 
-两者都是 Web Component，Svelte 直接用；`Orb.svelte` 只认 `orbState` → 库状态的一张映射表，换库只改这张表。
-落地照旧：钉版本、源码连 LICENSE 拷进 `lib/companion/vendor/`、懒加载（上课页首屏不等它）；接上课页前用真 Edge 再量 CPU。
+**倾向 Aora，不 fork，只在它的扩展点上做（12-17 原型已跑通，待 Owen 定）：**
+- **用引擎不用元素**：`<aora-bot>` 的 `shape` 只认内置 id（自定义形状会被退回 mochi），所以 `Orb.svelte` 直接调 `@aora-bot/engine` 的 `createCharacter` + `getInkVars`（元素本身也只是这层，~200 行）。
+- **菠萝团子** = `defineShapeWithProps({ base: 'mochi', props: [叶子×3] })`，十几行、零改源码；官方文档也建议新角色走这种用户侧注册而不是改核心。颜色 `butter` / `yellow`。
+- **状态仲裁用它现成的** `createArbiter`（`@aora-bot/engine/agent`，不碰 DOM）：多个来源（字幕、章节、问答、系统）各报一个 session，按优先级 + 最短显示时长 + 一次性事件 TTL 合成一张脸；静默来源出错时才露脸。§3 的 `peekPolicy` 只管冒不冒泡，表情交给它，不自己写状态机。
+- **毛绒感**：2D 假毛 = SVG `feTurbulence` + `feDisplacementMap` 滤镜只挂在身体那条 path 上（眼睛不糊），CPU +3 个点左右；Blob Atelier 的真 3D 毛是 three.js 壳层着色器 + WebGL2，不进上课页。
+- 它的「场景 / 卡册」（`@aora-bot/react`、`@aora-bot/surfaces`）只有 React，抄思路（活动行、HUD 进度环、群组头像）不抄代码。
+
+落地：钉 `@aora-bot/engine` 版本、用动态 import 只拉核心（~135 KB gz，不带节日主题）、懒加载不挡首屏；接上课页前用真 Edge 再量 CPU。原型源码在 Obsidian `attachments/classlive-orb-20261217/proto.js`。
 
 ## 6. 分几刀做（第二刀内部顺序）
 

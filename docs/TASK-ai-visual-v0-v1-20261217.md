@@ -10,6 +10,7 @@
    - Obsidian `Projects/ClassLive-AI交互组件与学习记忆-调研打包-20261213.md` 全文，重点 §2 候选仓库名单、§4 框架与协议版图、§5 难度与模型、§6 教学法、§7 创新清单、§9.1–9.6 流水线 / 规格 / 校验 / 成本、§10 目录。
    - `docs/RESEARCH-ai-interactive-review-20261213.md`（对照我们仓库的审读）；Obsidian `Projects/ClassLive-LecSync-AI能力逆向分析-20261212.md` §10、§11；`Projects/ClassLive-AI助手-实时总结与主动性-调研-20261214.md`。
    - 补查 2026 新进展（research-sop，结论带链接 + 日期）：A2UI 1.0、json-render、OpenUI Lang（紧凑格式省多少 token）、ChatGPT Intelligent UI、Claude 自定义图，规格 §1 已列链接。
+   - **同类产品 7 家（Owen 12-17 强调）**：LecSync、Clearly、Capsu 胶囊笔记、Verli、Transync AI、JotMe、BBNotes。已有结论先读 `~/.claude/projects/-Users-owen/memory/classlive-competitor-lecsync.md` 和 LecSync 逆向分析；再逐家现查（官网 / 帮助中心 / App Store / 更新日志 / 截图 / 演示视频）：① AI 怎么做（问答、出图、闪卡 / 测验 / 脑图是按需还是自动、带不带出处、用什么模型或能看出的架构）② 有没有交互图或可视化，长什么样、覆盖哪些科目 ③ **有没有吉祥物 / 角色形象**，用在哪（首页、加载、空状态、状态提示）④ 值得抄的和该避开的。每家一行进「取舍表」附录，带链接 + 日期，查不到写「未核」。吉祥物那列交回时单独列出，总筹转给小球线。
    - 省 token 的已知杠杆，逐条判断用不用：Jev 先判不需要图就不调大模型；系统提示只带路由选中的 1–3 个 kind 的片段；稳定内容在前吃前缀缓存；紧凑 spec 格式 vs JSON；数值代码算；spec 存本机复用。
 
 ## V0 评测底座（先做，1.5–2 天）

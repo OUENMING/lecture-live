@@ -53,20 +53,25 @@
 
 ## 5. 小球用哪个开源库（2026-12-17 实测，Edge 无头）
 
-| 候选 | 许可 / 维护 | 框架 | 体积 | CPU（无头、56+120 px 两颗、20 s） | 可爱度 |
-|---|---|---|---|---|---|
-| ⭐ **ai-orb**（webkubor，4.0.0） | MIT · 单人维护 · ★2 · 12-11 还在更 | 无框架（一个 class，官方 Vue 封装才 3 KB，Svelte 同理） | 核心 ~7 KB gz，生灵 +3.8 KB | 10–16%，和我们自己的 CSS 球（16%）同档 | 高：8 个物种 / 8 种表情 / 眼睛跟光标 / 戳一下回弹；状态 idle·thinking·working·asking·done·error 正好对上 |
-| bot-avatars（libraries.dev） | MIT · ★5.5k · 12-15 还在更 | **只有 React**（引擎是 TS，要自己包） | 解包 380 KB | 27–31%，约前者 2 倍（每帧 JS 画 canvas） | 高：3D 毛绒 / 可传 SVG 轮廓（能画菠萝）；只有 3 个状态 |
-| 自己写 CSS | — | — | 0 | 16% | 低，表情全得自己画 |
-| WebGL 语音球（ElevenLabs / orbloom / OrbKit 等） | MIT 为主 | React + three / WebGL | 大 | 常驻 GPU | 抽象，不可爱；不选 |
-| Vercel AI Elements Persona（Rive） | Apache-2.0 | React + Rive 运行时 | 大 | — | 有 asleep 态但要 Rive；不选 |
+Owen 12-17 从 9 个候选里按审美选出两个：**Aora Bot**、**Livelings**（ai-orb / bot-avatars / Wobnimo 等落选，比较页与 CPU 数据在 Obsidian 调研笔记）。二选一待定。
 
-推荐 **ai-orb**：零依赖、和我们的状态表对得上、CPU 不比自写 CSS 高。风险是单人维护 → **钉版本、把用到的源码连 LICENSE 拷进 `lib/companion/vendor/`**，不跟 npm 自动升。它自带的 `widget`（球 → 提示胶囊 → 对话面板）**不用**，面板是我们自己的 Rail。
-无头 CPU 是软件渲染，偏高、只能横比；接进上课页前用真 Edge 再量一次，预算 = 不高于现在电平条的开销。
+| | **Aora Bot**（sam70361/aora-bot） | **Livelings 活宝**（makerjackie/livelings） |
+|---|---|---|
+| 许可 | 代码**和角色设计**都 MIT，能当我们自己的形象；只有「Aora Bot」名字/标志受商标约束 | 代码 MIT；7 个角色 CC BY 4.0 要署名，且**不许当成自家品牌吉祥物**；自己做的角色归自己 |
+| 维护 | ★725，34 次提交，npm 0.1→0.3（11-04 到 11-25），文档站齐全 | ★11，仓库只有 10-23 一天的 4 次提交；**不上 npm**，官方说法是把 `src/engine` + `src/characters` 拷进项目 |
+| 菠萝 | **现成**：夏日主题 `sm-pineapple`，状态全套 | 没有；要写一个角色文件（~10 KB TS，官方 skill 能帮着写） |
+| 状态 | 44 个：idle / listening / thinking / speaking / sleeping / drowsy / happy / celebrate / confused … | 7 个循环（idle / thinking / working / waiting / blocked / listening / sleep）+ 21 个一次性反应（nod / yawn / done …） |
+| 绘制 | SVG，全页一个 rAF 循环；`auto-pause`（隐藏 / 滚出视口停）；`reduced-motion` 只画一帧 | 2D canvas 软体；全页一个循环、滚出视口自动停；`reduced-motion` 只减小动作 |
+| 体积 | 按需打包：核心 ~135 KB gz + 夏日主题 ~35 KB（CDN 整包 131 KB gz，**大陆打不开**，打包进来不受影响） | ~45 KB gz |
+| 浅色 / 深色 | 跟页面 `color-scheme` 自动换墨色 | 固定调色板，浅色页要自己挑色（未测） |
+| CPU（无头，2 颗） | ~19% | ~25% |
+
+两者都是 Web Component，Svelte 直接用；`Orb.svelte` 只认 `orbState` → 库状态的一张映射表，换库只改这张表。
+落地照旧：钉版本、源码连 LICENSE 拷进 `lib/companion/vendor/`、懒加载（上课页首屏不等它）；接上课页前用真 Edge 再量 CPU。
 
 ## 6. 分几刀做（第二刀内部顺序）
 
-1. `orb.ts` 纯函数 + 单测；`Orb.svelte` 接 ai-orb；上课页小球 + 冒泡（只接「章节讲完」）。
+1. `orb.ts` 纯函数 + 单测；`Orb.svelte` 接选定的库（§5）；上课页小球 + 冒泡（只接「章节讲完」）。
 2. `Rail` 改时间线 + 手机抽屉；`AskPanel` 拆成 Timeline / Composer；课后页删「问」标签。
 3. 课上能问（§4 三条）+ 离开回来冒泡 + 下课冒泡。
 4. 首页 ChatGPT 页（跨课问要 Worker 新 scope，另起规格）。

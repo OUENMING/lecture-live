@@ -13,7 +13,7 @@
 - `baseline`：整节课（范围内所有节）当上下文，单轮，经 Worker 走 CommandCode（`X-ClassLive-Route: cc`
   + `X-ClassLive-Effort: off` + body `reasoning_effort: off`），只用 test key。Worker 若退回 DeepSeek
   （回头 `x-classlive-up` 不是 cmd:200），这一题记「上游不对」、不计分 —— 不在客户端换 DeepSeek 直连。
-- `hub`：AI 中心将来的 `POST /v1/ai/ask`（占位，接口定了再填）。
+- `hub`：AI 中心 `POST /v1/ai/ask`（默认线上；`CLASSLIVE_AI_ASK_URL` 指本机；`AI_HUB_ROUTE` 点名上游）。
 - `oracle` / `replay`：不调模型。oracle 按 golden 造满分回答（自检判分器）；replay 读旧结果重打分。
 
 判据（不用 LLM 当裁判）：
@@ -129,6 +129,8 @@ class Answer:
     upstream: str = ""                             # Worker 回的 x-classlive-up
     error: str = ""
     note: str = ""
+    segments: list = field(default_factory=list)   # hub：[{text, cites}]，算「延伸段占比」用
+    meta: dict = field(default_factory=dict)       # hub 的 data-meta 其余字段（核引文计数、读上下文耗时…）
 
 
 SYSTEM = """你是课后学习助手。下面给你一节或几节课的逐句转录（语音识别，可能有错字）。每句开头的方括号是它的编号，例如 [S1:123]。
@@ -209,7 +211,7 @@ class Baseline:
 
 
 class Hub:
-    """AI 中心 v0：`POST /v1/ai/ask`（docs/PLAN-ai-hub-v0-slice-20261216.md §3，分支 ai-hub-v0-20261216）。
+    """AI 中心 v0：`POST /v1/ai/ask`（12-16 曾短暂叫 /v1/web/ask，已改回；docs/PLAN-ai-hub-v0-slice-20261216.md §3，分支 ai-hub-v0-20261216）。
 
     只收单节 `session` 范围，会话要在服务器上有逐句：本机 sid → 服务器 `s_…` 的对照放
     `<data>/server_map.json`（`{"<本机 sid>": "s_…"}`），上传时句号保持 1..N 不变。
@@ -226,6 +228,7 @@ class Hub:
         # 与灌课脚本同一个安装号，不多占 test1 的设备名额
         self.install = os.environ.get("AI_HUB_INSTALL", "a1b05eed0000000000000000000a1b05")
         self.effort = os.environ.get("AI_HUB_EFFORT", "")          # 测试码可点名 off / low
+        self.route = os.environ.get("AI_HUB_ROUTE", "")            # 测试码可点名上游，例 openrouter（对照测试用）
         mp = data / "server_map.json"
         if not mp.exists():
             mp = data.parent / "ai_hub_seed.json"                      # 实现会话的灌课脚本写在这里
@@ -245,6 +248,8 @@ class Hub:
                    "content-type": "application/json"}
         if self.effort:
             headers["X-ClassLive-Effort"] = self.effort
+        if self.route:
+            headers["X-ClassLive-Route"] = self.route
         t0 = time.monotonic()
         texts, meta = [], {}
         try:
@@ -261,11 +266,15 @@ class Hub:
                         if a.ttft_ms is None:
                             a.ttft_ms = int((time.monotonic() - t0) * 1000)
                         texts.append(ev.get("text") or "")
+                        a.segments.append({"text": ev.get("text") or "", "cites": []})
                     elif t == "cite":
                         for ref in ev.get("refs") or []:
                             if ref.get("kind") == "session" and ref.get("seq"):
                                 lo, hi = ref["seq"][0], ref["seq"][-1]
-                                a.cites.append([self.back.get(ref.get("sid"), ref.get("sid")), lo, hi])
+                                c = [self.back.get(ref.get("sid"), ref.get("sid")), lo, hi]
+                                a.cites.append(c)
+                                if a.segments:
+                                    a.segments[-1]["cites"].append(c)
                     elif t == "data-meta":
                         meta = ev
                     elif t == "error":
@@ -276,8 +285,13 @@ class Hub:
         a.text = "".join(texts)
         a.not_covered = meta.get("found") is False
         a.upstream = str(meta.get("upstream") or "")
-        a.usage = {"prompt": meta.get("tokens_in", 0), "completion": meta.get("tokens_out", 0), "cached": 0}
-        if meta and not a.error and not re.match(r"^cmd:200", a.upstream):
+        a.usage = {"prompt": meta.get("tokens_in", 0), "completion": meta.get("tokens_out", 0),
+                   "cached": meta.get("cache_hit", 0) or 0}
+        a.meta = dict(meta)                                            # 全存：对照上游时要看 tokens_out 里有没有思考 token
+        want = {"openrouter": "or", "cc": "cmd"}.get(self.route, self.route)
+        if self.route and not a.error and not re.fullmatch(rf"{re.escape(want)}:200", a.upstream or ""):
+            a.error = f"upstream:{a.upstream}"                         # 点名了上游：别家回的、或重试过的，一律不计分
+        elif meta and not a.error and not re.match(r"^cmd:200", a.upstream):
             a.note = f"upstream:{a.upstream}"                          # v0 允许 cc → OpenRouter，记下不判废
         return a
 
@@ -331,12 +345,20 @@ def score_one(g: dict, a: dict, data: pathlib.Path) -> dict:
     cov = [any(re.search(alt, text, re.I) for alt in p) for p in pts]
     answerable = g["type"] != "not_covered"
     c = (sum(cov) / len(cov)) if pts else None
+
+    def on_topic(sid, lo, hi):
+        return (any(s == sid and lo - TOL <= q <= hi + TOL for s, q in gold)
+                or any(s == sid and lo <= h2 and hi >= l2 for s, l2, h2 in ok))
+    segs = [sg for sg in (a.get("segments") or []) if sg.get("cites")]
+    ext = sum(not any(on_topic(*cc) for cc in sg["cites"]) for sg in segs) if answerable else 0
     offtopic = answerable and (not text.strip() or bool(a.get("not_covered")) or (pts and not any(cov)))
     return {"id": g["id"], "type": g["type"], "wrong": wrong, "gold_n": len(gold), "hit": hit,
             "nc_ok": (bool(a.get("not_covered")) if not answerable else None),
             "false_nc": (bool(a.get("not_covered")) if answerable else None),
             "found_ok": bool(a.get("not_covered")) != answerable,
-            "cov": c, "tier": tier(c) if answerable else "—", "offtopic": bool(offtopic)}
+            "sid": g["scope"][0],
+            "cov": c, "tier": tier(c) if answerable else "—", "offtopic": bool(offtopic),
+            "segs": len(segs) if answerable else 0, "ext": ext}
 
 
 def apply_review(scored: list[dict], review: dict) -> int:
@@ -347,6 +369,26 @@ def apply_review(scored: list[dict], review: dict) -> int:
         okset = {(r[0], r[1], r[2]) for r in review.get(s["id"], []) if r[3] == "ok"}
         s["wrong"] = [w for w in s["wrong"] if (w[0], w[1], w[2]) not in okset]
     return raw
+
+
+def cold_hot(okrows: list[dict]) -> str:
+    """冷 = 上游缓存命中不到输入的一半（v0-c：每节第一问都是冷的，中位 9.1 s vs 热 4.1 s）。"""
+    hot = lambda r: (r["usage"].get("cached") or 0) * 2 >= (r["usage"].get("prompt") or 1)
+    c = [r["total_ms"] for r in okrows if r.get("usage") and not hot(r)]
+    h = [r["total_ms"] for r in okrows if r.get("usage") and hot(r)]
+    f = lambda xs: f"{int(statistics.median(xs))} ms（{len(xs)} 题）" if xs else "—"
+    return f"冷 {f(c)} · 热 {f(h)}"
+
+
+def first_q(rows: list[dict], scored: list[dict]) -> str:
+    """每节课在本次跑次里的第一问：真用户每节第一问也是冷的，单独看它超没超时。"""
+    seen, firsts = set(), []
+    for r, s in zip(rows, scored):
+        if s["sid"] not in seen and not str(r.get("error") or "").startswith("skip"):
+            seen.add(s["sid"]); firsts.append(r)
+    bad = [f"{r['id']}（{r.get('upstream') or r.get('error')}）" for r in firsts if r.get("error")]
+    slow = ", ".join(f"{r['id']} {r['total_ms']}" for r in firsts)
+    return f"{len(bad)}/{len(firsts)}" + (f"：{'；'.join(bad)}" if bad else "") + f"（各节首问 ms：{slow}）"
 
 
 def report(rows: list[dict], scored: list[dict], name: str, raw_wrong: int | None = None) -> str:
@@ -385,8 +427,13 @@ def report(rows: list[dict], scored: list[dict], name: str, raw_wrong: int | Non
              "| 能答的题：答到 / 部分 / 没答到 | " + " / ".join(str(tiers.count(t)) for t in ("答到", "部分", "没答到")) + " |",
              f"| 每问输入 token 中位（缓存命中中位） | {med(pin)}（{med(pc)}） |",
              f"| 每问输出 token 中位 | {med(pout)} |",
+             (f"| 延伸段占比（带引文、引文全在 golden 区间外的段 / 带引文的段） | "
+              f"{pct(sum(s['ext'] for s in ok), sum(s['segs'] for s in ok))} |"
+              if sum(s["segs"] for s in ok) else "| 延伸段占比 | —（后端不分段） |"),
              f"| 总耗时 中位 / p90 | {med(ms)} / {p90(ms)} ms |",
-             f"| 首字延迟 中位 | {med(tt)} ms |" if tt else "| 首字延迟 | 非流式，= 总耗时 |", ""]
+             f"| 首字延迟 中位 | {med(tt)} ms |" if tt else "| 首字延迟 | 非流式，= 总耗时 |",
+             f"| 冷题 / 热题 耗时中位（热 = 缓存命中 ≥ 输入一半） | {cold_hot(okrows)} |",
+             f"| 每节首问（按跑的顺序）：超时 / 出错 | {first_q(rows, scored)} |", ""]
     from collections import Counter
     rowby = {r["id"]: r for r in rows}
     by = {}
@@ -427,10 +474,17 @@ def cmd_score(args) -> int:
     for p in args.runs:
         p = pathlib.Path(p)
         rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+        rows = list({r["id"]: r for r in rows}.values())            # 同一题出错后重问：以最后一条为准
         scored = [score_one(gold[r["id"]], r, args.data) for r in rows]
         rv = p.with_suffix(".review.json")
         raw = apply_review(scored, json.loads(rv.read_text(encoding="utf-8"))) if rv.exists() else None
-        print(report(rows, scored, p.stem, raw))
+        out = report(rows, scored, p.stem, raw)
+        gp = p.with_suffix(".garble.json")             # 人工逐题标的乱字题（只能人工，正则不判）
+        if gp.exists():
+            gb = {k: v for k, v in json.loads(gp.read_text(encoding="utf-8")).items() if not k.startswith("_")}
+            ntot = sum(1 for r in rows if not r.get("error"))
+            out = out.replace("\n\n| 类型 |", f"\n| 乱字题（人工） | {len(gb)}/{ntot}：{'、'.join(sorted(gb))} |\n\n| 类型 |", 1)
+        print(out)
     return 0
 
 
@@ -452,7 +506,12 @@ def cmd_run(args) -> int:
             if g["id"] in done:
                 continue
             lines = {sid: load_lines(args.data, sid) for sid in g["scope"]}
-            a = be.ask(g["q"], g["scope"], lines)
+            for wait in (0, 65, 65):                       # Worker 每码每分钟 ASK_PER_MIN=6 问；429 等一分钟再问（没打到上游，不花钱）
+                time.sleep(wait)
+                a = be.ask(g["q"], g["scope"], lines)
+                if not str(a.error).startswith("http:429"):
+                    break
+            time.sleep(args.gap)
             row = {"id": g["id"], **asdict(a)}
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
             f.flush()
@@ -475,6 +534,7 @@ def main() -> int:
     p.add_argument("--name", required=True)
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--only", default="")
+    p.add_argument("--gap", type=float, default=0, help="每问之后睡几秒（线上 /v1/ai/ask 每码每分钟 6 问 → 给 11）")
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("score"); p.add_argument("runs", nargs="+"); p.set_defaults(fn=cmd_score)
     args = ap.parse_args()

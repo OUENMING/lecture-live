@@ -8,8 +8,8 @@
 // 加一个 kind = 在 KINDS 里加一项（+ Visual.svelte 里一行组件映射），系统提示和 schema 自动跟着变（R9）。
 // 渲染组件不在这里（这个文件要能在 node 里给评测脚本用，不能 import .svelte）。
 
-import { parseExpr, FUNCTIONS } from './expr';
-import { arr, bool, byKind, type Infer, type Issue, nullable, num, obj, oneOf, type Schema, str } from './schema';
+import { parseExpr, FUNCTIONS } from './expr.ts';
+import { arr, bool, byKind, type Infer, type Issue, nullable, num, obj, oneOf, type Schema, str } from './schema.ts';
 
 /** 规格版本：改了某个 kind 的字段就加一，旧版本的存档退文字，不写迁移（调研 §9.2） */
 export const VISUAL_V = 1;

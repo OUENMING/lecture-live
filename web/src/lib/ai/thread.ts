@@ -10,7 +10,7 @@
 
 import { HUB_DB_NAME } from '../store/idb';
 import type { AskMeta, AskRef } from './ask';
-import { visualLabel } from '../visual/registry';
+import { visualLabel } from '../visual/registry.ts';
 
 export type ThreadPart =
 	| { type: 'text'; text: string; verified: boolean }

@@ -134,3 +134,14 @@ test('系统提示：固定规则在前、只带选中的 kind', () => {
 	const rules = one.slice(0, one.indexOf('# 可以用的图'));
 	assert.ok(two.startsWith(rules), '规则段逐字相同，前缀缓存才命中');
 });
+
+test('图廊示例每一份都过校验、每个 kind 至少 2 份', async () => {
+	const { SAMPLES } = await import('../../src/lib/visual/samples.ts');
+	const n: Record<string, number> = {};
+	for (const s of SAMPLES) {
+		const r = checkVisual(s.spec);
+		assert.ok(r.ok, `${s.subject}: ${!r.ok && JSON.stringify(r.issues)}`);
+		n[r.spec.kind] = (n[r.spec.kind] ?? 0) + 1;
+	}
+	for (const k of KIND_NAMES) assert.ok((n[k] ?? 0) >= 2, `${k} 只有 ${n[k] ?? 0} 份`);
+});

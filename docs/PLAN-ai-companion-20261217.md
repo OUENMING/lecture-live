@@ -9,12 +9,12 @@
 |---|---|---|---|
 | 上课页 `routes/class` | 右下（字幕不挡） | 桌面：推开式侧栏（就是现在的 `Rail`）；<860 px：底部抽屉（现在手机上没有总结，这次补上） | 时间线：课前回顾 → 章节卡 → 你的问答；筛选「全部 / 我的标记」 |
 | 课后页 `routes/after` | 同上 | 同一个侧栏 | 时间线：全部章节（已结束）+ 问答；**「问」标签页删掉**（只留一个出口） |
-| 首页 `routes/+page` | 无 | ChatGPT 式整页（后做） | 侧栏右上「⤢」带着同一条线程过去 |
+| 首页 `routes/+page` | **吉祥物团子**放在问候语旁（Owen 12-17），会动、可点、跟着问候语换表情（`why`：now / due / first / back…） | ChatGPT 式整页（后做） | 侧栏右上「⤢」带着同一条线程过去 |
 
 模块落在 `web/src/lib/companion/`（D8：AI 只在 TS 端，引擎不动）：
 
 - `orb.ts` —— 纯函数 `orbState(signals) → 'listen'|'caught'|'think'|'talk'|'doze'|'off'`、`peekPolicy(events, now, prefs) → peek | null`。全部单测。
-- `Orb.svelte` —— 只管长相，吃 `state`；长相用哪个库见 §5，换库只换这一个文件。
+- `Mascot.svelte` —— 团子本体（§5：Aora 引擎 + 颜色偏好 + 懒加载 + 减弱动效 / 自动暂停），首页、小球、加载 / 被拒 / 空状态都用它；`Orb.svelte` 只是「Mascot + 冒泡位置」。
 - `Peek.svelte` —— 一行胶囊，贴小球（anchor positioning 渐进增强，旧浏览器固定在小球左边）。
 - `Timeline.svelte` + `Composer.svelte` —— 从 `AskPanel.svelte`（568 行）拆出来；章节卡复用 `lib/ui/ChapterList` 的条目渲染。
 - 引擎照用：`lib/ai/ask.ts`、`thread.ts`（线程按 session_id 存本机 `cl-hub` 库）。
@@ -76,11 +76,15 @@ Owen 12-17 从 9 个候选里按审美选出两个：**Aora Bot**、**Livelings*
 
 落地：钉 `@aora-bot/engine` 版本、用动态 import 只拉核心（~135 KB gz，不带节日主题）、懒加载不挡首屏；接上课页前用真 Edge 再量 CPU。配色板源码 `attachments/classlive-orb-20261217/colors.js`（用的就是上面这几个 API）。
 
-## 6. 分几刀做（第二刀内部顺序）
+## 6. 分几刀做（第二刀内部顺序，Owen 12-17 同意「先做组件」）
 
-1. `orb.ts` 纯函数 + 单测；`Orb.svelte` 接选定的库（§5）；上课页小球 + 冒泡（只接「章节讲完」）。
-2. `Rail` 改时间线 + 手机抽屉；`AskPanel` 拆成 Timeline / Composer；课后页删「问」标签。
-3. 课上能问（§4 三条）+ 离开回来冒泡 + 下课冒泡。
-4. 首页 ChatGPT 页（跨课问要 Worker 新 scope，另起规格）。
+1. **团子组件 + 首页落地**：`Mascot.svelte`（引擎懒加载、换色、`createArbiter` 映射表、减弱动效）+ 首页问候语旁的吉祥物；同一刀修首页 `.say` 那行的视觉平衡（见下）。首页不在上课链路上，最安全；顺手在真 Edge 量 CPU、看分包体积。
+2. 上课页小球 + 冒泡（只接「章节讲完」）+ `orb.ts`（`peekPolicy` 纯函数 + 单测）。
+3. `Rail` 改时间线 + 手机抽屉；`AskPanel` 拆成 Timeline / Composer（「正在找」用小球表情）；课后页删「问」标签；顺手修 P2a 留下的两处（课后页浅色不切、375 宽下课卡 Tab 跑出对话框）。
+4. 课上能问（§4 三条）+ 离开回来冒泡 + 下课冒泡。
+5. 团子进加载 / 被拒 / 空状态（笔记在写卡、钱包空、首页空状态、笔记写好撒花）。
+6. 首页 ChatGPT 页（跨课问要 Worker 新 scope，另起规格）。
+
+**首页待改（Owen 12-17 记，随第 1 步一起改）**：问候语下面那句 `.say`（`lib/desk/greet.ts` 的 `line`，如「今天上哪门课？」「该上 X 了」）视觉上「突出来、不平衡」——字号 `--fs-l`、`max-width: 32em`、上距 12 px，和大标题、下面开课框的对齐 / 字重 / 间距关系要重看；吉祥物放进来后整块一起排。
 
 验收：`peekPolicy` 每条规则红检；375 / 1280 截图无遮字幕；减少动态效果下不动；真 Edge 量 CPU；遥测 `companion_peek_shown/opened/ignored`、`ask.surface=class`（先进白名单）。

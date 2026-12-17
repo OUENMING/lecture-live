@@ -67,6 +67,8 @@ Owen 12-17 从 9 个候选里按审美选出两个：**Aora Bot**、**Livelings*
 | CPU（无头，2 颗） | ~19% | ~25% |
 
 **Owen 12-17 定：Aora 引擎 + 原版团子 `mochi`，纯色，不加叶子 / 菠萝格纹 / 毛绒；颜色待定**（配色板截图在 Obsidian `attachments/classlive-orb-20261217/colors.png`）。活泼感靠引擎自带的：`antics`（发呆久了偶尔蹦 / 转）、`followTarget`（眼睛跟鼠标）、`emphasis`（悬停眼睛放大）、点一下 `bounce` + 短暂 `happy`。
+- **用户换色**（Owen 12-17）：默认 `butter`（奶黄），6 个预设只用 Aora 自带色（浅色 / 深色自动调墨色）：butter / blush / sky / lilac / meadow / cream；不开自由取色（自定义色不跟浅深模式）。存本机 `cl.orb.color`，走 `#lib/store/local`；入口放小球面板标题栏。
+- **团子还用在哪**（Aora「场景」思路，同屏只一只在动）：第二刀 = 上课小球 + 面板打开时小球缩进面板标题当头像、用表情表示「在找 / 在写答案」（替掉问答那行的转圈，不再另放一只）；顺手 = 课后「笔记在写」卡（`writing`，知道进度才画 HUD 环）、额度用完 / 被拒（`refusing`）；以后 = 首页空状态（`drowsy`）、笔记写好撒一次花（`celebrate`）。不放：字幕区、按钮里的「正在存…」、网断 / 没声音横幅（小球只变灰）。示意页截图 Obsidian `attachments/classlive-orb-20261217/picker.png`。
 - **用引擎不用元素**：`<aora-bot>` 的 `shape` 只认内置 id（自定义形状会被退回 mochi），所以 `Orb.svelte` 直接调 `@aora-bot/engine` 的 `createCharacter` + `getInkVars`（元素本身也只是这层，~200 行）。
 - **状态仲裁用它现成的** `createArbiter`（`@aora-bot/engine/agent`，不碰 DOM）：多个来源（字幕、章节、问答、系统）各报一个 session，按优先级 + 最短显示时长 + 一次性事件 TTL 合成一张脸；静默来源出错时才露脸。§3 的 `peekPolicy` 只管冒不冒泡，表情交给它，不自己写状态机。
 - 试过没要的：头顶叶子（`defineShapeWithProps`）、2D 毛绒滤镜（CPU +3 点）、Livelings「菠萝包团子」（原型在 Obsidian 第七轮）。

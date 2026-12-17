@@ -49,7 +49,9 @@ cc 是订阅额度，实际现金≈0；钱包照 v0 的规矩按市场价算（
 
 **服务端**（只在现有出口上改，不新开路由）：
 1. `endDecision`：`job.status==='failed'` 且 `level:'std'` 且用户重试次数 < 2 → 重建任务（新 job_id，`retries+1` 记在 meta）；其余不变。
-2. `#end` 收到 `level:'std'` 时先过 Passes `/ai/ask-gate`（复用，加 `product:'note'`、门槛 `fen_left ≥ AI_NOTE_GATE_FEN`，默认 110 = p90）；不够回 `402 wallet_empty`，不建任务。
+2. `#end` 收到 `level:'std'` 时先过 Passes `/ai/ask-gate`（复用，加 `product:'note'`）；门槛跟 D1 走：
+   D1 选 ② → 和 ask 一样只看码有效且 `fen_left > 0`，防刷靠「每节一个任务 + 用户重试 ≤ 2」；D1 选 ① / ③ → 比**月剩**（不比 `min(月, 日)`：日闸 `aiDayCap`（`passes-core.js:102`）月初新码也只有 floor(2000/31) = 64 分，比一份笔记 p90 小，会让月初前半个月谁都点不出）。
+   不够回 `402 wallet_empty`，不建任务。不设门槛变量。
 3. `#endIdle` 显式传 `level:'none'`。
 4. 计费：runner 调用带 `bill_to`（已有）→ 每次调用后 `aiUsage({product:'note'})` 记到 `by.note`（`AI_FIELDS.note = fen, calls, tokens_in, tokens_out, cache_hit`），价用现成 `priceFen`。
 5. 路由补漏：runner 码名的 `legacy` 调用按 `note` 选路（Worker 里判，不改桌面 Python 的请求头），消掉 DeepSeek 直连那 7 次。
@@ -59,7 +61,7 @@ cc 是订阅额度，实际现金≈0；钱包照 v0 的规矩按市场价算（
 runner 和桌面 Python **一行不改**。
 
 **判据**（交付前自己跑）：
-- Worker 套件全绿 + 新增：endDecision 真值表（failed 重试 / 上限 / none 默认）、钱包门槛、idle=none、`by.note` 记账、runner legacy→cc。
+- Worker 套件全绿 + 新增：endDecision 真值表（failed 重试 / 上限 / none 默认）、钱包门槛（必含：月初、新码、零用量 → 能生成）、idle=none、`by.note` 记账、runner legacy→cc。
   **红检**：分别删掉门槛判断、`aiUsage` 那行、idle 的 `level:'none'`、legacy 选路，对应测试各变红一次。
 - 网页 `npm run check`（只剩已知 `+layout './$types'`）、vitest 全绿、autofixer 0；headless 走一遍：下课 → 生成卡 → 点 → writing → done（固定 smoke-profile）。
 - 桌面不变：`git diff --stat origin/main -- '*.py'` 为空；`ClassLive.app/Contents/MacOS/python scripts/check.py` 全绿。
@@ -103,11 +105,11 @@ runner 和桌面 Python **一行不改**。
      问题要聚焦、精确、答案唯一，避开是非题和列举题（Matuschak https://andymatuschak.org/prompts ，2020）；排期用 FSRS（Anki 23.10 起内置 https://docs.ankiweb.net/faqs/what-spaced-repetition-algorithm ；
      ts-fsrs v6 默认 FSRS-7，2026-11 发版 https://github.com/open-spaced-repetition/ts-fsrs ）。卡片规则写进 system 提示词，「是非题 / 一卡多点 / 答案过长」由 Worker 校验丢弃。
      **偏离**：P2b 不做站内排期（要引 ts-fsrs = 新依赖，且复习入口属于 P4）；先导出 Anki，排期交给 Anki 的 FSRS。见 D3。
-4. **不留以后才用的层**：不做进度协议、不做站内排期、不做卡片上服务器同步、produce 只有 2 个 kind；`AI_NOTE_GATE_FEN` 一个变量，没有价目表。
+4. **不留以后才用的层**：不做进度协议、不做站内排期、不做卡片上服务器同步、produce 只有 2 个 kind；不加门槛变量，没有价目表。
 
 ## 5. 待 Owen 定（3 件）
 
 - **D1 笔记扣不扣钱包**。按市场价一份 p50 62 分；钱包每月 1000 分、日闸 = 2×月剩÷剩余天数 ≈ 月初 64 分/天 → 一天一份笔记就把当天的「问」用光，boluo 两周 21 份会超月额度。
-  选项：①照扣 ②测试期只记 `by.note`、不扣（门槛照查，防刷）③照扣并把默认月额度提到 ¥30。**建议 ②**：cc 实际是订阅额度，先攒一周真实 `by.note` 再定价。
+  选项：①照扣 ②测试期只记 `by.note`、不扣（门槛只查 `fen_left > 0`）③照扣并把默认月额度提到 ¥30。**建议 ②**：cc 实际是订阅额度，先攒一周真实 `by.note` 再定价。
 - **D2 下课弹窗去掉「要不要笔记」**，一律点了才生成（含 ≥10 分钟的课）。**建议去掉**：12-10 起 6 份里 4 份没人看；课后页的生成卡已经够显眼。另一选项是保留弹窗但默认「只要字幕」。
 - **D3 复习卡排期**：①先导出 Anki（零依赖，P2b 就能交）②站内排期，引 ts-fsrs（新依赖，放到 P4 学习总览）。**建议 ①**，P4 再看要不要 ②。

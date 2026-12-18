@@ -1,7 +1,7 @@
 // lib/visual/registry.ts 的判据：每个 kind 的例子能过三层校验；schema 合 strict 规矩；语义错各抓得到；退文字。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkVisual, fallbackText, KIND_NAMES, KINDS, parseResponse, promptFor, responseSchema, visualText, calcMatches } from '../../src/lib/visual/registry.ts';
+import { checkVisual, fallbackText, KIND_NAMES, KINDS, parseResponse, promptFor, responseSchema, visualText, calcMatches, userFor } from '../../src/lib/visual/registry.ts';
 
 const ex = (k: keyof typeof KINDS) => structuredClone(KINDS[k].example) as Record<string, unknown>;
 const issuesOf = (raw: unknown, ctx = {}) => {
@@ -193,4 +193,9 @@ test('play（演示一遍）：var 必须是滑块、from/to 在范围里且不�
 	const p = ex('plot') as { play: unknown };
 	p.play = { var: 'a', from: 0, to: 1 };
 	assert.ok(issuesOf(p).some((s) => s.includes('没有叫')), 'plot 例子没有滑块');
+});
+
+test('userFor：每句带 [#seq]、问题在最后、多余空白压掉', () => {
+	const u = userFor([{ seq: 12, text: 'Q equals  180 minus\n2P.' }, { seq: 13, text: 'MC is 10.' }], ' 最优产量？ ');
+	assert.equal(u, '上下文（老师原话，每句开头是句号）：\n[#12] Q equals 180 minus 2P.\n[#13] MC is 10.\n\n学生问题：最优产量？');
 });

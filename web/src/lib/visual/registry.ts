@@ -420,6 +420,12 @@ export function promptFor(kinds: readonly Kind[]): string {
 	return `${RULES}\n\n# 可以用的图\n\n${parts.join('\n\n')}`;
 }
 
+/** 用户消息：上下文逐句带句号（规则 3 的 [#seq]），问题放最后（前面的系统提示吃前缀缓存）。V0 评测与 V2 接线共用这一处 */
+export function userFor(lines: readonly { seq: number; text: string }[], question: string): string {
+	const ctx = lines.map((l) => `[#${l.seq}] ${l.text.replace(/\s+/g, ' ').trim()}`).join('\n');
+	return `上下文（老师原话，每句开头是句号）：\n${ctx}\n\n学生问题：${question.trim()}`;
+}
+
 /** 回答的外层：{ fit, reason, visual }；只有一个 kind 时 visual 就是那个 kind 的 schema，多个时按 kind 分派（anyOf） */
 export function responseSchema(kinds: readonly Kind[]): Record<string, unknown> {
 	const visual = kinds.length === 1 ? KINDS[kinds[0]].schema : byKind(Object.fromEntries(kinds.map((k) => [k, KINDS[k].schema])) as Record<string, Schema<VisualSpec>>);

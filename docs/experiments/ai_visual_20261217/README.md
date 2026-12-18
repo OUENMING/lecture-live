@@ -100,6 +100,64 @@ OpenRouter `deepseek/deepseek-v4.1-flash`：入 $0.05 / 缓存命中 $0.018 / �
 - 产品行为来自各家官网、帮助页和商店页，属于厂商自述，不是我们实测。Capsu 那条有冲突，两说并存。
 - 「吉祥物未见」只覆盖官网和商店页。
 
-## 3. V0 结果（待跑）
+## 3. V0 评测底座（12-18 搭好，等总筹回「跑」）
 
-开跑前报总筹：调用次数、估价、超过 1 美元先停。预估：80 条 × (Jev 1 + Flash 直选 1 + Jev 后填 spec 约 0.6) + 修复约 10% + C 档 20 条 × 1，跑 2 遍 ≈ 400 次调用、约 $0.3。
+### 3.1 golden v1（80 条，只在本机）
+
+文件：`~/.classlive/eval/ai_visual_20261217/golden-v1.json`，由同目录的 `build_golden.py` 生成（题目和标注都写在这个脚本里，上下文按锚点从语料里切，不手抄原文）。语料放在同目录的 `corpus/`，每个文件开头都记了出处 URL 和许可。
+
+| 学科 | 来源 | 许可 |
+|---|---|---|
+| 经济 | 本机真课 ECON10790 / 10770 / 10730（`ai_hub_20261216/sessions/` 的逐句，原 seq，带 ASR 错字） | 课堂原文，不外传 |
+| 物理 | Open Yale PHYS 200 L2、L17 | CC BY-NC-SA 3.0 |
+| 数学 | MIT OCW 18.01（2006）L1、L11、L12 | CC BY-NC-SA 4.0 |
+| 统计 | MIT OCW 18.650（2016）L3、L4 | CC BY-NC-SA 4.0 |
+| 计算机 | MIT OCW 6.006（2011）L3、L16 | CC BY-NC-SA 4.0 |
+| 生物 | Open Yale EEB 122 L4、L26 | CC BY-NC-SA 3.0 |
+| 历史 | Open Yale HIST 202 L8、L16 | CC BY-NC-SA 3.0 |
+| 法律 | U Iowa Pressbooks《Business Law, Ethics, and Sustainability》第 11 章，**是教材正文，不是讲座转写**：找到的公开法律讲座转写要么没有 CC 许可，要么挡脚本抓取（OpenLearn 返回 403） | CC BY-NC-SA 4.0 |
+
+- 每科 10 条，合计该出图 55、不该出 25，其中 9 条是前提错的问题。按规则 2，前提错的题期望 fit=false，并在 reason 里指出错在哪。
+- 该出图的 55 条，最合适的 kind 分布：plot 13、steps 13、compare 14、flow 6、formula 5、quiz 4。每条还标了「可接受的 kind」，选对率按这个集合判。
+- sym：6 条标了期望的记号（θ、φ / ω、x₀、μ / σ）。play：标了 yes / no / any，只有标 yes / no 的题计分。
+- 有 7 条标注有争议，记为 `soft`（两种做法都说得通，例如原文没给函数、只问 AC 和 MC 的关系）。报表另给一份去掉这 7 条的结果。
+- 上下文中位 15 句 / 约 1 160 字符。题目和标注都是我写的，后面要换一批题复核，免得只在自己出的题上分数好看。
+
+### 3.2 跑量器
+
+```
+python3 scripts/ai_visual_eval.py bundle     # TS 打包系统提示 + strict schema（与 registry 同源）
+python3 scripts/ai_visual_eval.py plan       # 精确调用次数 + 估价（不联网）
+python3 scripts/ai_visual_eval.py selftest   # 满分 / 全不出两份假回包，验判分器（不联网）
+python3 scripts/ai_visual_eval.py run --arm jev|flash|html --name <跑次> --yes   # 花钱，等总筹回「跑」
+python3 scripts/ai_visual_eval.py render runs/<跑次>.jsonl                       # C 档离线渲染 + 截图
+node --import tsx web/scripts/visual-eval.ts score <golden> <run.jsonl>… [--tau 0.5]
+node --import tsx web/scripts/visual-eval.ts review <golden> <run.jsonl> <out.md>   # 人工抽读单
+```
+
+- 提示词、schema、用户消息格式和判分全部取自 `web/src/lib/visual/registry.ts`（`promptFor` / `responseSchema` / `userFor` / `parseResponse`），和 V2 上线用的是同一套。Python 端的 `user_for` 和 TS 的 `userFor` 在 80 条上逐字一致。
+- 判分器自检：满分回包得到选对 55/55、误出 0/25、spec 通过 55/55；全不出的回包得到漏出 55/55。
+- ① Jev：每题调 1 次 `/v1/jev`，问 7 个问题：要不要出图，加上 6 种图各问一句「这种图最合适吗」。FIT ≥ τ 才出图，出的是得分最高的那种。另报 AUC，以及在本集上挑出的最佳阈值（偏乐观）。
+- ② Flash：一次调用同时选 kind、填 spec，用 `json_schema` strict。①+② 的组合在离线算：Jev 判要出图，才采用 Flash 的结果；同时报能省下多少次 Flash 调用。
+- C 档：从 20 条该出图的题生成单文件 HTML，放进无头 Edge 渲染，拦掉一切网络请求，用来检验「单文件」是否成立。记录页面报错、控制台错误、外链请求、截断，并截图给人评。
+- 指标：选对率、选中最合适 kind 的比例、漏出率、误出率（其中前提错的题单列）、spec 通过率、端到端可用率、sym / play 用对率、next 条数分布、总延迟、token、每问花费、上游分布。「next 是否相关、短、能答」「图和原文矛盾吗」两项用 review 单人工看。
+
+### 3.3 调用次数与估价（`plan` 输出）
+
+| 档 | 调用 | 输入 token（估） | 输出 token（估） |
+|---|---|---|---|
+| ① Jev | 80 | — | — |
+| ② Flash 一次调用 | 80 | 约 44 万（系统提示约 1.9k + schema 约 3.2k + 用户约 0.4k，按每次都把 schema 算进提示词，偏宽） | 约 7.2 万（max_tokens 2000） |
+| C 档 HTML | 20 | 约 1 万 | 约 8 万（max_tokens 6000） |
+| 合计 | **180** | | |
+
+- 估价：$0.15（全由 inference-net 接单）到 $0.33（全由 together 接单）；输出全部打满 max_tokens 时上限 $0.49。预算闸 $1。价格是 12-18 从 OpenRouter endpoints 接口查的，Jev 按每次约 $0.0002 计。
+- 只用 test key，经 Worker 发出，带 `X-ClassLive-Route: openrouter` 和 `X-ClassLive-Effort: off`。回包头 `x-classlive-up` 一旦出现 deepseek，立刻停跑。
+
+### 3.4 已知偏差（跑之前就知道的）
+
+- **`require_parameters` 发不出去**：Worker 的 `orChatBody` 会把整个 `provider` 换成自己的顺序（inference-net → crusoe → together，`allow_fallbacks: true`），客户端带的 `require_parameters` 被丢掉。12-18 查过，这三家都标了 `structured_outputs`；但 OpenRouter 改派时，有可能派到 31 家里没标这一项的 2 家。所以每条回包都记下实际接单的供应商；遇到不支持的，由 spec 校验兜住。要补齐这一项，得改 Worker，不在本线范围。
+- **没有首字延迟**：forced openrouter 这条路走非流式，表里的首字延迟就是总耗时。
+- 题目是我自己出、自己标的，同 12-15 那轮的教训：要另找一批题复核。
+
+## 4. V0 结果（待跑）

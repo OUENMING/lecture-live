@@ -1,6 +1,6 @@
 <script lang="ts">
 	// 滑块一行（S6 / S8）：上面「名称 变量 …… 当前值」，下面细轨滑块占满宽。变量记号和公式里同色同字（S4）。
-	import { fmt } from '../plot.ts';
+	import { fmtAt, readDigits } from '../plot.ts';
 
 	let {
 		label,
@@ -8,19 +8,21 @@
 		value,
 		min,
 		max,
+		step,
 		unit = null,
 		color = 0,
 		onchange
-	}: { label: string; name: string; value: number; min: number; max: number; unit?: string | null; color?: number; onchange: (v: number) => void } = $props();
+	}: { label: string; name: string; value: number; min: number; max: number; step: number; unit?: string | null; color?: number; onchange: (v: number) => void } = $props();
 	const uid = $props.id();
-	const step = $derived((max - min) / 200);
+	// 显示位数跟步长：步长 1 → 整数，0.05 → 2 位
+	const digits = $derived(Math.max(0, readDigits(step) - 1));
 </script>
 
 <div class="sl" style:--knob={color ? `var(--c${color})` : 'var(--on-glass-2)'}>
 	<label for={`sl-${uid}`}>
 		<span class="l">{label}</span>
 		<math><mi class={color ? `c${color}` : ''}>{name}</mi></math>
-		<span class="v num">{fmt(value)}{unit ? ` ${unit}` : ''}</span>
+		<span class="v num">{fmtAt(value, digits)}{unit ? ` ${unit}` : ''}</span>
 	</label>
 	<input id={`sl-${uid}`} type="range" {min} {max} {step} {value} oninput={(e) => onchange(+e.currentTarget.value)} />
 </div>

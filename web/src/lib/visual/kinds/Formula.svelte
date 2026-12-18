@@ -7,12 +7,16 @@
 	import Slider from './Slider.svelte';
 	import PlayButton from './PlayButton.svelte';
 	import { runPlay } from '../play.ts';
+	import { sliderStep, snap } from '../plot.ts';
 
 	let { spec }: { spec: FormulaSpec } = $props();
 
 	// 可写 derived：spec 换了就回到初值，拖滑块时整体重赋值
 	let vals = $derived<Record<string, number>>(Object.fromEntries(spec.vars.map((v) => [v.name, v.value])));
 	const names = $derived(spec.vars.map((v) => v.name));
+	// 每个滑块的步长（spec 不给，按范围推；演示每帧也按它取整）
+	const steps = $derived(Object.fromEntries(spec.vars.map((x) => [x.name, sliderStep(x.min, x.max, x.value)])));
+
 	// S12 演示一遍：滑块自己走，用户一拖就停（取消后停在当前值）
 	let stop = $state<(() => void) | null>(null);
 	function togglePlay() {
@@ -22,7 +26,10 @@
 		stop = runPlay({
 			from: pl.from,
 			to: pl.to,
-			set: (x) => (vals = { ...vals, [pl.var]: x }),
+			set: (x) => {
+				const sl = spec.vars.find((q) => q.name === pl.var)!;
+				vals = { ...vals, [pl.var]: snap(x, steps[pl.var], sl.min, sl.max) };
+			},
 			done: () => (stop = null),
 			reduced: matchMedia('(prefers-reduced-motion: reduce)').matches
 		});
@@ -46,7 +53,7 @@
 	<div class="vars">
 		{#if spec.play}<PlayButton playing={!!stop} onclick={togglePlay} />{/if}
 		{#each spec.vars as v, i (v.name)}
-			<Slider label={v.label} name={v.sym ?? v.name} value={vals[v.name] ?? v.value} min={v.min} max={v.max} unit={v.unit} color={i + 1} onchange={(x) => (stop?.(), (vals = { ...vals, [v.name]: x }))} />
+			<Slider label={v.label} name={v.sym ?? v.name} value={vals[v.name] ?? v.value} min={v.min} max={v.max} step={steps[v.name]} unit={v.unit} color={i + 1} onchange={(x) => (stop?.(), (vals = { ...vals, [v.name]: x }))} />
 		{/each}
 	</div>
 	<output aria-live="polite">

@@ -83,3 +83,38 @@ export function fmt(v: number, digits = 4): string {
 	if (Math.abs(v) < 1e-12) return '0';
 	return String(+v.toPrecision(digits)).replace('-', '−');
 }
+
+/**
+ * 滑块步长（spec 不给 step，按范围推）：min / max / 默认值都是整数且范围 ≤ 200 → 1（年数、角度只走整数）；
+ * 否则取约 1/100 范围、凑成 1 / 2 / 5 × 10^k。
+ */
+export function sliderStep(min: number, max: number, value: number): number {
+	const ints = [min, max, value].every(Number.isInteger);
+	if (ints && max - min <= 200) return 1;
+	const raw = (max - min) / 100;
+	if (!(raw > 0)) return 1;
+	const mag = 10 ** Math.floor(Math.log10(raw));
+	const s = [1, 2, 5, 10].map((m) => m * mag).find((x) => x >= raw * 0.999) ?? 10 * mag;
+	return ints ? Math.max(1, Math.round(s)) : +s.toPrecision(6);
+}
+
+/** 按步长取整（从 min 起算，夹在 [min, max]），去掉浮点尾巴 */
+export function snap(v: number, step: number, min: number, max: number): number {
+	const k = Math.round((v - min) / step);
+	const out = Math.min(max, Math.max(min, min + k * step));
+	const dec = Math.max(0, -Math.floor(Math.log10(step)));
+	return +out.toFixed(Math.min(12, dec + 2));
+}
+
+/** 图上读数的小数位：比坐标刻度细一档（刻度 20 → 整数；刻度 5 → 1 位；刻度 0.1 → 2 位），最多 4 位 */
+export function readDigits(tickStep: number): number {
+	if (!(tickStep > 0) || !Number.isFinite(tickStep)) return 2;
+	return Math.min(4, Math.max(0, Math.ceil(-Math.log10(tickStep)) + 1));
+}
+
+/** 按小数位显示（负号用 −，−0 显示 0） */
+export function fmtAt(v: number, digits: number): string {
+	if (!Number.isFinite(v)) return '—';
+	const s = v.toFixed(digits);
+	return (/^-0(\.0+)?$/.test(s) ? s.slice(1) : s).replace('-', '−');
+}

@@ -2,7 +2,7 @@
 	// 函数图：曲线、滑块参数、切线 / 面积 / 点 / 参考线。所有数由 plot.ts 算，模型只给表达式。
 	// 按实际像素宽度排版（不靠 viewBox 缩放）：手机上字号不缩小、轴名不和刻度叠（S6）；全屏时自动变大。
 	import { parseExpr } from '../expr.ts';
-	import { area, autoRange, fmt, sample, slope, ticks } from '../plot.ts';
+	import { area, autoRange, fmt, fmtAt, readDigits, sample, sliderStep, slope, snap, ticks } from '../plot.ts';
 	import type { PlotSpec } from '../registry.ts';
 	import MathText from './MathText.svelte';
 	import Slider from './Slider.svelte';
@@ -29,16 +29,23 @@
 	let vals = $derived<Record<string, number>>(Object.fromEntries(spec.params.map((p) => [p.name, p.value])));
 
 	const names = $derived(spec.params.map((p) => p.name));
+	// 每个滑块的步长（spec 不给，按范围推；演示每帧也按它取整）
+	const steps = $derived(Object.fromEntries(spec.params.map((x) => [x.name, sliderStep(x.min, x.max, x.value)])));
+
 	// S12 演示一遍：滑块自己走，用户一拖就停（取消后停在当前值）
 	let stop = $state<(() => void) | null>(null);
 	function togglePlay() {
 		if (stop) return stop();
 		const pl = spec.play;
 		if (!pl) return;
+		locked = spots;
 		stop = runPlay({
 			from: pl.from,
 			to: pl.to,
-			set: (x) => (vals = { ...vals, [pl.var]: x }),
+			set: (x) => {
+				const sl = spec.params.find((q) => q.name === pl.var)!;
+				vals = { ...vals, [pl.var]: snap(x, steps[pl.var], sl.min, sl.max) };
+			},
 			done: () => (stop = null),
 			reduced: matchMedia('(prefers-reduced-motion: reduce)').matches
 		});
@@ -70,6 +77,13 @@
 	const xs = $derived(sym(spec.x.label, 'x'));
 	const ys = $derived(sym(spec.y?.label, 'y'));
 
+	// 读数位数按刻度（总筹 12-18）：x / y 各自比刻度细一档；斜率、面积用两轴刻度之比 / 之积
+	const tstep = (t: number[]) => (t.length > 1 ? t[1] - t[0] : NaN);
+	const xd = $derived(readDigits(tstep(xt)));
+	const yd = $derived(readDigits(tstep(yt)));
+	const kd = $derived(readDigits(tstep(yt) / tstep(xt)));
+	const ad = $derived(readDigits(tstep(yt) * tstep(xt)));
+
 	type Mark =
 		| { kind: 'line'; d: string; label: string | null; lx: number; ly: number; c: number }
 		| { kind: 'area'; d: string; label: string; lx: number; ly: number; c: number }
@@ -87,7 +101,7 @@
 			const y = r.fn({ ...vals, x: a });
 			if (!Number.isFinite(y)) return [];
 			// S3：关键读数直接标在图上，拖动时跟着走
-			if (m.type === 'point') return [{ kind: 'point', x: a, y, label: `${m.label ? `${m.label}  ` : ''}${xs} = ${fmt(a)}, ${ys} = ${fmt(y)}`, c }];
+			if (m.type === 'point') return [{ kind: 'point', x: a, y, label: `${m.label ? `${m.label}  ` : ''}${xs} = ${fmtAt(a, xd)}, ${ys} = ${fmtAt(y, yd)}`, c }];
 			if (m.type === 'tangent') {
 				const k0 = slope(r.fn, a, vals, span);
 				const k = Math.abs(k0) < 1e-6 ? 0 : k0; // 中心差分的浮点残差，别显示成 3.6e-9
@@ -97,7 +111,7 @@
 				const x1 = Math.min(spec.x.max, a + w);
 				return [
 					{ kind: 'line', d: `M${sx(x0)},${sy(clampY(y + k * (x0 - a)))}L${sx(x1)},${sy(clampY(y + k * (x1 - a)))}`, label: null, lx: 0, ly: 0, c },
-					{ kind: 'point', x: a, y, label: `${m.label ? `${m.label}  ` : ''}斜率 ${fmt(k)}`, c }
+					{ kind: 'point', x: a, y, label: `${m.label ? `${m.label}  ` : ''}斜率 ${fmtAt(k, kd)}`, c }
 				];
 			}
 			// area：曲线和 y=0（夹在纵轴范围里）之间
@@ -109,7 +123,7 @@
 			const pts = sample(r.fn, lo, hi, vals, 120).flat();
 			if (pts.length < 2) return [];
 			const d = `M${sx(lo)},${sy(base)}` + pts.map(([x, yy]) => `L${sx(x)},${sy(clampY(yy))}`).join('') + `L${sx(hi)},${sy(base)}Z`;
-			return [{ kind: 'area', d, label: `${m.label ? `${m.label}  ` : ''}面积 ${fmt(area(r.fn, a, b, vals))}`, lx: sx((lo + hi) / 2), ly: sy(base) - 10, c }];
+			return [{ kind: 'area', d, label: `${m.label ? `${m.label}  ` : ''}面积 ${fmtAt(area(r.fn, a, b, vals), ad)}`, lx: sx((lo + hi) / 2), ly: sy(base) - 10, c }];
 		})
 	);
 	const x0 = $derived(spec.x.min <= 0 && spec.x.max >= 0 ? sx(0) : null);
@@ -136,7 +150,7 @@
 	const textW = (t: string) => [...t].reduce((w, ch) => w + (/[\u3000-\u9fff]/.test(ch) ? FS : FS * 0.58), 0);
 	const LH = FS * 1.25;
 	/** 窄屏把「名称  读数」拆成两行，标签窄一半，少压线 */
-	const linesOf = (label: string) => (narrow && label.includes('  ') ? label.split('  ') : [label]);
+	const linesOf = (label: string) => ((narrow || textW(label) > 140) && label.includes('  ') ? label.split('  ') : [label]);
 	/** 第一行基线：在点上方 / 侧面时整块往上长，在下方时往下长 */
 	const firstBase = (py: number, dy: number, n: number) => (dy <= 5 ? py + dy - (n - 1) * LH : py + dy);
 	function labelSpot(px: number, py: number, lines: string[]) {
@@ -180,6 +194,11 @@
 		io.observe(svg);
 		return () => io.disconnect();
 	}
+	type Spot = (typeof SPOTS)[number];
+	const spots = $derived(marks.map((m) => (m.kind === 'point' ? labelSpot(sx(m.x), sy(m.y), linesOf(m.label)) : null)));
+	// 演示中把标签锁在开始那一刻选的一侧：逐帧重选会左右跳，且两条线都过动点、几何关系基本不变
+	let locked = $state<(Spot | null)[] | null>(null);
+	const shownSpots = $derived(stop && locked ? locked : spots);
 	const anchorOf = (i: number, n: number) => (i === 0 && n > 1 ? 'start' : i === n - 1 && n > 1 ? 'end' : 'middle');
 </script>
 
@@ -220,7 +239,7 @@
 			{#each marks as m, i (i)}
 				{#if m.kind === 'point'}
 					{@const ls = linesOf(m.label)}
-					{@const o = labelSpot(sx(m.x), sy(m.y), ls)}
+					{@const o = shownSpots[i] ?? SPOTS[0]}
 					<circle class="pt" cx={sx(m.x)} cy={sy(m.y)} r="4" style:fill={`var(--c${m.c})`} />
 					<text class="ml" y={firstBase(sy(m.y), o.dy, ls.length)} text-anchor={o.anchor}
 						>{#each ls as l, li (li)}<tspan x={sx(m.x) + o.dx} dy={li ? LH : 0}>{l}</tspan>{/each}</text
@@ -246,7 +265,7 @@
 		<div class="params">
 			{#if spec.play}<PlayButton playing={!!stop} onclick={togglePlay} />{/if}
 			{#each spec.params as p (p.name)}
-				<Slider label={p.label} name={p.sym ?? p.name} value={vals[p.name] ?? p.value} min={p.min} max={p.max} onchange={(v) => (stop?.(), (vals = { ...vals, [p.name]: v }))} />
+				<Slider label={p.label} name={p.sym ?? p.name} value={vals[p.name] ?? p.value} min={p.min} max={p.max} step={steps[p.name]} onchange={(v) => (stop?.(), (vals = { ...vals, [p.name]: v }))} />
 			{/each}
 		</div>
 	{/if}

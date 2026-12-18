@@ -2,12 +2,14 @@
 	时间线里「你的问答」那一段：问句、回答（逐段带出处时间）、正在找、出错重试、空着时的示例。
 	只管画；状态在 ask-thread.svelte.ts（AskThread），输入框在 Composer.svelte。
 	「正在找」不再转圈：面板标题里的团子换成 searching 脸（Panel.svelte），这里只留一句字。
-	附图（问答出图那条线，PLAN-ai-visual）：part.type === 'visual' 交给 Visual.svelte —— 那边合进来前先显示「（附图：标题：图注）」。
+	附图（问答出图，PLAN-ai-visual）：part.type === 'visual' 交给 lib/visual/Visual.svelte —— 它自己校验规格、认不出就退成「标题：图注」；
+	图里的时间小标跟引文同一口径（句号 → 课内秒数），点了跳到那句；图下的追问直接当新问题发。
 -->
 <script lang="ts">
 	import { fade } from 'svelte/transition';
 	import { mmss } from '#lib/time.ts';
 	import type { SearchLine } from '#lib/ai/search.ts';
+	import Visual from '#lib/visual/Visual.svelte';
 	import { ASK_RETRY, ASK_SAY, type AskThread } from './ask-thread.svelte.ts';
 
 	interface Props {
@@ -26,13 +28,14 @@
 	const EXAMPLES = ['这节课的重点是什么？', '老师举了哪些例子？', '有没有提到作业或考试？'];
 	const tOf = $derived(new Map(lines.map((l) => [l.seq, l.t_s ?? 0])));
 
-	/** 附图占位：Visual.svelte 合进来之前只给文字（规格里的 title / caption） */
-	function visualText(p: { type: string }): string | null {
-		if (p.type !== 'visual') return null;
-		const o = ((p as { spec?: unknown }).spec ?? {}) as { title?: unknown; caption?: unknown };
-		const t = [o.title, o.caption].filter((x): x is string => typeof x === 'string' && x.trim() !== '').join('：');
-		return t ? `（附图：${t}）` : null;
-	}
+	// 新的一问 / 回答 / 出错进来：把最后一条带进视野（时间线是外面那个滚动框，不在这里滚整块）
+	let list = $state<HTMLOListElement>();
+	$effect(() => {
+		void thread.msgs.length;
+		void thread.busy;
+		void thread.failed;
+		list?.lastElementChild?.scrollIntoView({ block: 'nearest' });
+	});
 
 	function cite(seq: number) {
 		track('hub_cite_click', { seq });
@@ -59,7 +62,7 @@
 	{/if}
 
 	{#if thread.msgs.length}
-		<ol class="thread" aria-live="polite">
+		<ol class="thread" aria-live="polite" bind:this={list}>
 			{#each thread.msgs as m (m.at + m.role)}
 				{#if m.role === 'user'}
 					<li class="q">{m.text}</li>
@@ -84,8 +87,10 @@
 										{/if}
 									{/if}
 								</p>
-							{:else if p.type !== 'cite' && visualText(p)}
-								<p class="visual">{visualText(p)}</p>
+							{:else if p.type === 'visual'}
+								<div class="visual">
+									<Visual spec={p.spec} timeOf={(seq) => tOf.get(seq)} onref={cite} onask={(q) => void thread.send(q)} />
+								</div>
 							{/if}
 						{/each}
 					</li>
@@ -185,8 +190,10 @@
 	.lead {
 		color: var(--ink-3);
 	}
-	.a p.unverified,
-	.a p.visual {
+	.visual {
+		margin: 4px 0;
+	}
+	.a p.unverified {
 		color: var(--ink-3);
 	}
 	.a.none p {

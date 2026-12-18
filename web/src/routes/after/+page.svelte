@@ -32,6 +32,7 @@
 	import Thread from '#lib/companion/Thread.svelte';
 	import Composer from '#lib/companion/Composer.svelte';
 	import { AskThread } from '#lib/companion/ask-thread.svelte.ts';
+	import { END_LINE, PEEK_MODE_KEY, parsePeekMode } from '#lib/companion/orb.ts';
 	import { askEnabled } from '#lib/ai/flag.ts';
 	import { seqFromHash } from '#lib/record/jump.ts';
 
@@ -344,7 +345,7 @@
 	type PanelTab = 'all' | 'marks';
 	let panelTab = $state<PanelTab>('all');
 	const panelTabs: SegItem<PanelTab>[] = [{ value: 'all' }, { value: 'marks' }];
-	const thread = new AskThread({ track });
+	const thread = new AskThread({ surface: 'after', track });
 	let composer = $state<ReturnType<typeof Composer>>();
 	let draft = $state('');
 	/** 面板第一次打开才读本机问答（IndexedDB）；之后跟着这节课换 */
@@ -352,6 +353,16 @@
 	$effect(() => {
 		if (!threadOn || !askOn) return;
 		void thread.use(askBlocked ? null : serverId);
+	});
+	// 下课冒泡（§3 第三个开口点，接 P2a「笔记点了才生成」）：从上课页下课过来（?from=class）、这节还没要笔记 → 团子说一次。
+	// 冒不冒照小球的设置（「更多」里那三档，记在本机）；走同一个 peekPolicy
+	let orb = $state<ReturnType<typeof Orb>>();
+	const peekMode = parsePeekMode(storage.get(PEEK_MODE_KEY));
+	let endSaid = false;
+	$effect(() => {
+		if (endSaid || !orb || noteStatus !== 'skipped' || page.url.searchParams.get('from') !== 'class') return;
+		endSaid = true;
+		orb.say('end', END_LINE);
 	});
 	function openPanel() {
 		panel = true;
@@ -671,7 +682,7 @@
 			</Panel>
 		{:else}
 			<div class="orb-slot">
-				<Orb chapters={null} mode="quiet" busy={false} status={undefined} {track} onopen={openPanel} />
+				<Orb bind:this={orb} chapters={null} mode={peekMode} busy={false} status={undefined} {track} onopen={openPanel} />
 			</div>
 		{/if}
 	{/if}

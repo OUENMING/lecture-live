@@ -6,6 +6,7 @@
 	// 上课页的伴学面板（lib/companion/Panel.svelte 的上课版）：一条时间线 —— 上节回顾 → 这节的章节；
 	// 筛「我的标记」看没听懂的那几句。宽屏贴右边一列，窄屏是底部抽屉（点小球打开）。快捷键只在宽屏列。
 	// 实时总结的数据由上课页轮询好传进来；这里只管显示、新章进来时跟到底（往上翻着看就不拽）。
+	import type { Snippet } from 'svelte';
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import type { SummaryChapter } from '#lib/api/index.ts';
 	import type { SessionRef } from '#lib/record/ref.ts';
@@ -45,6 +46,11 @@
 		pipSupported: boolean;
 		/** 标题里团子的脸（同小球，orb.ts orbFace） */
 		face: MascotFace;
+		/** 时间线末尾的「你的问答」、面板底下的输入框（上课页给；问答没开就不给） */
+		ask?: Snippet;
+		compose?: Snippet;
+		/** 在找答案：团子一直醒着 */
+		active?: boolean;
 		onclose: () => void;
 	};
 	let {
@@ -67,6 +73,9 @@
 		syncTrouble,
 		pipSupported,
 		face,
+		ask,
+		compose,
+		active = false,
 		onclose
 	}: Props = $props();
 
@@ -90,26 +99,27 @@
 	{:else}我的标记{#if marks.length}<span class="n">{marks.length}</span>{/if}{/if}
 {/snippet}
 
-<Panel label="这节课" {face} filter={{ items: tabItems, value: tab, onchange: (v) => (tab = v), item: tabLabel }} {onclose} wideClose={false}>
+<Panel label="这节课" {face} {active} filter={{ items: tabItems, value: tab, onchange: (v) => (tab = v), item: tabLabel }} {onclose} wideClose={false}>
 	{#snippet body()}
 		<div class="summary" hidden={tab !== 'sum'}>
-			{#if showRecap}
-				<details class="recap-mini">
-					<summary>上节回顾{#if recap.view?.date}<span class="d">{recap.view.date}</span>{/if}</summary>
-					<RecapCard {recap} big={false} />
-				</details>
-			{/if}
-			{#if !sumOn}
-				<p class="hint">示例回放没有实时总结。真上课时，这里每讲完一个话题就多一章：标题、这一章讲了什么、要点。</p>
-			{:else if chapters.length === 0}
-				<div class="sum-empty">
-					<p class="lead">{sumError && sumLoaded ? '总结暂时取不到' : '讲一会儿就有第一章'}</p>
-					<p class="hint">
-						{sumError && sumLoaded ? '字幕不受影响，稍后自动再试。' : '服务器每 20 秒读一次这节课的字幕，话题一收口就把这一章写出来：标题、讲了什么、要点。'}
-					</p>
-				</div>
-			{:else}
-				<div class="sum-scroll" bind:this={sumBox} onscroll={onSumScroll}>
+			<!-- 一条时间线往下滚：上节回顾 → 这节的章节 → 你的问答（ask，上课页给；问答没开就没有） -->
+			<div class="sum-scroll" bind:this={sumBox} onscroll={onSumScroll}>
+				{#if showRecap}
+					<details class="recap-mini">
+						<summary>上节回顾{#if recap.view?.date}<span class="d">{recap.view.date}</span>{/if}</summary>
+						<RecapCard {recap} big={false} />
+					</details>
+				{/if}
+				{#if !sumOn}
+					<p class="hint">示例回放没有实时总结。真上课时，这里每讲完一个话题就多一章：标题、这一章讲了什么、要点。</p>
+				{:else if chapters.length === 0}
+					<div class="sum-empty">
+						<p class="lead">{sumError && sumLoaded ? '总结暂时取不到' : '讲一会儿就有第一章'}</p>
+						<p class="hint">
+							{sumError && sumLoaded ? '字幕不受影响，稍后自动再试。' : '服务器每 20 秒读一次这节课的字幕，话题一收口就把这一章写出来：标题、讲了什么、要点。'}
+						</p>
+					</div>
+				{:else}
 					<ChapterList
 						{chapters}
 						timeOf={(seq) => rowTime(toRow(seq))}
@@ -121,7 +131,10 @@
 						}}
 						refOk={(ref) => locate(ref) !== null}
 					/>
-				</div>
+				{/if}
+				{#if ask}<div class="ask">{@render ask()}</div>{/if}
+			</div>
+			{#if sumOn && chapters.length}
 				<p class="sum-foot" role="status">
 					{sumError ? '这会儿连不上服务器，显示的是上一版' : sumAge}
 				</p>
@@ -148,6 +161,7 @@
 		</div>
 	{/snippet}
 	{#snippet foot()}
+		{@render compose?.()}
 		<!-- 同步正常就不占地方；只有出岔子（存不住 / 连不上 / 出错）才说，失败不许静默 -->
 		{#if syncTrouble}
 			<p class="saved" role="status">{syncTrouble}</p>
@@ -232,6 +246,9 @@
 		scrollbar-color: var(--glass-raise) transparent;
 		/* 上下缘淡出，长列表不像被刀切 */
 		mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 18px), transparent);
+	}
+	.ask {
+		margin-top: 28px;
 	}
 	.sum-empty .lead {
 		margin: 0 0 6px;
@@ -319,7 +336,7 @@
 	}
 	.saved {
 		flex: none;
-		margin: 0 0 12px;
+		margin: 0;
 		font-size: var(--fs-xs);
 		line-height: 1.6;
 		font-weight: 600;

@@ -929,7 +929,10 @@ function track(env, ev) {
               ev.inst || "",
               // blob16（2026-12-16，只往后加）：会话号 s_<hex>（请求头 X-ClassLive-Session；runner 的总结 / 笔记 / 回顾带）——
               // 按「实际由谁写的」量真课产出（总筹 12-16）。形状不对一律空。
-              ev.session || ""],
+              ev.session || "",
+              // blob17（2026-12-18，只往后加）：问答从哪一页问 —— class 上课页 / after 课后页（ai-ask.js ASK_SURFACES）；
+              // 老网页不带 = 空。只有 /v1/ai/ask 填
+              ev.surface || ""],
       doubles: [ev.status, ev.ms, ev.audio_s, ev.tokens_in, ev.tokens_out, ev.cache_hit, ev.jev_q,
                 ev.words, ev.first_ms, ev.done_ms, ev.max_tok, ev.visible_chars, ev.reasoning_tok,
                 ev.pair_first || 0, ev.pair_tin || 0, ev.pair_hit || 0],

@@ -55,9 +55,13 @@ export interface AskEvent {
 	[k: string]: unknown;
 }
 
+/** 从哪一页问：上课页 / 课后页。只进服务端遥测（AE blob17），不改回答 */
+export type AskSurface = 'class' | 'after';
+
 export interface AskInput {
 	/** 服务端会话号 `s_…` */
 	sessionId: string;
+	surface: AskSurface;
 	q: string;
 	/** 最近几条问答（最多 4 条，旧的在前）；助手那条只给文字 */
 	history?: { role: 'user' | 'assistant'; text: string }[];
@@ -145,7 +149,7 @@ export async function askSession(
 		scope: { kind: 'session', session_id: input.sessionId },
 		q: input.q.trim().slice(0, ASK_Q_MAX),
 		history: (input.history ?? []).slice(-ASK_HISTORY_MAX),
-		surface: 'after'
+		surface: input.surface
 	};
 	let text: string;
 	try {

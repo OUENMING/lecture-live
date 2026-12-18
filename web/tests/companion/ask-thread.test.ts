@@ -25,11 +25,11 @@ const ok = (text: string): AskResult => ({ ok: true, id: 'm', found: true, ms: 1
 
 test('问 → 答：问句、回答都进线程并落本机；第二问按短超时等，历史带上第一轮', async () => {
 	const store = memStore();
-	const calls: { q: string; timeoutMs?: number; history: unknown[] }[] = [];
+	const calls: { surface: string; q: string; timeoutMs?: number; history: unknown[] }[] = [];
 	const events: string[] = [];
-	const t = new AskThread({
+	const t = new AskThread({ surface: 'after',
 		open: async () => store,
-		ask: async (input, o) => (calls.push({ q: input.q, timeoutMs: o?.timeoutMs, history: input.history ?? [] }), ok(`答：${input.q}`)),
+		ask: async (input, o) => (calls.push({ surface: input.surface, q: input.q, timeoutMs: o?.timeoutMs, history: input.history ?? [] }), ok(`答：${input.q}`)),
 		track: (type) => events.push(type)
 	});
 	await t.use('s_1');
@@ -38,6 +38,7 @@ test('问 → 答：问句、回答都进线程并落本机；第二问按短超
 	assert.equal(t.msgs[0].role === 'user' && t.msgs[0].text, '重点是什么？');
 	assert.equal(store.saved.s_1.length, 2);
 	await t.send('例子呢');
+	assert.equal(calls[0].surface, 'after');
 	assert.equal(calls[0].timeoutMs, ASK_FIRST_TIMEOUT_MS);
 	assert.equal(calls[1].timeoutMs, ASK_TIMEOUT_MS);
 	assert.equal(calls[1].history.length, 2);
@@ -47,7 +48,7 @@ test('问 → 答：问句、回答都进线程并落本机；第二问按短超
 test('失败：问句留着、记错误码；「再问一次」不重复记问句，成了接着答', async () => {
 	const store = memStore();
 	let n = 0;
-	const t = new AskThread({ open: async () => store, ask: async () => (++n === 1 ? { ok: false, code: 'network', ms: 5 } : ok('好了')) });
+	const t = new AskThread({ surface: 'after', open: async () => store, ask: async () => (++n === 1 ? { ok: false, code: 'network', ms: 5 } : ok('好了')) });
 	await t.use('s_1');
 	await t.send('问一句');
 	assert.equal(t.failed, 'network');
@@ -63,7 +64,7 @@ test('换节：上一节晚回来的回答不混进新的一节；读回新一�
 	const old: ThreadMessage = { role: 'user', text: '旧问题', at: 1 };
 	const store = memStore({ s_2: [old] });
 	let release: (r: AskResult) => void = () => {};
-	const t = new AskThread({ open: async () => store, ask: () => new Promise((r) => (release = r)) });
+	const t = new AskThread({ surface: 'after', open: async () => store, ask: () => new Promise((r) => (release = r)) });
 	await t.use('s_1');
 	const p = t.send('慢的问题');
 	await t.use('s_2');
@@ -75,7 +76,7 @@ test('换节：上一节晚回来的回答不混进新的一节；读回新一�
 
 test('问不了（null）/ 空问句 / 正在等：都不发', async () => {
 	let n = 0;
-	const t = new AskThread({ open: async () => memStore(), ask: async () => (n++, ok('x')) });
+	const t = new AskThread({ surface: 'after', open: async () => memStore(), ask: async () => (n++, ok('x')) });
 	await t.use(null);
 	await t.send('有人吗');
 	await t.use('s_1');
@@ -86,7 +87,7 @@ test('问不了（null）/ 空问句 / 正在等：都不发', async () => {
 
 test('清空：本机和页面上的对话都清掉', async () => {
 	const store = memStore({ s_1: [{ role: 'user', text: 'a', at: 1 }] });
-	const t = new AskThread({ open: async () => store, ask: async () => ok('x') });
+	const t = new AskThread({ surface: 'after', open: async () => store, ask: async () => ok('x') });
 	await t.use('s_1');
 	await t.clear();
 	assert.deepEqual(t.msgs, []);

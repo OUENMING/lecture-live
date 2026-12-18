@@ -70,6 +70,16 @@
 	.panel {
 		--rail-bg: oklch(from var(--glass-ground) calc(l + 0.015) c h);
 		--cl-sum-ground: var(--rail-bg);
+		/* 面板里的东西（问答、输入框、标记）用页面那套旧名写；这里按面板的底色重新指一遍：
+		   上课页亮色字幕（data-cap='light'）只换玻璃那组变量，不换 --ink / --paper，不重指的话亮底上是浅字 */
+		--ink: var(--on-glass);
+		--ink-2: var(--on-glass-2);
+		--ink-3: var(--on-glass-3);
+		--paper: var(--rail-bg);
+		--paper-2: color-mix(in oklch, var(--on-glass) 6%, var(--rail-bg));
+		--field-line: color-mix(in oklch, var(--on-glass) 16%, transparent);
+		--line-2: var(--field-line);
+		--hover: var(--glass-hover);
 		position: fixed;
 		top: 0;
 		right: 0;
@@ -161,6 +171,8 @@
 	}
 	.foot {
 		flex: none;
+		display: grid;
+		gap: 14px;
 	}
 	.scrim {
 		display: none;

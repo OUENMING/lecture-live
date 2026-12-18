@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CHARACTER_STATES } from '@aora-bot/engine';
 import {
 	IGNORE_LIMIT,
+	awayLine,
 	PEEK_GAP_MS,
 	PEEK_INIT,
 	chapterLine,
@@ -105,4 +106,10 @@ test('小球的脸：断网 / 出错只灰掉；暂停睡、没声犯困、冒�
 		assert.deepEqual(orbFace(sig), want, JSON.stringify(sig));
 		assert.ok((CHARACTER_STATES as readonly string[]).includes(want.face));
 	}
+});
+
+test('离开回来那一行：一章没错过不冒；分钟向上取整；连着几章写成区间', () => {
+	assert.equal(awayLine(10 * 60_000, []), null);
+	assert.equal(awayLine(30_000, [2]), '你离开 1 分钟，错过第 3 章');
+	assert.equal(awayLine(4 * 60_000 + 1, [3, 2, 4]), '你离开 5 分钟，错过第 3–5 章');
 });

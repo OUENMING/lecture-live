@@ -91,6 +91,21 @@ export function chapterLine(c: Pick<SummaryChapter, 'idx' | 'title'>): string {
 	return `第 ${c.idx + 1} 章讲完：${c.title}`;
 }
 
+/**
+ * 离开回来那一行（§2）：离开期间闭合的章（0 起的 idx）→「你离开 4 分钟，错过第 3 章」/「错过第 3–5 章」；
+ * 一章都没错过 = null（不冒）。分钟向上取整、至少 1。
+ */
+export function awayLine(awayMs: number, missed: readonly number[]): string | null {
+	if (!missed.length) return null;
+	const min = Math.max(1, Math.ceil(awayMs / 60_000));
+	const lo = Math.min(...missed) + 1;
+	const hi = Math.max(...missed) + 1;
+	return `你离开 ${min} 分钟，错过第 ${lo === hi ? lo : `${lo}–${hi}`} 章`;
+}
+
+/** 下课那一行（课后页，接 P2a「生成笔记」：笔记点了才生成） */
+export const END_LINE = '下课了。要笔记就点「生成笔记」，一般 5–15 分钟好';
+
 export interface OrbSignals {
 	/** 会话状态（LiveSession.status）；示例回放 / 还没连上 = undefined */
 	status: string | undefined;

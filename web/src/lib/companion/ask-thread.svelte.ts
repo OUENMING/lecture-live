@@ -3,7 +3,7 @@
 // 输入框（Composer.svelte）只管收字，状态和规则都在这一处。引擎照用 lib/ai/ask.ts、lib/ai/thread.ts（不改）。
 // 规则：问句先进线程（落本机），回答回来再进；失败只留在页面上，问句不丢；同一节答成过一次后按短超时等。
 
-import { askSession, warmSession, ASK_Q_MAX, ASK_FIRST_TIMEOUT_MS, ASK_TIMEOUT_MS, ASK_SLOW_MS, type AskErrorCode, type AskResult } from '../ai/ask.ts';
+import { askSession, warmSession, ASK_Q_MAX, ASK_FIRST_TIMEOUT_MS, ASK_TIMEOUT_MS, ASK_SLOW_MS, type AskErrorCode, type AskResult, type AskSurface } from '../ai/ask.ts';
 import { openThreads, historyOf, type ThreadMessage, type ThreadPart, type ThreadStore } from '../ai/thread.ts';
 
 type Track = (type: string, data: Record<string, unknown>) => void;
@@ -30,6 +30,8 @@ function partsOf(r: Extract<AskResult, { ok: true }>): ThreadPart[] {
 }
 
 export interface AskThreadDeps {
+	/** 哪一页在问（上课页 / 课后页），随每问发给服务端 */
+	surface: AskSurface;
 	track?: Track;
 	/** 注入发问 / 预热（截图 / 测试用）；不给就真发 */
 	ask?: typeof askSession;
@@ -52,7 +54,7 @@ export class AskThread {
 	#gen = 0;
 	#d: Required<AskThreadDeps>;
 
-	constructor(deps: AskThreadDeps = {}) {
+	constructor(deps: AskThreadDeps) {
 		this.#d = { track: () => {}, ask: askSession, warm: warmSession, open: () => openThreads(), ...deps };
 	}
 
@@ -90,7 +92,7 @@ export class AskThread {
 		this.failed = null;
 		this.slow = false;
 		const slowTimer = setTimeout(() => (this.slow = true), ASK_SLOW_MS);
-		const r = await this.#d.ask({ sessionId: sid, q: qq, history: historyOf(before) }, { timeoutMs: this.#hot ? ASK_TIMEOUT_MS : ASK_FIRST_TIMEOUT_MS });
+		const r = await this.#d.ask({ sessionId: sid, surface: this.#d.surface, q: qq, history: historyOf(before) }, { timeoutMs: this.#hot ? ASK_TIMEOUT_MS : ASK_FIRST_TIMEOUT_MS });
 		clearTimeout(slowTimer);
 		this.busy = false;
 		this.slow = false;

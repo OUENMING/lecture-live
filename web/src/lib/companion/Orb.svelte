@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 上课页小球：团子（Mascot）+ 冒出来的一行（Peek）。规格 docs/PLAN-ai-companion-20261217.md §2 §3。
-	// 第 2 步只接「章节讲完」：上课页每 20 s 读一次总结，这里比前后两次哪章刚闭合，按 peekPolicy 冒一行 / 亮小点。
+	// 三个开口点（§3）：章节讲完（这里比前后两次总结哪章刚闭合）、离开回来（这里听 visibilitychange）、下课（课后页 bind:this 调 say()）。
+	// 三种走同一个 peekPolicy：间隔、忙不忙、没理几次都一起算。
 	// 规则全在 orb.ts（纯函数）；这里只管接线、计时和长相。位置由上课页定（字幕不挡）。
 	// - 点小球或那一行 = 「打开」：调用方打开侧栏（窄屏还没有侧栏，第 3 步补抽屉），清掉小点
 	// - 那一行停 PEEK_SHOW_MS 没人理 = 「没理」；悬停 / 聚焦时不计时
@@ -11,6 +12,7 @@
 	import {
 		PEEK_INIT,
 		PEEK_SHOW_MS,
+		awayLine,
 		chapterLine,
 		closedChapters,
 		orbFace,
@@ -36,7 +38,8 @@
 
 	let seen: Set<number> | null = null;
 	let ps: PeekState = PEEK_INIT;
-	let peek = $state<{ text: string; last: boolean; idx: number } | null>(null);
+	type Kind = 'chapter' | 'away' | 'end';
+	let peek = $state<{ kind: Kind; text: string; last: boolean; idx: number | null } | null>(null);
 	let unread = $state(0);
 	const look = $derived(orbFace({ status, peeking: peek !== null, unread: unread > 0 }));
 
@@ -45,41 +48,86 @@
 		clearTimeout(timer);
 		timer = setTimeout(() => {
 			if (!peek) return;
-			track('companion_peek_ignored', { kind: 'chapter', idx: peek.idx });
+			track('companion_peek_ignored', { kind: peek.kind, idx: peek.idx });
 			ps = peekIgnored(ps);
 			peek = null;
 		}, ms);
 	}
 
-	/** 一章讲完（dev 里 `__clOrb.chapter()` 也走这里，给截图 / 手测用） */
-	function arrive(c: Pick<SummaryChapter, 'idx' | 'title'>) {
+	/** 来了一件值得说的事 → 按 peekPolicy 冒一行 / 记小点 / 不出 */
+	function arrive(kind: Kind, text: string, idx: number | null) {
 		const r = peekPolicy(ps, { now: Date.now(), mode, busy: busy || document.hidden });
 		ps = r.state;
 		unread = ps.unread;
 		if (r.verdict.act !== 'show') return;
-		peek = { text: chapterLine(c), last: r.verdict.last, idx: c.idx };
-		track('companion_peek_shown', { kind: 'chapter', idx: c.idx, last: r.verdict.last });
+		peek = { kind, text, last: r.verdict.last, idx };
+		track('companion_peek_shown', { kind, idx, last: r.verdict.last });
 		arm(PEEK_SHOW_MS);
 	}
+
+	/** 下课（课后页）：调用方给那一行（orb.ts END_LINE），走同一套规则 */
+	export function say(kind: 'end', text: string) {
+		arrive(kind, text, null);
+	}
+
+	// ---- 离开回来（§2）：切走时记下已讲完的章；回来后（总结可能在后台没读；「还在上课吗」那张卡最长 60 s —— 等 90 s）有新讲完的章 →
+	// 冒「你离开 4 分钟，错过第 3 章」，代替那几章各自的「第 N 章讲完」。忙着（「还在上课吗」那张卡等）就先压着，答完再冒
+	let hiddenFrom: { at: number; before: Set<number> } | null = null;
+	let away = $state<{ ms: number; before: Set<number> } | null>(null);
+	function tryAway() {
+		if (!away || busy || !chapters) return;
+		const before = away.before;
+		const missed = chapters.filter((c) => c.closed && !before.has(c.idx)).map((c) => c.idx);
+		const line = awayLine(away.ms, missed);
+		if (!line) return;
+		away = null;
+		arrive('away', line, null);
+	}
+	$effect(() => {
+		const onvis = () => {
+			if (document.hidden) {
+				hiddenFrom = { at: Date.now(), before: new Set(seen ?? []) };
+			} else if (hiddenFrom) {
+				away = { ms: Date.now() - hiddenFrom.at, before: hiddenFrom.before };
+				hiddenFrom = null;
+				tryAway();
+			}
+		};
+		document.addEventListener('visibilitychange', onvis);
+		return () => document.removeEventListener('visibilitychange', onvis);
+	});
+	$effect(() => {
+		if (!away) return;
+		const t = setTimeout(() => (away = null), 90_000);
+		return () => clearTimeout(t);
+	});
+	$effect(() => {
+		if (!busy) untrack(tryAway);
+	});
 
 	$effect(() => {
 		if (!chapters) return;
 		const r = closedChapters(seen, chapters);
 		seen = r.seen;
 		const latest = r.fresh.at(-1);
-		// 只跟着章节变：设置 / 侧栏 / 忙不忙在冒的那一刻现读，变了不重跑
-		if (latest) untrack(() => arrive(latest));
+		// 只跟着章节变：设置 / 侧栏 / 忙不忙在冒的那一刻现读，变了不重跑。刚回来还在等「离开回来」那一行时，新章归它说
+		if (!latest) return;
+		untrack(() => {
+			if (away) tryAway();
+			else arrive('chapter', chapterLine(latest), latest.idx);
+		});
 	});
 
 	if (import.meta.env.DEV) {
 		(globalThis as unknown as { __clOrb?: unknown }).__clOrb = {
-			chapter: (title = '需求弹性和税负归宿', idx = 2) => arrive({ idx, title })
+			chapter: (title = '需求弹性和税负归宿', idx = 2) => arrive('chapter', chapterLine({ idx, title }), idx),
+			say
 		};
 	}
 
 	function open() {
-		if (peek) track('companion_peek_opened', { kind: 'chapter', idx: peek.idx, via: 'peek' });
-		else if (unread) track('companion_peek_opened', { kind: 'chapter', via: 'dot', n: unread });
+		if (peek) track('companion_peek_opened', { kind: peek.kind, idx: peek.idx, via: 'peek' });
+		else if (unread) track('companion_peek_opened', { via: 'dot', n: unread });
 		ps = peekOpened(ps);
 		unread = 0;
 		peek = null;

@@ -204,6 +204,11 @@
 	--draft-zh: var(--t3);
 	--glass-hover: var(--hover);
 	--glass-raise: var(--raise);
+	/* 图内数据色：同亮色字幕那组（问答出图在课后页亮色面板里也要看得清） */
+	--chart-1: oklch(0.5 0.13 245);
+	--chart-2: oklch(0.55 0.15 55);
+	--chart-3: oklch(0.52 0.11 165);
+	--chart-4: oklch(0.52 0.15 345);
 }
 
 .num {

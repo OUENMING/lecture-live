@@ -140,3 +140,26 @@ test('性质：嵌套超过上限一律拒，刚好在上限内的接受', () =>
 	assert.equal(parseExpr(negs(MAX_DEPTH + 1), ['x']).ok, false);
 	assert.equal(parseExpr('x+'.repeat(80) + 'x', ['x']).ok, false, '超长');
 });
+
+test('显示：转成数学写法（上标、π、× ÷ −、√），计算不受影响', async () => {
+	const { segText } = await import('../../src/lib/visual/expr.ts');
+	const pp = (src: string, vars: string[]) => {
+		const r = parseExpr(src, vars);
+		assert.ok(r.ok, src);
+		return segText(r.pretty);
+	};
+	assert.equal(pp('P(1+r)^n', ['P', 'r', 'n']), 'P(1 + r)^n');
+	assert.equal(pp('v^2 sin(2t pi/180)/9.81', ['v', 't']), 'v^2 sin(2tπ ÷ 180) ÷ 9.81');
+	assert.equal(pp('exp(-x^2/2)/sqrt(2pi)', ['x']), 'exp(−x^2 ÷ 2) ÷ √(2π)');
+	assert.equal(pp('3x^2 - 24x + 60', ['x']), '3x^2 − 24x + 60');
+	assert.equal(pp('2^(x+1)', ['x']), '2^(x + 1)');
+	assert.equal(pp('x*2', ['x']), 'x × 2', '右边是纯数字要写 ×，不然像 x2');
+	assert.equal(pp('(a/b)*c', ['a', 'b', 'c']), 'a ÷ b × c', '除法后面不省乘号');
+	assert.equal(pp('a-(b-c)', ['a', 'b', 'c']), 'a − (b − c)', '右结合要括号');
+	const r = parseExpr('P(1+r)^n', ['P', 'r', 'n']);
+	assert.ok(r.ok && r.pretty.some((g) => g.sup && g.s === 'n'), '指数是上标段');
+	for (let seed = 1; seed <= RUNS; seed++) {
+		const res = parseExpr(show(gen(rng(seed * 31), 4, ["x", "a"])), ['x', 'a']);
+		if (res.ok) assert.ok(segText(res.pretty).length > 0, `seed ${seed}`);
+	}
+});

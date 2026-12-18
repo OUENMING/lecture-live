@@ -79,6 +79,42 @@
 			return [{ kind: 'area', d, label: m.label ?? `面积 ${fmt(area(r.fn, a, b, vals))}`, lx: sx((lo + hi) / 2), ly: sy(base) - 8 }];
 		})
 	);
+	// 点的标签放在离曲线最远的那一角（四角里挑），不压线
+	const screenPts = $derived(segs.flat(2).map(([x, y]) => [sx(x), sy(clampY(y))] as const));
+	const SPOTS = [
+		{ dx: 0, dy: -12, anchor: 'middle' },
+		{ dx: 0, dy: 22, anchor: 'middle' },
+		{ dx: 10, dy: -10, anchor: 'start' },
+		{ dx: -10, dy: -10, anchor: 'end' },
+		{ dx: 10, dy: 20, anchor: 'start' },
+		{ dx: -10, dy: 20, anchor: 'end' },
+		{ dx: 12, dy: 4, anchor: 'start' },
+		{ dx: -12, dy: 4, anchor: 'end' }
+	] as const;
+	/** 标签框（基线锚点 → 矩形）到所有曲线点的最近距离最大的那一处；字宽按 12px/字估 */
+	function labelSpot(px: number, py: number, text: string) {
+		const w = text.length * 12 * k;
+		const h = 12 * k;
+		let best: (typeof SPOTS)[number] = SPOTS[0];
+		let bestD = -1;
+		for (const o of SPOTS) {
+			const x = px + o.dx * k;
+			const x1 = o.anchor === 'start' ? x : o.anchor === 'end' ? x - w : x - w / 2;
+			const y1 = py + o.dy * k - h;
+			if (x1 < M.l || x1 + w > M.l + iw || y1 < M.t || py + o.dy * k > M.t + ih) continue;
+			let d = Infinity;
+			for (const [qx, qy] of screenPts) {
+				const ddx = Math.max(x1 - qx, 0, qx - (x1 + w));
+				const ddy = Math.max(y1 - qy, 0, qy - (y1 + h));
+				d = Math.min(d, Math.hypot(ddx, ddy));
+			}
+			if (d > bestD) {
+				bestD = d;
+				best = o;
+			}
+		}
+		return { dx: best.dx * k, dy: best.dy * k, anchor: best.anchor };
+	}
 	const x0 = $derived(spec.x.min <= 0 && spec.x.max >= 0 ? sx(0) : null);
 	const y0 = $derived(yr[0] <= 0 && yr[1] >= 0 ? sy(0) : null);
 </script>
@@ -114,7 +150,7 @@
 		{#each marks as m, i (i)}
 			{#if m.kind === 'point'}
 				<circle class="pt" cx={sx(m.x)} cy={sy(m.y)} r="3.5" />
-				{#if m.label}<text class="ml" x={sx(m.x) + 7} y={sy(m.y) - 7}>{m.label}</text>{/if}
+				{#if m.label}{@const o = labelSpot(sx(m.x), sy(m.y), m.label)}<text class="ml" x={sx(m.x) + o.dx} y={sy(m.y) + o.dy} text-anchor={o.anchor}>{m.label}</text>{/if}
 			{:else if m.label}
 				<text class="ml" x={m.lx} y={m.ly} text-anchor={m.kind === 'area' ? 'middle' : m.lx > M.l + iw - 60 ? 'end' : 'start'}>{m.label}</text>
 			{/if}

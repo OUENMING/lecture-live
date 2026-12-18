@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 分步：一步一步揭开（默认第一步，按「下一步」再出；可一键全展开）。calc 已被 registry 用代码核过，这里标「已核算」。
 	import { fmt } from '../plot.ts';
+	import MathText from './MathText.svelte';
 	import type { StepsSpec } from '../registry.ts';
 
 	let { spec }: { spec: StepsSpec } = $props();
@@ -19,7 +20,7 @@
 					<p class="t">{s.title}</p>
 					<p class="b">{s.body}</p>
 					{#if s.calc}
-						<p class="calc"><code>{s.calc.expr}</code> = <b class="num">{fmt(s.calc.value, 8)}</b>{s.calc.unit ? ` ${s.calc.unit}` : ''}<span class="ok">已核算</span></p>
+						<p class="calc"><MathText expr={s.calc.expr} vars={[]} /> = <b class="num">{fmt(s.calc.value, 8)}</b>{s.calc.unit ? ` ${s.calc.unit}` : ''}<span class="ok">已核算</span></p>
 					{/if}
 				</div>
 			</li>
@@ -77,10 +78,6 @@
 		margin-top: 4px;
 		font-size: var(--fs-s);
 		color: var(--on-glass-2);
-	}
-	code {
-		font-family: var(--cl-mono);
-		color: var(--on-glass);
 	}
 	.calc b {
 		color: var(--on-glass);

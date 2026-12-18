@@ -38,7 +38,7 @@ const CONST: Record<string, number> = { pi: Math.PI, π: Math.PI, e: Math.E };
 export const FUNCTIONS = [...Object.keys(F1), ...Object.keys(F2)];
 
 type Node =
-	| { t: 'n'; v: number }
+	| { t: 'n'; v: number; c?: string }
 	| { t: 'v'; name: string }
 	| { t: 'neg'; a: Node }
 	| { t: 'op'; op: '+' | '-' | '*' | '/' | '^'; a: Node; b: Node }
@@ -46,7 +46,7 @@ type Node =
 
 type Tok = { k: 'num'; v: number } | { k: 'id'; v: string } | { k: 'sym'; v: string };
 
-export type ParseResult = { ok: true; fn: (env: Record<string, number>) => number; used: string[] } | { ok: false; error: string };
+export type ParseResult = { ok: true; fn: (env: Record<string, number>) => number; used: string[]; pretty: Seg[] } | { ok: false; error: string };
 
 class ExprError extends Error {}
 const fail = (msg: string): never => {
@@ -179,7 +179,7 @@ function parse(toks: Tok[], vars: ReadonlySet<string>): Node {
 				return count({ t: 'call', f: name, args }, d);
 			}
 			if (vars.has(name)) return count({ t: 'v', name }, d);
-			if (name in CONST) return count({ t: 'n', v: CONST[name] }, d);
+			if (name in CONST) return count({ t: 'n', v: CONST[name], c: name }, d);
 			return fail(`不认识的名字「${name}」`);
 		}
 		return fail(`这里不该出现「${t.v}」`);
@@ -249,10 +249,77 @@ export function parseExpr(src: unknown, vars: readonly string[]): ParseResult {
 			const y = raw(env);
 			return Number.isFinite(y) ? y : NaN;
 		};
-		return { ok: true, fn, used: [...usedVars(root, new Set())] };
+		return { ok: true, fn, used: [...usedVars(root, new Set())], pretty: merge(show(root, false)) };
 	} catch (e) {
 		if (e instanceof ExprError) return { ok: false, error: e.message };
 		// 深递归爆栈等：同样只报不抛
 		return { ok: false, error: '表达式无法解析' };
 	}
+}
+
+// ---------- 显示：AST → 数学写法（上标、π、×、÷、√）。只管显示，计算永远用原表达式 ----------
+
+/** 一段显示文字；sup = 上标（指数里的一切都是上标，不再嵌套） */
+export interface Seg {
+	s: string;
+	sup: boolean;
+}
+
+const PREC = (n: Node): number => (n.t === 'op' ? { '+': 1, '-': 1, '*': 2, '/': 2, '^': 4 }[n.op] : n.t === 'neg' ? 3 : 5);
+const isAtomLike = (n: Node): boolean => n.t === 'v' || n.t === 'call' || (n.t === 'n' && n.c !== undefined) || (n.t === 'op' && n.op === '^' && isAtomLike(n.a));
+
+function num(v: number): string {
+	return String(+v.toPrecision(10)).replace('-', '−');
+}
+
+function show(n: Node, sup: boolean): Seg[] {
+	const t = (s: string): Seg[] => [{ s, sup }];
+	const wrap = (c: Node, need: boolean) => (need ? [...t('('), ...show(c, sup), ...t(')')] : show(c, sup));
+	switch (n.t) {
+		case 'n':
+			return t(n.c ? (n.c === 'e' ? 'e' : 'π') : num(n.v));
+		case 'v':
+			return t(n.name);
+		case 'neg':
+			return [...t('−'), ...wrap(n.a, PREC(n.a) < 3)];
+		case 'call':
+			if (n.f === 'sqrt') return [...t('√('), ...show(n.args[0], sup), ...t(')')];
+			if (n.f === 'abs') return [...t('|'), ...show(n.args[0], sup), ...t('|')];
+			return [...t(`${n.f}(`), ...n.args.flatMap((a, i) => [...(i ? t(', ') : []), ...show(a, sup)]), ...t(')')];
+		case 'op': {
+			const p = PREC(n);
+			if (n.op === '^') {
+				const base = wrap(n.a, PREC(n.a) <= 4 && n.a.t !== 'call');
+				const exp = show(n.b, true).map((g) => ({ ...g, sup: true }));
+				return [...base, ...exp];
+			}
+			const left = wrap(n.a, PREC(n.a) < p);
+			const right = wrap(n.b, PREC(n.b) < p || (PREC(n.b) === p && (n.op === '-' || n.op === '/')));
+			if (n.op === '*') {
+				// 数字或常数在前、后面是字母 / 函数 / 括号：省略乘号（2x、2πt、P(1 + r)）
+				// 右边是字母 / 函数 / 常数 / 括号、左边不是除法时省略乘号（2x、2tπ、v² sin(…)、P(1 + r)）；右边是纯数字一律写 ×
+				const rightNum = n.b.t === 'n' && n.b.c === undefined;
+				const leftDiv = n.a.t === 'op' && n.a.op === '/';
+				const rightParen = PREC(n.b) < p || (n.b.t === 'op' && n.b.op === '^' && PREC(n.b.a) <= 4);
+				if (!rightNum && !leftDiv && (isAtomLike(n.b) || rightParen)) return [...left, ...(n.b.t === 'call' ? t(' ') : []), ...right];
+				return [...left, ...t(' × '), ...right];
+			}
+			return [...left, ...t(n.op === '+' ? ' + ' : n.op === '-' ? ' − ' : ' ÷ '), ...right];
+		}
+	}
+}
+
+function merge(segs: Seg[]): Seg[] {
+	const out: Seg[] = [];
+	for (const g of segs) {
+		const last = out[out.length - 1];
+		if (last && last.sup === g.sup) last.s += g.s;
+		else out.push({ ...g });
+	}
+	return out;
+}
+
+/** 纯文本版（无障碍 / 测试用）：上标写成 ^(…) */
+export function segText(segs: Seg[]): string {
+	return segs.map((g) => (g.sup ? (/^[\w.π]+$/.test(g.s) ? `^${g.s}` : `^(${g.s})`) : g.s)).join('');
 }

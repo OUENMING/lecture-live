@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 公式计算器：拖输入，结果由表达式解析器算。
 	import { parseExpr } from '../expr.ts';
+	import MathText from './MathText.svelte';
 	import { fmt } from '../plot.ts';
 	import type { FormulaSpec } from '../registry.ts';
 
@@ -14,7 +15,7 @@
 </script>
 
 <div class="formula">
-	<p class="expr"><span class="rl">{spec.result.label}</span> = <code>{spec.expr}</code></p>
+	<p class="expr"><span class="rl">{spec.result.label}</span> = <MathText expr={spec.expr} vars={spec.vars.map((v) => v.name)} /></p>
 	<div class="vars">
 		{#each spec.vars as v (v.name)}
 			<label>
@@ -39,10 +40,6 @@
 		margin: 0;
 		font-size: var(--fs-s);
 		color: var(--on-glass-2);
-	}
-	code {
-		font-family: var(--cl-mono);
-		color: var(--on-glass);
 	}
 	.vars {
 		display: grid;

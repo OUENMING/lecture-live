@@ -26,7 +26,12 @@
 	import NameAsk from '#lib/after/NameAsk.svelte';
 	import { matchSession, rejectCourse, saveCourseMeta, type EndMatch } from '#lib/course/end-match.ts';
 	import NoteFrame from '#lib/ui/NoteFrame.svelte';
-	import AskPanel from '#lib/after/AskPanel.svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import Orb from '#lib/companion/Orb.svelte';
+	import Panel from '#lib/companion/Panel.svelte';
+	import Thread from '#lib/companion/Thread.svelte';
+	import Composer from '#lib/companion/Composer.svelte';
+	import { AskThread } from '#lib/companion/ask-thread.svelte.ts';
 	import { askEnabled } from '#lib/ai/flag.ts';
 	import { seqFromHash } from '#lib/record/jump.ts';
 
@@ -289,7 +294,7 @@
 	let noteRetriesLeft = $state(0);
 	/** 任务排上的时刻（毫秒）：写笔记那几分钟显示「已等 N 分钟」 */
 	let noteQueuedAt = $state<number | null>(null);
-	type View = 'note' | 'lines' | 'ask';
+	type View = 'note' | 'lines';
 	let view = $state<View>('note');
 	/** 用户自己点过「字幕」就别再替他切回来 */
 	let viewPicked = false;
@@ -308,14 +313,13 @@
 		if (!lines.some((l) => l.seq === n)) return;
 		void tick().then(() => document.getElementById(`l${n}`)?.scrollIntoView({ block: 'center' }));
 	});
-	/** 「问」格默认关（lib/ai/flag.ts）：`?ask=1` 打开并记住 */
+	/** 问答默认关（lib/ai/flag.ts）：`?ask=1` 打开并记住。关着时面板里只有章节和标记 */
 	const askOn = $derived(askEnabled(page.url.searchParams));
-	const viewItems: SegItem<View>[] = $derived([
+	const viewItems: SegItem<View>[] = [
 		{ value: 'note', id: 'tab-note', controls: 'panel-note' },
-		{ value: 'lines', id: 'tab-lines', controls: 'panel-lines' },
-		...(askOn ? [{ value: 'ask' as const, id: 'tab-ask', controls: 'panel-ask' }] : [])
-	]);
-	/** 「问」格：问不了的原因（null = 能问）。只认服务器上有逐句的课（v0 第一刀） */
+		{ value: 'lines', id: 'tab-lines', controls: 'panel-lines' }
+	];
+	/** 问不了的原因（null = 能问）。只认服务器上有逐句的课（v0 第一刀） */
 	const askBlocked = $derived(
 		!serverId
 			? '这节没传到服务器，字幕只在这台电脑上，暂时不能问。'
@@ -325,11 +329,39 @@
 					? '服务器上找不到这节课（多半是换过通行码），问不了。'
 					: null
 	);
-	/** 「问」里点出处：切到字幕、滚到那句并标出来（同 #l<句号> 进来那条路） */
+	/** 面板里点出处 / 章节 / 标记：切到字幕、滚到那句并标出来（同 #l<句号> 进来那条路）；窄屏先收起抽屉 */
 	function jumpTo(seq: number) {
+		if (!wide.current) panel = false;
 		jumpedFor = '';
 		jumpSeq = seq;
 		pickView('lines');
+	}
+
+	// ---- 伴学面板（lib/companion/Panel.svelte，同上课页那个）：章节 → 你的问答；筛「我的标记」。右下角的团子点开 ----
+	// 宽屏贴右边一列（页面让出 --rail-w），窄屏底部抽屉。面板开着时团子收起，标题里那只顶替它
+	const wide = new MediaQuery('min-width: 861px');
+	let panel = $state(false);
+	type PanelTab = 'all' | 'marks';
+	let panelTab = $state<PanelTab>('all');
+	const panelTabs: SegItem<PanelTab>[] = [{ value: 'all' }, { value: 'marks' }];
+	const thread = new AskThread({ track });
+	let composer = $state<ReturnType<typeof Composer>>();
+	let draft = $state('');
+	/** 面板第一次打开才读本机问答（IndexedDB）；之后跟着这节课换 */
+	let threadOn = $state(false);
+	$effect(() => {
+		if (!threadOn || !askOn) return;
+		void thread.use(askBlocked ? null : serverId);
+	});
+	function openPanel() {
+		panel = true;
+		panelTab = 'all';
+		if (!threadOn) track('hub_open', { surface: 'after' });
+		threadOn = true;
+	}
+	function closePanel() {
+		panel = false;
+		void tick().then(() => document.querySelector<HTMLElement>('.orb-slot .me button')?.focus());
 	}
 
 	/** 笔记点了才生成（Owen 12-17 P2a）：下课只收尾，这里要笔记 = 再下课一次（level std）。
@@ -404,7 +436,7 @@
 
 <svelte:head><title>{meta ? `${courseLabel(meta.course)} · 课后` : '我的课'} · ClassLive</title></svelte:head>
 
-<div class="page" data-surface={theme === 'dark' ? 'dark' : undefined}>
+<div class={['page', { 'with-panel': panel && wide.current }]} data-surface={theme === 'light' ? 'light' : undefined}>
 	<div class="head-row">
 		<SiteHeader current="library" />
 		<button
@@ -485,8 +517,7 @@
 				<Segmented role="tablist" label="看哪一样" items={viewItems} value={view} onchange={pickView}>
 					{#snippet item(it)}
 						{#if it.value === 'note'}笔记{#if noteWorking && serverId}<span class="busy" aria-label="正在写"></span>{/if}
-						{:else if it.value === 'lines'}字幕<span class="n">{lines.length}</span>
-						{:else}问{/if}
+						{:else}字幕<span class="n">{lines.length}</span>{/if}
 					{/snippet}
 				</Segmented>
 				<div class="actions">
@@ -554,14 +585,6 @@
 				{/if}
 			</div>
 
-			{#if askOn}
-				<div class="panel-ask" id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" hidden={view !== 'ask'}>
-					{#if view === 'ask'}
-						<AskPanel sessionId={askBlocked ? null : serverId} blocked={askBlocked} {lines} onjump={jumpTo} {track} />
-					{/if}
-				</div>
-			{/if}
-
 			<div class="body" id="panel-lines" role="tabpanel" aria-labelledby="tab-lines" hidden={view !== 'lines'} class:has-marks={markedLines.length > 0}>
 				{#if markedLines.length}
 					<aside class="marked" aria-label="没听懂的地方">
@@ -592,7 +615,71 @@
 			</div>
 		{/if}
 	</main>
+
+	{#if meta}
+		{#if panel}
+			<Panel
+				label="这节课"
+				face={thread.busy ? 'searching' : 'listening'}
+				active={thread.busy}
+				filter={{ items: panelTabs, value: panelTab, onchange: (v) => (panelTab = v), item: panelTabLabel }}
+				onclose={closePanel}
+			>
+				{#snippet body()}
+					<div class="tl">
+						{#if panelTab === 'marks'}
+							{#if markedLines.length}
+								<ol class="tl-marks">
+									{#each markedLines as l (l.seq)}
+										<li>
+											<button type="button" onclick={() => jumpTo(l.seq)}><span class="t">{mmss(l.t_s)}</span><span>{l.zh || l.en}</span></button>
+										</li>
+									{/each}
+								</ol>
+							{:else}
+								<p class="tl-hint">这节课上没有标记。上课时点一下哪句字幕（或按 M），会列在这里。</p>
+							{/if}
+						{:else}
+							<section class="tl-sec" aria-label="章节">
+								<h3>章节{#if noteSummary?.chapters.length}<span class="n">{noteSummary.chapters.length}</span>{/if}</h3>
+								{#if noteSummary?.chapters.length}
+									<ChapterList
+										chapters={noteSummary.chapters}
+										ended
+										timeOf={(seq) => {
+											const l = lines.find((x) => x.seq === seq);
+											return l ? mmss(l.t_s) : null;
+										}}
+										canJump={(seq) => lines.some((x) => x.seq === seq)}
+										onjump={jumpTo}
+									/>
+								{:else}
+									<p class="tl-hint">这节课没有实时总结。</p>
+								{/if}
+							</section>
+							{#if askOn}
+								<Thread {thread} blocked={askBlocked} {lines} onjump={jumpTo} onexample={(q) => ((draft = q), composer?.focus())} {track} />
+							{/if}
+						{/if}
+					</div>
+				{/snippet}
+				{#snippet foot()}
+					{#if askOn && panelTab === 'all'}
+						<Composer bind:this={composer} bind:q={draft} {thread} canAsk={!askBlocked} {lines} onjump={jumpTo} {track} />
+					{/if}
+				{/snippet}
+			</Panel>
+		{:else}
+			<div class="orb-slot">
+				<Orb chapters={null} mode="quiet" busy={false} status={undefined} {track} onopen={openPanel} />
+			</div>
+		{/if}
+	{/if}
 </div>
+
+{#snippet panelTabLabel(it: SegItem<PanelTab>)}
+	{#if it.value === 'all'}全部{:else}我的标记{#if markedLines.length}<span class="n">{markedLines.length}</span>{/if}{/if}
+{/snippet}
 
 <style>
 	.page {
@@ -605,6 +692,87 @@
 			background-color var(--move) var(--ease),
 			color var(--move) var(--ease);
 		--gutter: clamp(16px, 4vw, 56px);
+		--rail-w: clamp(320px, 28vw, 400px);
+	}
+	/* 宽屏面板开着：整页让出右边一列（推开，不盖住笔记） */
+	.page.with-panel {
+		padding-right: var(--rail-w);
+	}
+	/* 团子：右下角，点开面板 */
+	.orb-slot {
+		position: fixed;
+		right: max(20px, env(safe-area-inset-right));
+		bottom: max(20px, env(safe-area-inset-bottom));
+		z-index: 4;
+	}
+	/* 面板里的时间线：章节 → 你的问答，一条往下滚 */
+	.tl {
+		flex: 1;
+		min-height: 0;
+		margin: 0 -8px;
+		padding: 0 8px 8px;
+		display: flex;
+		flex-direction: column;
+		gap: 28px;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		scrollbar-width: thin;
+		scrollbar-color: var(--glass-raise) transparent;
+		--cl-sum-1: var(--ink);
+		--cl-sum-2: var(--ink-2);
+		--cl-sum-3: var(--ink-3);
+		--cl-sum-line: var(--rule);
+		--cl-sum-hover: var(--paper-2);
+	}
+	.tl-sec h3 {
+		margin: 0 0 12px;
+		font-size: var(--fs-xs);
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		color: var(--ink-3);
+	}
+	.tl-sec h3 .n,
+	:global(.panel .seg) .n {
+		margin-left: 6px;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+	}
+	.tl-hint {
+		margin: 0;
+		font-size: var(--fs-s);
+		line-height: 1.7;
+		color: var(--ink-3);
+	}
+	.tl-marks {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.tl-marks button {
+		width: 100%;
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 10px;
+		padding: 8px;
+		border: 0;
+		border-radius: var(--radius-s);
+		background: none;
+		color: var(--ink);
+		font: 400 var(--fs-s) / 1.55 var(--cl-font);
+		text-align: left;
+		cursor: pointer;
+		transition: background-color var(--fast) var(--ease);
+	}
+	.tl-marks button:hover {
+		background: var(--paper-2);
+	}
+	.tl-marks button:focus-visible {
+		outline: 2px solid var(--ink);
+		outline-offset: -2px;
+	}
+	.tl-marks .t {
+		color: var(--ink-3);
+		font-variant-numeric: tabular-nums;
 	}
 	.head-row {
 		position: relative;
@@ -731,7 +899,6 @@
 	}
 
 	.panel-note,
-	.panel-ask,
 	.body {
 		padding-top: 28px;
 	}
@@ -745,7 +912,6 @@
 		--cl-sum-ground: var(--paper);
 	}
 	.panel-note[hidden],
-	.panel-ask[hidden],
 	.body[hidden] {
 		display: none;
 	}

@@ -40,7 +40,9 @@ export function noteLoader(api: NoteApi, id: string): () => Promise<{ value: Not
 				// 账本说 done、对象还没到 R2（极短的窗口）：当作还在写，下轮再取
 				if (!html) return { value: { status: 'writing', expires } };
 				htmlFetched = true;
-				return { value: { status: 'done', html, expires }, done: true };
+				// 伴学面板的章节也要这份实时总结（笔记好了也要）；取不到不挡笔记
+				const summary = await api.getSummary(id).catch(() => null);
+				return { value: { status: 'done', html, expires, summary }, done: true };
 			}
 			const summary = await api.getSummary(id).catch(() => null);
 			// 还没要笔记：不轮询（没有任务会来），等人点「生成笔记」；实时总结照样垫在生成卡下面

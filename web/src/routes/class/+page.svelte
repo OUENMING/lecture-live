@@ -6,7 +6,7 @@
 	// 默认开真课（麦克风 → Soniox → Python 核心 → 翻译 → 本机落盘，`lib/live/connect.ts`）；
 	// `?demo=1` 播放示例回放；`?state=listening|nomic|reconnect` 只给设计稿预览空状态与出错状态。
 	// 这一页只管接线（开课 / 离开回来 / 自动下课 / 下课）和布局；各块的状态与长相在 `lib/class/`。
-	import { onMount, mount, unmount } from 'svelte';
+	import { onMount, mount, unmount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Stream from '#lib/ui/Stream.svelte';
@@ -42,6 +42,7 @@
 	import { classStatus, syncTrouble, type Phase } from '#lib/class/status.ts';
 	import { TimedNote } from '#lib/class/timed-note.svelte.ts';
 	import Orb from '#lib/companion/Orb.svelte';
+	import { orbFace } from '#lib/companion/orb.ts';
 	import { MediaQuery } from 'svelte/reactivity';
 
 	// 课名可以不填（Owen 2026-11-19）：空串照样开课，界面上显示「未命名的课」，下课在课后页起名
@@ -267,14 +268,27 @@
 		return () => p.stop();
 	});
 	const chapters = $derived(summary?.chapters ?? []);
-	// ---- 小球（团子）：一章讲完冒一行（lib/companion/Orb.svelte）。窄屏还没有侧栏（第 3 步补抽屉），点开只清小点 ----
+	// ---- 小球（团子）：一章讲完冒一行（lib/companion/Orb.svelte）；点它打开伴学面板 ----
+	// 宽屏面板 = 侧栏（开关记在 prefs.rail）；窄屏 = 底部抽屉（只这一次打开，不记）。面板开着时小球收起，标题里的团子顶替它（一页只动一只）
 	const wide = new MediaQuery('min-width: 861px');
+	let drawer = $state(false);
+	const panelOpen = $derived(wide.current ? prefs.rail : drawer);
 	/** 控制条多宽：小球在它右边，冒出来的那行不许伸到控制条上 */
 	let dockW = $state(0);
 	let typing = $state(false);
 	function openRail() {
 		railTab = 'sum';
-		if (wide.current && !prefs.rail) prefs.toggleRail();
+		if (!wide.current) drawer = true;
+		else if (!prefs.rail) prefs.toggleRail();
+	}
+	function closePanel() {
+		if (wide.current) {
+			if (prefs.rail) prefs.toggleRail();
+			return;
+		}
+		drawer = false;
+		// 抽屉收起后焦点还给小球（它在抽屉开着时不在页面上）
+		void tick().then(() => document.querySelector<HTMLElement>('.orb-slot .me button')?.focus());
 	}
 	/** 「刚刚更新 / 3 分钟前更新」—— 跟着每秒的计时一起重算 */
 	const sumAge = $derived.by(() => {
@@ -618,7 +632,7 @@
 />
 
 <div
-	class={['room', { idle, 'with-rail': prefs.rail }]}
+	class={['room', { idle, 'with-rail': prefs.rail && wide.current }]}
 	data-cap={prefs.theme}
 	style:--cap-scale={prefs.scale}
 	style:--dock-w="{dockW}px"
@@ -828,18 +842,18 @@
 				<rect class="pane" x="12.5" y="4.5" width="4" height="11" rx="1" fill="currentColor" />
 			</svg>
 		</button>
-		<div class="orb-slot">
-			<Orb
-				chapters={sumLoaded ? chapters : null}
-				mode={prefs.peek}
-				railOpen={prefs.rail && wide.current}
-				busy={typing || more || duties.open || endAsk || !!backAsk || slides.dragging}
-				status={sess?.status}
-				track={(type, data) => live?.track(type, data)}
-				onopen={openRail}
-			/>
-		</div>
-		{#if prefs.rail}
+		{#if !panelOpen}
+			<div class="orb-slot">
+				<Orb
+					chapters={sumLoaded ? chapters : null}
+					mode={prefs.peek}
+					busy={typing || more || duties.open || endAsk || !!backAsk || slides.dragging}
+					status={sess?.status}
+					track={(type, data) => live?.track(type, data)}
+					onopen={openRail}
+				/>
+			</div>
+		{:else}
 			<Rail
 				bind:tab={railTab}
 				{recap}
@@ -859,6 +873,8 @@
 				onunmark={toggleMark}
 				syncTrouble={trouble}
 				{pipSupported}
+				face={orbFace({ status: sess?.status, peeking: false, unread: false }).face}
+				onclose={closePanel}
 			/>
 		{/if}
 	{/if}
@@ -1118,17 +1134,13 @@
 	}
 
 	/* 小球：宽屏贴在控制条右边、和控制条同一条中线（那一带是字幕下沿的留白，不挡字）；冒出来的那行往左长，
-	   最宽到控制条右缘（--dock-w 是量出来的控制条宽）。开侧栏时跟着让出侧栏宽（transform，不重排） */
+	   最宽到控制条右缘（--dock-w 是量出来的控制条宽）。面板开着时小球不在（标题里的团子顶替） */
 	.orb-slot {
 		position: absolute;
 		right: 20px;
 		bottom: calc(clamp(16px, 3.2vh, 32px) + 6px);
 		z-index: 3;
 		--peek-max: min(320px, calc((100vw - var(--dock-w)) / 2 - 20px - 44px - 10px - 16px));
-		transition: transform var(--move) var(--ease);
-	}
-	.with-rail .orb-slot {
-		transform: translateX(calc(var(--rail-w) * -1));
 	}
 	/* 窄一点（控制条右边放不下）：挪到左上角 —— 那里是淡出去的旧字幕，不挡最新一句（「一些事儿」胶囊同理在右上角）；那行往右长 */
 	@media (max-width: 999px) {
@@ -1138,9 +1150,6 @@
 			right: auto;
 			bottom: auto;
 			--peek-max: min(320px, calc(100vw - 12px - 36px - 10px - 64px));
-		}
-		.with-rail .orb-slot {
-			transform: none;
 		}
 		.orb-slot :global(.orb) {
 			--orb-size: 36px;

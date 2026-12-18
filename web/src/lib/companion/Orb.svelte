@@ -25,7 +25,6 @@
 		/** 这节课的章节；总结还没读到过 = null（第一次读到时已经讲完的章不冒） */
 		chapters: readonly SummaryChapter[] | null;
 		mode: PeekMode;
-		railOpen: boolean;
 		/** 打字 / 弹窗 / 面板开着 */
 		busy: boolean;
 		/** 会话状态（LiveSession.status） */
@@ -33,7 +32,7 @@
 		track: (type: string, data: Record<string, unknown>) => void;
 		onopen: () => void;
 	};
-	let { chapters, mode, railOpen, busy, status, track, onopen }: Props = $props();
+	let { chapters, mode, busy, status, track, onopen }: Props = $props();
 
 	let seen: Set<number> | null = null;
 	let ps: PeekState = PEEK_INIT;
@@ -54,7 +53,7 @@
 
 	/** 一章讲完（dev 里 `__clOrb.chapter()` 也走这里，给截图 / 手测用） */
 	function arrive(c: Pick<SummaryChapter, 'idx' | 'title'>) {
-		const r = peekPolicy(ps, { now: Date.now(), mode, railOpen, busy: busy || document.hidden });
+		const r = peekPolicy(ps, { now: Date.now(), mode, busy: busy || document.hidden });
 		ps = r.state;
 		unread = ps.unread;
 		if (r.verdict.act !== 'show') return;

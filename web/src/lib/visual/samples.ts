@@ -8,7 +8,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 		spec: {
 			v: 1, kind: 'plot', title: '供给与需求', title_en: 'Supply and demand', caption: '拖动需求截距，看均衡价格怎么变', refs: [212], next: ['供给曲线移动会怎样？', '什么情况下价格不变？'],
 			x: { min: 0, max: 100, label: '数量 Q' }, y: { min: 0, max: 120, label: '价格 P' },
-			params: [{ name: 'a', label: '需求截距', min: 60, max: 120, value: 100 }],
+			params: [{ name: 'a', sym: null, label: '需求截距', min: 60, max: 120, value: 100 }],
 			curves: [{ expr: 'a - x', label: '需求 D' }, { expr: '20 + 0.6x', label: '供给 S' }],
 			marks: [{ type: 'point', curve: 1, at: '(a - 20)/1.6', to: null, label: '均衡' }]
 		}
@@ -18,7 +18,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 		spec: {
 			v: 1, kind: 'plot', title: '切线与导数', title_en: 'Tangent line', caption: '切点跟着滑块走，斜率就是 f′(a)', refs: [38], next: ['斜率为 0 的点意味着什么？'],
 			x: { min: -3, max: 3, label: 'x' }, y: null,
-			params: [{ name: 'a', label: '切点', min: -2.5, max: 2.5, value: 1 }],
+			params: [{ name: 'a', sym: null, label: '切点', min: -2.5, max: 2.5, value: 1 }],
 			curves: [{ expr: 'x^3 - 3x', label: 'f(x)' }],
 			marks: [{ type: 'tangent', curve: 0, at: 'a', to: null, label: null }]
 		}
@@ -38,9 +38,9 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 			v: 1, kind: 'formula', title: '复利终值', title_en: 'Future value', caption: '本金、利率、年数怎么影响终值', refs: [88], next: ['72 法则怎么来的？'],
 			expr: 'P(1+r)^n',
 			vars: [
-				{ name: 'P', label: '本金', unit: '€', min: 0, max: 10000, value: 1000 },
-				{ name: 'r', label: '年利率', unit: null, min: 0, max: 0.2, value: 0.05 },
-				{ name: 'n', label: '年数', unit: '年', min: 0, max: 50, value: 10 }
+				{ name: 'P', sym: null, label: '本金', unit: '€', min: 0, max: 10000, value: 1000 },
+				{ name: 'r', sym: null, label: '年利率', unit: null, min: 0, max: 0.2, value: 0.05 },
+				{ name: 'n', sym: null, label: '年数', unit: '年', min: 0, max: 50, value: 10 }
 			],
 			result: { label: '终值', unit: '€', digits: 2 }
 		}
@@ -49,10 +49,10 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 		subject: '物理',
 		spec: {
 			v: 1, kind: 'formula', title: '平抛射程', title_en: 'Projectile range', caption: '忽略空气阻力，R = v² sin2θ / g', refs: [140], next: ['为什么 45° 射得最远？'],
-			expr: 'v^2 sin(2t pi/180)/9.81',
+			expr: 'v^2 sin(2theta pi/180)/9.81',
 			vars: [
-				{ name: 'v', label: '初速度', unit: 'm/s', min: 0, max: 50, value: 20 },
-				{ name: 't', label: '仰角', unit: '°', min: 0, max: 90, value: 45 }
+				{ name: 'v', sym: null, label: '初速度', unit: 'm/s', min: 0, max: 50, value: 20 },
+				{ name: 'theta', sym: 'θ', label: '仰角', unit: '°', min: 0, max: 90, value: 45 }
 			],
 			result: { label: '射程', unit: 'm', digits: 1 }
 		}

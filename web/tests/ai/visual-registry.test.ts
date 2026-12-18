@@ -65,10 +65,10 @@ test('L2 语义：plot', () => {
 	p3.x = { min: -10, max: -1, label: '' } as never;
 	assert.ok(issuesOf(p3).some((s) => s.includes('算不出值')));
 	const p4 = ex('plot') as typeof p;
-	p4.params = [{ name: 'a', label: '斜率', min: 0, max: 1, value: 2 }];
+	p4.params = [{ name: 'a', sym: null, label: '斜率', min: 0, max: 1, value: 2 }];
 	assert.ok(issuesOf(p4).some((s) => s.includes('不在')));
 	const p5 = ex('plot') as typeof p;
-	p5.params = [{ name: 'sin', label: 'x', min: 0, max: 1, value: 0.5 }];
+	p5.params = [{ name: 'sin', sym: null, label: 'x', min: 0, max: 1, value: 0.5 }];
 	assert.ok(issuesOf(p5).some((s) => s.includes('不可用')));
 	const p6 = ex('plot') as typeof p;
 	p6.marks = [{ type: 'area', curve: 0, at: '1', to: null, label: null }];
@@ -77,7 +77,7 @@ test('L2 语义：plot', () => {
 	p7.marks = [{ type: 'tangent', curve: 2, at: '1', to: null, label: null }];
 	assert.ok(issuesOf(p7).some((s) => s.includes('没有这条曲线')));
 	const p8 = ex('plot') as typeof p;
-	p8.params = [{ name: 'a', label: '切点', min: 0, max: 10, value: 3 }];
+	p8.params = [{ name: 'a', sym: null, label: '切点', min: 0, max: 10, value: 3 }];
 	p8.marks = [{ type: 'tangent', curve: 0, at: 'a', to: null, label: null }];
 	assert.ok(checkVisual(p8).ok, '切点可以跟着滑块');
 });
@@ -154,4 +154,27 @@ test('next（追问）：≤2 句、每句 ≤30 字；示例都带这个字段'
 	q2.next = ['问'.repeat(31)];
 	assert.ok(issuesOf(q2).some((s) => s.includes('超过 30')));
 	assert.ok(promptFor(['plot']).includes('next'));
+});
+
+test('sym（显示记号）：表达式仍用 ASCII name，记号只做显示；非法记号拒，null 回退 name', async () => {
+	const { parseExpr, mathml, mathText } = await import('../../src/lib/visual/expr.ts');
+	const { SAMPLES } = await import('../../src/lib/visual/samples.ts');
+	const proj = SAMPLES.find((s) => (s.spec as { title: string }).title === '平抛射程')!.spec as { expr: string; vars: { name: string; sym: string | null }[] };
+	const names = proj.vars.map((v) => v.name);
+	const rename = Object.fromEntries(proj.vars.flatMap((v) => (v.sym ? [[v.name, v.sym]] : [])));
+	const r = parseExpr(proj.expr, names);
+	assert.ok(r.ok);
+	assert.match(mathText(mathml(r.ast, { rename })), /sin\(\(2θπ\)\/\(180\)\)/, '显示 θ');
+	assert.match(mathText(mathml(r.ast)), /2thetaπ/, '不给 rename 就显示 name');
+	assert.ok(!mathText(mathml(r.ast, { rename, env: { v: 20, theta: 45 } })).includes('θ'), '代入行只有数');
+	const f = ex('formula') as { vars: { sym: string | null }[] };
+	f.vars[0].sym = 'a b';
+	assert.ok(issuesOf(f).some((s) => s.includes('记号')));
+	const f2 = ex('formula') as { vars: { sym: string | null }[] };
+	f2.vars[0].sym = 'σ';
+	assert.ok(checkVisual(f2).ok);
+	const p = ex('plot') as { params: unknown[] };
+	p.params = [{ name: 'a', sym: '+', label: 'x', min: 0, max: 1, value: 0.5 }];
+	assert.ok(issuesOf(p).some((s) => s.includes('记号')));
+	assert.ok(promptFor(['formula']).includes('θ'));
 });

@@ -39,6 +39,8 @@ const plotS = obj({
 	params: arr(
 		obj({
 			name: str({ max: 8 }),
+			/** 显示记号（θ、Δp、σ）：表达式里仍用 name，只在公式排版和滑块上显示它；null = 显示 name */
+			sym: nullable(str({ max: 4 })),
 			label: str({ max: 20 }),
 			min: num({ min: -BIG, max: BIG }),
 			max: num({ min: -BIG, max: BIG }),
@@ -65,6 +67,8 @@ const formulaS = obj({
 	vars: arr(
 		obj({
 			name: str({ max: 8 }),
+			/** 显示记号（θ、Δp、σ）：表达式里仍用 name，只在公式排版和滑块上显示它；null = 显示 name */
+			sym: nullable(str({ max: 4 })),
 			label: str({ max: 20 }),
 			unit: nullable(str({ max: 10 })),
 			min: num({ min: -BIG, max: BIG }),
@@ -129,6 +133,13 @@ function checkNames(names: string[], path: string, is: Issue[]) {
 	});
 }
 
+const SYM = /^[\p{L}][\p{L}\p{N}′*_]{0,3}$/u;
+function checkSyms(items: { sym: string | null }[], path: string, is: Issue[]) {
+	items.forEach((v, i) => {
+		if (v.sym !== null && !SYM.test(v.sym)) is.push({ path: `${path}[${i}].sym`, msg: `记号「${v.sym}」不可用（字母开头、≤4 个字符，不带空格和运算符）` });
+	});
+}
+
 function checkSliders(ps: { min: number; max: number; value: number }[], path: string, is: Issue[]) {
 	ps.forEach((p, i) => {
 		if (!(p.min < p.max)) is.push({ path: `${path}[${i}]`, msg: 'min 要小于 max' });
@@ -149,6 +160,7 @@ function semPlot(s: PlotSpec, is: Issue[]) {
 	const names = s.params.map((p) => p.name);
 	checkNames(names, '$.params', is);
 	checkSliders(s.params, '$.params', is);
+	checkSyms(s.params, '$.params', is);
 	const env = Object.fromEntries(s.params.map((p) => [p.name, p.value]));
 	s.curves.forEach((c, i) => {
 		const r = parseExpr(c.expr, ['x', ...names]);
@@ -173,6 +185,7 @@ function semFormula(s: FormulaSpec, is: Issue[]) {
 	const names = s.vars.map((v) => v.name);
 	checkNames(names, '$.vars', is);
 	checkSliders(s.vars, '$.vars', is);
+	checkSyms(s.vars, '$.vars', is);
 	const r = parseExpr(s.expr, names);
 	if (!r.ok) is.push({ path: '$.expr', msg: r.error });
 	else if (!Number.isFinite(r.fn(Object.fromEntries(s.vars.map((v) => [v.name, v.value]))))) is.push({ path: '$.expr', msg: '默认值下算不出结果' });
@@ -262,7 +275,7 @@ export const KINDS = {
 		sem: semPlot,
 		text: textOf.plot,
 		when: '函数关系 / 曲线形状 / 参数变化怎么影响图像 / 切线、面积、交点（数学、经济、物理、工程）',
-		sig: `x{min,max,label}, y{min,max,label}|null(自动), params[{name,label,min,max,value}]≤3(滑块，name 用于表达式), curves[{expr,label}]1–3(expr 的自变量一律写 x，横轴叫什么写在 x.label), marks[{type:tangent|area|point|vline|hline, curve(曲线序号), at(表达式，可含 params), to(area 的右端)|null, label|null}]≤4`,
+		sig: `x{min,max,label}, y{min,max,label}|null(自动), params[{name,sym|null,label,min,max,value}]≤3(滑块，name 用于表达式), curves[{expr,label}]1–3(expr 的自变量一律写 x，横轴叫什么写在 x.label), marks[{type:tangent|area|point|vline|hline, curve(曲线序号), at(表达式，可含 params), to(area 的右端)|null, label|null}]≤4`,
 		example: {
 			v: 1, kind: 'plot', title: '边际成本与平均成本', title_en: 'MC and AC', caption: '老师给的 C(Q) = Q³ − 12Q² + 60Q，MC 在 AC 最低点穿过 AC', refs: [155], next: ['为什么 MC 一定穿过 AC 的最低点？'],
 			x: { min: 0, max: 12, label: 'Q' }, y: null, params: [],
@@ -275,10 +288,10 @@ export const KINDS = {
 		sem: semFormula,
 		text: textOf.formula,
 		when: '一条公式里各变量怎么影响结果，要能拖动输入看结果（理化、金融、统计）',
-		sig: 'expr(结果的表达式，只用 vars 的 name), vars[{name,label,unit|null,min,max,value}]1–4, result{label,unit|null,digits}',
+		sig: 'expr(结果的表达式，只用 vars 的 name), vars[{name,sym|null,label,unit|null,min,max,value}]1–4, result{label,unit|null,digits}',
 		example: {
 			v: 1, kind: 'formula', title: '复利终值', title_en: 'Future value', caption: '课上例子：本金 1000、年利率 5%、10 年', refs: [88], next: ['利率翻倍，终值也翻倍吗？'],
-			expr: 'P(1+r)^n', vars: [{ name: 'P', label: '本金', unit: '€', min: 0, max: 10000, value: 1000 }, { name: 'r', label: '年利率', unit: null, min: 0, max: 0.2, value: 0.05 }, { name: 'n', label: '年数', unit: '年', min: 0, max: 50, value: 10 }],
+			expr: 'P(1+r)^n', vars: [{ name: 'P', sym: null, label: '本金', unit: '€', min: 0, max: 10000, value: 1000 }, { name: 'r', sym: null, label: '年利率', unit: null, min: 0, max: 0.2, value: 0.05 }, { name: 'n', sym: null, label: '年数', unit: '年', min: 0, max: 50, value: 10 }],
 			result: { label: '终值', unit: '€', digits: 2 }
 		}
 	},
@@ -377,6 +390,7 @@ const RULES = `你给大学课堂问答配一张图。只能从下面列出的�
 3. 数字、函数、例子优先用老师在上下文里说的；refs 填你依据的句号（上下文每句开头的 [#seq]）。
 4. 不要自己算点坐标、交点、导数、面积：给表达式，程序会算。steps 里的数值写成 calc，程序会核。
 5. 表达式只用 + - * / ^ ( )、数字、变量名、pi、e 和这些函数：${FUNCTIONS.join(' ')}。乘号可省（2x、3(x+1)），其他都要写全。
+   变量名只用 ASCII（theta、dp、sigma 这样写）；课上习惯的记号写进 sym：角度用 θ、变化量用 Δ、标准差用 σ。和 name 一样就写 null。
 6. 文字用中文，术语第一次出现可在括号里给英文。图注一句话说清这张图画的是什么。
 7. next：学生看完这张图最可能接着问的 0–2 句，短、具体、能用这节课的内容回答；想不出好的就给空数组。
 8. 每个字段都要写；没有的写 null 或空数组。`;

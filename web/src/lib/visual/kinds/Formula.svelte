@@ -11,6 +11,7 @@
 	// 可写 derived：spec 换了就回到初值，拖滑块时整体重赋值
 	let vals = $derived<Record<string, number>>(Object.fromEntries(spec.vars.map((v) => [v.name, v.value])));
 	const names = $derived(spec.vars.map((v) => v.name));
+	const syms = $derived(Object.fromEntries(spec.vars.flatMap((v) => (v.sym ? [[v.name, v.sym]] : []))));
 	const color = $derived(Object.fromEntries(spec.vars.map((v, i) => [v.name, i + 1])));
 	const fn = $derived(parseExpr(spec.expr, names));
 	const result = $derived(fn.ok ? fn.fn(vals) : NaN);
@@ -21,11 +22,11 @@
 	<p class="expr">
 		<span class="rl">{spec.result.label}</span>
 		<math><mo>=</mo></math>
-		<MathText expr={spec.expr} vars={names} opts={{ color }} />
+		<MathText expr={spec.expr} vars={names} opts={{ color, rename: syms }} />
 	</p>
 	<div class="vars">
 		{#each spec.vars as v, i (v.name)}
-			<Slider label={v.label} name={v.name} value={vals[v.name] ?? v.value} min={v.min} max={v.max} unit={v.unit} color={i + 1} onchange={(x) => (vals = { ...vals, [v.name]: x })} />
+			<Slider label={v.label} name={v.sym ?? v.name} value={vals[v.name] ?? v.value} min={v.min} max={v.max} unit={v.unit} color={i + 1} onchange={(x) => (vals = { ...vals, [v.name]: x })} />
 		{/each}
 	</div>
 	<output aria-live="polite">

@@ -199,7 +199,7 @@
 			<li>
 				<svg width="24" height="10" aria-hidden="true"><line x1="1" x2="23" y1="5" y2="5" stroke-dasharray={DASH[i]} style:stroke={`var(--c${i + 1})`} /></svg>
 				<span class="lab">{c.label}</span>
-				<span class="eq"><math><mi>{ys}</mi><mo>=</mo></math><MathText expr={c.expr} vars={['x', ...names]} opts={{ rename: { x: xs } }} /></span>
+				<span class="eq"><math><mi>{ys}</mi><mo>=</mo></math><MathText expr={c.expr} vars={['x', ...names]} opts={{ rename: { ...Object.fromEntries(spec.params.flatMap((p) => (p.sym ? [[p.name, p.sym]] : []))), x: xs } }} /></span>
 			</li>
 		{/each}
 	</ul>
@@ -207,7 +207,7 @@
 	{#if spec.params.length}
 		<div class="params">
 			{#each spec.params as p (p.name)}
-				<Slider label={p.label} name={p.name} value={vals[p.name] ?? p.value} min={p.min} max={p.max} onchange={(v) => (vals = { ...vals, [p.name]: v })} />
+				<Slider label={p.label} name={p.sym ?? p.name} value={vals[p.name] ?? p.value} min={p.min} max={p.max} onchange={(v) => (vals = { ...vals, [p.name]: v })} />
 			{/each}
 		</div>
 	{/if}

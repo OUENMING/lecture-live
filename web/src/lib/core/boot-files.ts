@@ -4,7 +4,7 @@
 // 也看不出 wasm 走没走缓存。资源条目在 **Worker 自己的** `performance` 里（Pyodide 在 Worker 里 fetch），
 // 所以在 `worker.ts` 里取、这里整理成纯数据。
 // 读法：`transfer == 0 && encoded > 0` = 直接用了 HTTP 缓存；`transfer` 只有几百字节（远小于 encoded）= 304 重新验证
-// （本机 dev 实测热缓存是 300，线上 nginx 缓存一年应是 0）；CDN 兜底跨域且没给 Timing-Allow-Origin 时
+// （本机 dev 实测热缓存是 300；线上 Cloudflare 静态资源 `vendor/` 是 immutable 一年，应是 0）；CDN 兜底跨域且没给 Timing-Allow-Origin 时
 // size 全是 0，照实记，靠 `src` 区分。
 
 export interface BootFile {

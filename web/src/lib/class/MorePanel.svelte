@@ -5,6 +5,8 @@
 	import Btn from './Btn.svelte';
 	import DockPanel from './DockPanel.svelte';
 	import { SCALES, type CaptionPrefs } from './prefs.svelte.ts';
+	import Segmented from '#lib/ui/Segmented.svelte';
+	import { PEEK_MODES } from '#lib/companion/orb.ts';
 	import type { SlideDrop } from './slides.svelte.ts';
 
 	type Props = {
@@ -85,6 +87,16 @@
 	<div class="mp-row">
 		<span id="mp-full">全屏<small>快捷键 F</small></span>
 		<Btn variant="switch" aria-checked={full} aria-labelledby="mp-full" onclick={ontogglefull} />
+	</div>
+	<div class="mp-row">
+		<span id="mp-peek">团子冒泡<small>一章讲完时团子冒一行</small></span>
+		<Segmented
+			role="radiogroup"
+			label="团子冒泡"
+			items={PEEK_MODES.map((m) => ({ value: m.id, label: m.label }))}
+			value={prefs.peek}
+			onchange={(v) => prefs.setPeek(v)}
+		/>
 	</div>
 	<div class="mp-row rail-row">
 		<span id="mp-rail">侧栏<small>实时总结和没听懂</small></span>

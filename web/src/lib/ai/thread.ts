@@ -5,11 +5,17 @@
 //   PLAN-ai-hub-v0-slice §8）。「删除我的全部数据」由 store/idb.ts 的 deleteAll 连这个库一起删（HUB_DB_NAME）。
 // 打不开（无痕 / 被禁）退回内存实现：本页还能问，关页就没了。
 // 消息形状 = R3 parts：用户 {role:'user', text}；助手 {role:'assistant', parts[], found, meta?}。未知 part 只显示文字。
+// visual part：问答出图的规格原样存（docs/PLAN-ai-visual-20261217.md）。读回来不预先校验 —— 渲染时 lib/visual 的
+//   checkVisual 再验一遍，旧版本 / 不认识的 kind 退成 fallbackText（标题 + 图注），连标题都没有就不显示。
 
 import { HUB_DB_NAME } from '../store/idb';
 import type { AskMeta, AskRef } from './ask';
+import { visualLabel } from '../visual/registry.ts';
 
-export type ThreadPart = { type: 'text'; text: string; verified: boolean } | { type: 'cite'; refs: AskRef[] };
+export type ThreadPart =
+	| { type: 'text'; text: string; verified: boolean }
+	| { type: 'cite'; refs: AskRef[] }
+	| { type: 'visual'; spec: unknown };
 
 export type ThreadMessage =
 	| { role: 'user'; text: string; at: number }
@@ -117,11 +123,21 @@ export async function openThreads(opts: { indexedDB?: IDBFactory | null; name?: 
 	};
 }
 
+/** 一个 part 在历史 / 纯文字里显示成什么：文字原样；图只给「（附图：标题：图注）」；引文不给 */
+export function partText(p: ThreadPart): string | null {
+	if (p.type === 'text') return p.text;
+	if (p.type === 'visual') {
+		const t = visualLabel(p.spec);
+		return t ? `（附图：${t}）` : null;
+	}
+	return null;
+}
+
 /** 助手消息 → 下一问要带的历史文字（只给文字，不给引文） */
 export function historyOf(msgs: ThreadMessage[], max = 4): { role: 'user' | 'assistant'; text: string }[] {
 	return msgs.slice(-max).map((m) =>
 		m.role === 'user'
 			? { role: 'user', text: m.text }
-			: { role: 'assistant', text: m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n') }
+			: { role: 'assistant', text: m.parts.flatMap((p) => partText(p) ?? []).join('\n') }
 	);
 }

@@ -62,7 +62,8 @@ const RULES: Rule[] = [
 		use: '`var(--cl-font)`（全站栈）或 `var(--cl-font-system)`（不带 Allo 的系统栈），都在 `lib/ui/tokens.css`'
 	},
 	{
-		// 图标描边只有两档（web/DESIGN.md「图标」，12-14 收口）：普通 1.4、上课控制条 1.2。示例幻灯片的插图线不是图标
+		// 图标描边只有两档（web/DESIGN.md「图标」，12-14 收口）：普通 1.4、上课控制条 1.2。示例幻灯片的插图线不是图标。
+		// 问答出图（lib/visual/kinds/）的图表线也不是图标：线宽走 tokens.css 的 --chart-stroke-*，不写死数，所以不进 owners
 		name: '图标描边不在 1.4 / 1.2 两档',
 		pattern: /stroke-width[=:]\s*['"]?(?!1\.[24]\b)\d/,
 		owners: ['lib/demo/DemoSlides.svelte'],

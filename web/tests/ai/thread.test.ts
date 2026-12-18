@@ -91,3 +91,12 @@ test('③ 删除我的全部数据：主库清空，cl-hub 线程也删掉', asy
 	const again = await openThreads({ indexedDB: fakeIdb, name: hub });
 	assert.deepEqual(await again.load('s_0123456789ab'), []);
 });
+
+test('visual part：历史里只带「（附图：标题：图注）」，没有标题就不带', async () => {
+	const { partText } = await import('../../src/lib/ai/thread.ts');
+	assert.equal(partText({ type: 'visual', spec: { kind: 'plot', title: '成本曲线', caption: 'MC 穿过 AC 最低点' } }), '（附图：成本曲线：MC 穿过 AC 最低点）');
+	assert.equal(partText({ type: 'visual', spec: { kind: 'sankey' } }), null, '认不得也没标题：不进历史');
+	assert.equal(partText({ type: 'visual', spec: null }), null);
+	const msg: ThreadMessage = { role: 'assistant', found: true, at: 1, parts: [{ type: 'text', text: '答', verified: true }, { type: 'visual', spec: { title: '图', caption: '注' } }] };
+	assert.deepEqual(historyOf([msg]), [{ role: 'assistant', text: '答\n（附图：图：注）' }]);
+});

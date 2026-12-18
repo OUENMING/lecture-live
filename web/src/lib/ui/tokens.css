@@ -75,6 +75,19 @@
 	--radius: 10px;
 	--radius-pill: 999px;
 
+	/* 图表线宽（lib/visual 问答出图）：图表线不是图标，不走 1.4 / 1.2 两档。SVG 用户单位，随图缩放 */
+	--chart-stroke-grid: 1; /* 网格、坐标轴 */
+	--chart-stroke-mark: 1.25; /* 切线、参考线（虚线） */
+	--chart-stroke-edge: 1.4; /* 流程图连线 */
+	--chart-stroke-curve: 2; /* 主曲线、图例样线、点的描边 */
+	--chart-stroke-halo: 3px; /* 文字底下的描边衬底，防压线 */
+	/* 图内数据色（Owen 12-18 定「克制的带颜色」）：只在问答出图的图里用（lib/visual），界面本身照旧无彩色。
+	   Okabe–Ito 色盲安全组，深色底提亮、亮色底压暗（对底 ≥ 4.5:1）；曲线另有线型区分，不只靠颜色 */
+	--chart-1: oklch(0.78 0.11 235); /* 天蓝 */
+	--chart-2: oklch(0.8 0.14 75); /* 橙 */
+	--chart-3: oklch(0.76 0.12 165); /* 蓝绿 */
+	--chart-4: oklch(0.74 0.12 345); /* 紫红 */
+
 	/* 动效：一条曲线三档时长。按压 / 颜色 120、浮层 / 选中块 200、换页 / 面板 350 */
 	--ease: cubic-bezier(0.22, 1, 0.36, 1);
 	--fast: 120ms;
@@ -110,6 +123,10 @@
 /* 字幕可切亮色（用户设置）：同一套结构，换成浅底深字 */
 [data-cap='light'] {
 	color-scheme: light;
+	--chart-1: oklch(0.5 0.13 245);
+	--chart-2: oklch(0.55 0.15 55);
+	--chart-3: oklch(0.52 0.11 165);
+	--chart-4: oklch(0.52 0.15 345);
 	--glass-ground: oklch(0.975 0.004 85);
 	--glass: oklch(0.99 0.003 85 / 0.92);
 	--glass-line: oklch(0.2 0.01 60 / 0.1);

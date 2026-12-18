@@ -6,6 +6,8 @@
 	import type { PlotSpec } from '../registry.ts';
 	import MathText from './MathText.svelte';
 	import Slider from './Slider.svelte';
+	import PlayButton from './PlayButton.svelte';
+	import { runPlay } from '../play.ts';
 
 	let { spec }: { spec: PlotSpec } = $props();
 	const uid = $props.id();
@@ -27,6 +29,23 @@
 	let vals = $derived<Record<string, number>>(Object.fromEntries(spec.params.map((p) => [p.name, p.value])));
 
 	const names = $derived(spec.params.map((p) => p.name));
+	// S12 演示一遍：滑块自己走，用户一拖就停（取消后停在当前值）
+	let stop = $state<(() => void) | null>(null);
+	function togglePlay() {
+		if (stop) return stop();
+		const pl = spec.play;
+		if (!pl) return;
+		stop = runPlay({
+			from: pl.from,
+			to: pl.to,
+			set: (x) => (vals = { ...vals, [pl.var]: x }),
+			done: () => (stop = null),
+			reduced: matchMedia('(prefers-reduced-motion: reduce)').matches
+		});
+	}
+	/** 组件卸载时停掉还在走的演示（attachment 的清理函数；不读任何状态，不会重跑） */
+	const stopOnUnmount = () => () => stop?.();
+
 	const fns = $derived(spec.curves.map((c) => parseExpr(c.expr, ['x', ...names])));
 	const segs = $derived(fns.map((r) => (r.ok ? sample(r.fn, spec.x.min, spec.x.max, vals) : [])));
 	const yr = $derived<[number, number]>(spec.y ? [spec.y.min, spec.y.max] : autoRange(segs.flat()));
@@ -145,14 +164,30 @@
 		}
 		return best;
 	}
+	// S11 出现时画出来（只第一次进入视口时播一次）：坐标淡入 → 曲线从左往右展开（裁剪框，虚线曲线也适用）→ 读数淡入。
+	// 静止状态就是全图：没播到（屏幕外、减少动态效果）也什么都不缺；fill: 'backwards' 只管播放前那一瞬。
+	function drawIn(svg: SVGSVGElement) {
+		if (matchMedia('(prefers-reduced-motion: reduce)').matches || typeof IntersectionObserver === 'undefined') return;
+		const io = new IntersectionObserver((es) => {
+			if (!es.some((e) => e.isIntersecting)) return;
+			io.disconnect();
+			const fade = (sel: string, delay: number, dur: number) =>
+				svg.querySelectorAll(sel).forEach((el) => el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: dur, delay, easing: 'ease-out', fill: 'backwards' }));
+			fade('.grid, .axis, .tick', 0, 250);
+			svg.querySelector('.rv')?.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 800, delay: 150, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'backwards' });
+			fade('.area, .mark, .pt, .ml', 850, 250);
+		}, { threshold: 0.4 });
+		io.observe(svg);
+		return () => io.disconnect();
+	}
 	const anchorOf = (i: number, n: number) => (i === 0 && n > 1 ? 'start' : i === n - 1 && n > 1 ? 'end' : 'middle');
 </script>
 
 <svelte:document onfullscreenchange={() => (full = !!document.fullscreenElement)} />
 
-<div class="plot" bind:clientWidth={cw}>
+<div class="plot" bind:clientWidth={cw} {@attach stopOnUnmount}>
 	<div class="canvas" bind:clientHeight={fh}>
-		<svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={spec.curves.map((c) => `${c.label}：${ys} = ${c.expr}`).join('；')}>
+		<svg {@attach drawIn} width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={spec.curves.map((c) => `${c.label}：${ys} = ${c.expr}`).join('；')}>
 			<g class="grid">
 				{#each xt as t (t)}<line x1={sx(t)} x2={sx(t)} y1={M.t} y2={M.t + ih} />{/each}
 				{#each yt as t (t)}<line x1={M.l} x2={M.l + iw} y1={sy(t)} y2={sy(t)} />{/each}
@@ -168,13 +203,16 @@
 				{#if spec.y?.label}<text class="axl" x={M.l} y={14}>{spec.y.label}</text>{/if}
 			</g>
 			<clipPath id={`clip-${uid}`}><rect x={M.l} y={M.t} width={iw} height={ih} /></clipPath>
+			<clipPath id={`reveal-${uid}`}><rect class="rv" x={M.l - 4} y={0} width={iw + 8} height={H} /></clipPath>
 			<g clip-path={`url(#clip-${uid})`}>
 				{#each marks as m, i (i)}
 					{#if m.kind === 'area'}<path class="area" d={m.d} style:fill={`var(--c${m.c})`} />{/if}
 				{/each}
-				{#each segs as ss, ci (ci)}
-					{#each ss as seg, si (si)}<path class="curve" d={path(seg)} stroke-dasharray={DASH[ci]} style:stroke={`var(--c${ci + 1})`} />{/each}
-				{/each}
+				<g clip-path={`url(#reveal-${uid})`}>
+					{#each segs as ss, ci (ci)}
+						{#each ss as seg, si (si)}<path class="curve" d={path(seg)} stroke-dasharray={DASH[ci]} style:stroke={`var(--c${ci + 1})`} />{/each}
+					{/each}
+				</g>
 				{#each marks as m, i (i)}
 					{#if m.kind === 'line'}<path class="mark" d={m.d} style:stroke={m.c ? `var(--c${m.c})` : null} />{/if}
 				{/each}
@@ -206,8 +244,9 @@
 
 	{#if spec.params.length}
 		<div class="params">
+			{#if spec.play}<PlayButton playing={!!stop} onclick={togglePlay} />{/if}
 			{#each spec.params as p (p.name)}
-				<Slider label={p.label} name={p.sym ?? p.name} value={vals[p.name] ?? p.value} min={p.min} max={p.max} onchange={(v) => (vals = { ...vals, [p.name]: v })} />
+				<Slider label={p.label} name={p.sym ?? p.name} value={vals[p.name] ?? p.value} min={p.min} max={p.max} onchange={(v) => (stop?.(), (vals = { ...vals, [p.name]: v }))} />
 			{/each}
 		</div>
 	{/if}
@@ -245,6 +284,10 @@
 	}
 	.tick .axl {
 		fill: var(--on-glass-2);
+	}
+	.rv {
+		transform-box: fill-box;
+		transform-origin: left center;
 	}
 	.curve {
 		fill: none;

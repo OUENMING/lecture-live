@@ -6,8 +6,6 @@
 	import { KIND_NAMES } from '#lib/visual/registry.ts';
 
 	let light = $state(page.url.searchParams.get('theme') === 'light');
-	// S9 数据色（待 Owen 定）：默认单色；?chart=color 或按钮切换
-	let color = $state(page.url.searchParams.get('chart') === 'color');
 	// 示例没有真课：句号按 1 句 ≈ 1 秒造个时间，只为显示时间小标
 	const timeOf = (seq: number) => seq * 1.03;
 	let asked = $state('');
@@ -21,7 +19,7 @@
 	<meta name="robots" content="noindex" />
 </svelte:head>
 
-<div class="lab" data-cap={light ? 'light' : undefined} data-chart={color ? 'color' : undefined}>
+<div class="lab" data-cap={light ? 'light' : undefined}>
 	<header>
 		<h1>问答出图 · 图廊</h1>
 		<p>手写示例，不调模型。数都由程序算：模型只给表达式。{#if asked}<span class="asked">　会发出：“{asked}”</span>{/if}</p>
@@ -32,7 +30,6 @@
 				{/each}
 			</div>
 			<div class="kinds">
-				<button type="button" aria-pressed={color} onclick={() => (color = !color)}>{color ? '数据色' : '单色'}</button>
 				<button type="button" aria-pressed={light} onclick={() => (light = !light)}>{light ? '亮色' : '深色'}</button>
 			</div>
 		</div>

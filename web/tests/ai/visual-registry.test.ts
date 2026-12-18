@@ -178,3 +178,19 @@ test('sym（显示记号）：表达式仍用 ASCII name，记号只做显示；
 	assert.ok(issuesOf(p).some((s) => s.includes('记号')));
 	assert.ok(promptFor(['formula']).includes('θ'));
 });
+
+test('play（演示一遍）：var 必须是滑块、from/to 在范围里且不相等', () => {
+	const f = ex('formula') as { play: unknown };
+	assert.ok(checkVisual(f).ok, '例子带 play 能过');
+	f.play = { var: 'zz', from: 0, to: 1 };
+	assert.ok(issuesOf(f).some((s) => s.includes('没有叫')));
+	const f2 = ex('formula') as { play: unknown };
+	f2.play = { var: 'n', from: 0, to: 99 };
+	assert.ok(issuesOf(f2).some((s) => s.includes('不在滑块范围')));
+	const f3 = ex('formula') as { play: unknown };
+	f3.play = { var: 'n', from: 5, to: 5 };
+	assert.ok(issuesOf(f3).some((s) => s.includes('一样')));
+	const p = ex('plot') as { play: unknown };
+	p.play = { var: 'a', from: 0, to: 1 };
+	assert.ok(issuesOf(p).some((s) => s.includes('没有叫')), 'plot 例子没有滑块');
+});

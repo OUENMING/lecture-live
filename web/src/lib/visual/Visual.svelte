@@ -1,7 +1,7 @@
 <script lang="ts">
 	// 问答出图的唯一入口：给一份 spec（可能来自存档、可能是旧版本），校验通过就画对应 kind，否则退文字。
 	// 颜色只用 --on-glass* / --glass-*：深色是默认，[data-cap='light'] 底下自动变亮色（tokens.css）。
-	// 图内数据色槽 --c1…--c4：默认都是正文色（单色）；祖先带 [data-chart='color'] 时换成 --chart-1…4（S9，待 Owen 定）。
+	// 图内数据色槽 --c1…--c4 = tokens.css 的 --chart-1…4（Owen 12-18 定：图内用克制的数据色，界面照旧无彩色）。
 	import type { Component } from 'svelte';
 	import { mmss } from '#lib/time.ts';
 	import { checkVisual, fallbackText, type VisualSpec, type Kind } from './registry.ts';
@@ -85,10 +85,10 @@
 
 <style>
 	.vis {
-		--c1: var(--on-glass);
-		--c2: var(--on-glass);
-		--c3: var(--on-glass);
-		--c4: var(--on-glass);
+		--c1: var(--chart-1);
+		--c2: var(--chart-2);
+		--c3: var(--chart-3);
+		--c4: var(--chart-4);
 		position: relative;
 		margin: 0;
 		background: var(--glass-ground);
@@ -99,12 +99,6 @@
 		display: grid;
 		gap: 12px;
 		min-width: 0;
-	}
-	:global([data-chart='color']) .vis {
-		--c1: var(--chart-1);
-		--c2: var(--chart-2);
-		--c3: var(--chart-3);
-		--c4: var(--chart-4);
 	}
 	.vis:fullscreen {
 		padding: 32px max(24px, calc((100vw - 1080px) / 2));

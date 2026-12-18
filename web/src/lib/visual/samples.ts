@@ -10,7 +10,8 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 			x: { min: 0, max: 100, label: '数量 Q' }, y: { min: 0, max: 120, label: '价格 P' },
 			params: [{ name: 'a', sym: null, label: '需求截距', min: 60, max: 120, value: 100 }],
 			curves: [{ expr: 'a - x', label: '需求 D' }, { expr: '20 + 0.6x', label: '供给 S' }],
-			marks: [{ type: 'point', curve: 1, at: '(a - 20)/1.6', to: null, label: '均衡' }]
+			marks: [{ type: 'point', curve: 1, at: '(a - 20)/1.6', to: null, label: '均衡' }],
+			play: { var: 'a', from: 70, to: 120 }
 		}
 	},
 	{
@@ -20,7 +21,8 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 			x: { min: -3, max: 3, label: 'x' }, y: null,
 			params: [{ name: 'a', sym: null, label: '切点', min: -2.5, max: 2.5, value: 1 }],
 			curves: [{ expr: 'x^3 - 3x', label: 'f(x)' }],
-			marks: [{ type: 'tangent', curve: 0, at: 'a', to: null, label: null }]
+			marks: [{ type: 'tangent', curve: 0, at: 'a', to: null, label: null }],
+			play: { var: 'a', from: -2.5, to: 2.5 }
 		}
 	},
 	{
@@ -29,7 +31,8 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 			v: 1, kind: 'plot', title: '正态分布下的面积', title_en: 'Area under the normal curve', caption: '−1 到 1 之间约 68%', refs: [501], next: ['±2 个标准差内是多少？'],
 			x: { min: -4, max: 4, label: 'z' }, y: null, params: [],
 			curves: [{ expr: 'exp(-x^2/2)/sqrt(2pi)', label: 'φ(z)' }],
-			marks: [{ type: 'area', curve: 0, at: '-1', to: '1', label: null }]
+			marks: [{ type: 'area', curve: 0, at: '-1', to: '1', label: null }],
+			play: null
 		}
 	},
 	{
@@ -42,7 +45,8 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 				{ name: 'r', sym: null, label: '年利率', unit: null, min: 0, max: 0.2, value: 0.05 },
 				{ name: 'n', sym: null, label: '年数', unit: '年', min: 0, max: 50, value: 10 }
 			],
-			result: { label: '终值', unit: '€', digits: 2 }
+			result: { label: '终值', unit: '€', digits: 2 },
+			play: { var: 'n', from: 0, to: 40 }
 		}
 	},
 	{
@@ -54,7 +58,8 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 				{ name: 'v', sym: null, label: '初速度', unit: 'm/s', min: 0, max: 50, value: 20 },
 				{ name: 'theta', sym: 'θ', label: '仰角', unit: '°', min: 0, max: 90, value: 45 }
 			],
-			result: { label: '射程', unit: 'm', digits: 1 }
+			result: { label: '射程', unit: 'm', digits: 1 },
+			play: { var: 'theta', from: 10, to: 80 }
 		}
 	},
 	{

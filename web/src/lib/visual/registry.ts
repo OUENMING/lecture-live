@@ -32,6 +32,9 @@ const envelope = <K extends string>(kind: K) => ({
 
 const range = obj({ min: num({ min: -BIG, max: BIG }), max: num({ min: -BIG, max: BIG }), label: str({ min: 0, max: 16 }) });
 
+/** S12「演示一遍」：哪个滑块从多少走到多少（点了才走，约 2.5 s，用户一碰就接手） */
+const playS = obj({ var: str({ max: 8 }), from: num({ min: -BIG, max: BIG }), to: num({ min: -BIG, max: BIG }) });
+
 const plotS = obj({
 	...envelope('plot'),
 	x: range,
@@ -58,7 +61,8 @@ const plotS = obj({
 			label: nullable(str({ max: 16 }))
 		}),
 		{ max: 4 }
-	)
+	),
+	play: nullable(playS)
 });
 
 const formulaS = obj({
@@ -77,7 +81,8 @@ const formulaS = obj({
 		}),
 		{ min: 1, max: 4 }
 	),
-	result: obj({ label: str({ max: 20 }), unit: nullable(str({ max: 10 })), digits: num({ min: 0, max: 6, int: true }) })
+	result: obj({ label: str({ max: 20 }), unit: nullable(str({ max: 10 })), digits: num({ min: 0, max: 6, int: true }) }),
+	play: nullable(playS)
 });
 
 const flowS = obj({
@@ -179,6 +184,16 @@ function semPlot(s: PlotSpec, is: Issue[]) {
 		}
 		if (m.type === 'area' && m.to === null) is.push({ path: `$.marks[${i}].to`, msg: 'area 要给 to（面积右端）' });
 	});
+	checkPlay(s.play, s.params, is);
+}
+
+function checkPlay(play: { var: string; from: number; to: number } | null, sliders: { name: string; min: number; max: number }[], is: Issue[]) {
+	if (!play) return;
+	const sl = sliders.find((x) => x.name === play.var);
+	if (!sl) return void is.push({ path: '$.play.var', msg: `没有叫「${play.var}」的滑块` });
+	if (play.from === play.to) is.push({ path: '$.play', msg: 'from 和 to 一样，演示不出变化' });
+	for (const k of ['from', 'to'] as const)
+		if (play[k] < sl.min || play[k] > sl.max) is.push({ path: `$.play.${k}`, msg: `${play[k]} 不在滑块范围 [${sl.min}, ${sl.max}]` });
 }
 
 function semFormula(s: FormulaSpec, is: Issue[]) {
@@ -189,6 +204,7 @@ function semFormula(s: FormulaSpec, is: Issue[]) {
 	const r = parseExpr(s.expr, names);
 	if (!r.ok) is.push({ path: '$.expr', msg: r.error });
 	else if (!Number.isFinite(r.fn(Object.fromEntries(s.vars.map((v) => [v.name, v.value]))))) is.push({ path: '$.expr', msg: '默认值下算不出结果' });
+	checkPlay(s.play, s.vars, is);
 }
 
 function semFlow(s: FlowSpec, is: Issue[]) {
@@ -275,12 +291,12 @@ export const KINDS = {
 		sem: semPlot,
 		text: textOf.plot,
 		when: '函数关系 / 曲线形状 / 参数变化怎么影响图像 / 切线、面积、交点（数学、经济、物理、工程）',
-		sig: `x{min,max,label}, y{min,max,label}|null(自动), params[{name,sym|null,label,min,max,value}]≤3(滑块，name 用于表达式), curves[{expr,label}]1–3(expr 的自变量一律写 x，横轴叫什么写在 x.label), marks[{type:tangent|area|point|vline|hline, curve(曲线序号), at(表达式，可含 params), to(area 的右端)|null, label|null}]≤4`,
+		sig: `x{min,max,label}, y{min,max,label}|null(自动), params[{name,sym|null,label,min,max,value}]≤3(滑块，name 用于表达式), curves[{expr,label}]1–3(expr 的自变量一律写 x，横轴叫什么写在 x.label), marks[{type:tangent|area|point|vline|hline, curve(曲线序号), at(表达式，可含 params), to(area 的右端)|null, label|null}]≤4, play{var(某个 params 的 name),from,to}|null(「演示一遍」：滑块自己走一遍；只在「这个量变了图怎么变」正是要点时给)`,
 		example: {
 			v: 1, kind: 'plot', title: '边际成本与平均成本', title_en: 'MC and AC', caption: '老师给的 C(Q) = Q³ − 12Q² + 60Q，MC 在 AC 最低点穿过 AC', refs: [155], next: ['为什么 MC 一定穿过 AC 的最低点？'],
 			x: { min: 0, max: 12, label: 'Q' }, y: null, params: [],
 			curves: [{ expr: '3x^2 - 24x + 60', label: 'MC' }, { expr: 'x^2 - 12x + 60', label: 'AC' }],
-			marks: [{ type: 'point', curve: 1, at: '6', to: null, label: 'AC 最低' }]
+			marks: [{ type: 'point', curve: 1, at: '6', to: null, label: 'AC 最低' }], play: null
 		}
 	},
 	formula: {
@@ -288,11 +304,11 @@ export const KINDS = {
 		sem: semFormula,
 		text: textOf.formula,
 		when: '一条公式里各变量怎么影响结果，要能拖动输入看结果（理化、金融、统计）',
-		sig: 'expr(结果的表达式，只用 vars 的 name), vars[{name,sym|null,label,unit|null,min,max,value}]1–4, result{label,unit|null,digits}',
+		sig: 'expr(结果的表达式，只用 vars 的 name), vars[{name,sym|null,label,unit|null,min,max,value}]1–4, result{label,unit|null,digits}, play{var,from,to}|null(「演示一遍」：某个输入自己走一遍)',
 		example: {
 			v: 1, kind: 'formula', title: '复利终值', title_en: 'Future value', caption: '课上例子：本金 1000、年利率 5%、10 年', refs: [88], next: ['利率翻倍，终值也翻倍吗？'],
 			expr: 'P(1+r)^n', vars: [{ name: 'P', sym: null, label: '本金', unit: '€', min: 0, max: 10000, value: 1000 }, { name: 'r', sym: null, label: '年利率', unit: null, min: 0, max: 0.2, value: 0.05 }, { name: 'n', sym: null, label: '年数', unit: '年', min: 0, max: 50, value: 10 }],
-			result: { label: '终值', unit: '€', digits: 2 }
+			result: { label: '终值', unit: '€', digits: 2 }, play: { var: 'n', from: 0, to: 30 }
 		}
 	},
 	flow: {

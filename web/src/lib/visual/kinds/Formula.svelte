@@ -5,12 +5,31 @@
 	import type { FormulaSpec } from '../registry.ts';
 	import MathText from './MathText.svelte';
 	import Slider from './Slider.svelte';
+	import PlayButton from './PlayButton.svelte';
+	import { runPlay } from '../play.ts';
 
 	let { spec }: { spec: FormulaSpec } = $props();
 
 	// 可写 derived：spec 换了就回到初值，拖滑块时整体重赋值
 	let vals = $derived<Record<string, number>>(Object.fromEntries(spec.vars.map((v) => [v.name, v.value])));
 	const names = $derived(spec.vars.map((v) => v.name));
+	// S12 演示一遍：滑块自己走，用户一拖就停（取消后停在当前值）
+	let stop = $state<(() => void) | null>(null);
+	function togglePlay() {
+		if (stop) return stop();
+		const pl = spec.play;
+		if (!pl) return;
+		stop = runPlay({
+			from: pl.from,
+			to: pl.to,
+			set: (x) => (vals = { ...vals, [pl.var]: x }),
+			done: () => (stop = null),
+			reduced: matchMedia('(prefers-reduced-motion: reduce)').matches
+		});
+	}
+	/** 组件卸载时停掉还在走的演示（attachment 的清理函数；不读任何状态，不会重跑） */
+	const stopOnUnmount = () => () => stop?.();
+
 	const syms = $derived(Object.fromEntries(spec.vars.flatMap((v) => (v.sym ? [[v.name, v.sym]] : []))));
 	const color = $derived(Object.fromEntries(spec.vars.map((v, i) => [v.name, i + 1])));
 	const fn = $derived(parseExpr(spec.expr, names));
@@ -18,15 +37,16 @@
 	const shown = $derived(Number.isFinite(result) ? result.toLocaleString('zh-CN', { maximumFractionDigits: spec.result.digits, minimumFractionDigits: 0 }) : '—');
 </script>
 
-<div class="formula">
+<div class="formula" {@attach stopOnUnmount}>
 	<p class="expr">
 		<span class="rl">{spec.result.label}</span>
 		<math><mo>=</mo></math>
 		<MathText expr={spec.expr} vars={names} opts={{ color, rename: syms }} />
 	</p>
 	<div class="vars">
+		{#if spec.play}<PlayButton playing={!!stop} onclick={togglePlay} />{/if}
 		{#each spec.vars as v, i (v.name)}
-			<Slider label={v.label} name={v.sym ?? v.name} value={vals[v.name] ?? v.value} min={v.min} max={v.max} unit={v.unit} color={i + 1} onchange={(x) => (vals = { ...vals, [v.name]: x })} />
+			<Slider label={v.label} name={v.sym ?? v.name} value={vals[v.name] ?? v.value} min={v.min} max={v.max} unit={v.unit} color={i + 1} onchange={(x) => (stop?.(), (vals = { ...vals, [v.name]: x }))} />
 		{/each}
 	</div>
 	<output aria-live="polite">

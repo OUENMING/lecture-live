@@ -75,6 +75,13 @@
 	--radius: 10px;
 	--radius-pill: 999px;
 
+	/* 图表线宽（lib/visual 问答出图）：图表线不是图标，不走 1.4 / 1.2 两档。SVG 用户单位，随图缩放 */
+	--chart-stroke-grid: 1; /* 网格、坐标轴 */
+	--chart-stroke-mark: 1.25; /* 切线、参考线（虚线） */
+	--chart-stroke-edge: 1.4; /* 流程图连线 */
+	--chart-stroke-curve: 2; /* 主曲线、图例样线、点的描边 */
+	--chart-stroke-halo: 3px; /* 文字底下的描边衬底，防压线 */
+
 	/* 动效：一条曲线三档时长。按压 / 颜色 120、浮层 / 选中块 200、换页 / 面板 350 */
 	--ease: cubic-bezier(0.22, 1, 0.36, 1);
 	--fast: 120ms;

@@ -192,12 +192,12 @@
 	}
 	.grid line {
 		stroke: var(--glass-line);
-		stroke-width: 1;
+		stroke-width: var(--chart-stroke-grid);
 		opacity: 0.6;
 	}
 	.axis line {
 		stroke: var(--on-glass-3);
-		stroke-width: 1;
+		stroke-width: var(--chart-stroke-grid);
 	}
 	.tick text {
 		fill: var(--on-glass-3);
@@ -211,14 +211,14 @@
 	.curve {
 		fill: none;
 		stroke: var(--on-glass);
-		stroke-width: 2;
+		stroke-width: var(--chart-stroke-curve);
 		stroke-linejoin: round;
 		stroke-linecap: round;
 	}
 	.mark {
 		fill: none;
 		stroke: var(--on-glass-2);
-		stroke-width: 1.25;
+		stroke-width: var(--chart-stroke-mark);
 		stroke-dasharray: 4 3;
 	}
 	.area {
@@ -227,14 +227,14 @@
 	.pt {
 		fill: var(--on-glass);
 		stroke: var(--glass-ground);
-		stroke-width: 2;
+		stroke-width: var(--chart-stroke-curve);
 	}
 	.ml {
 		fill: var(--on-glass-2);
 		font-size: calc(12px * var(--k, 1));
 		paint-order: stroke;
 		stroke: var(--glass-ground);
-		stroke-width: 3px;
+		stroke-width: var(--chart-stroke-halo);
 		stroke-linejoin: round;
 	}
 	.legend {
@@ -255,7 +255,7 @@
 	}
 	.legend line {
 		stroke: var(--on-glass);
-		stroke-width: 2;
+		stroke-width: var(--chart-stroke-curve);
 	}
 	.params {
 		display: grid;

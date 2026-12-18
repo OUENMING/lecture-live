@@ -120,7 +120,7 @@
 	.edge {
 		fill: none;
 		stroke: var(--on-glass-3);
-		stroke-width: 1.4;
+		stroke-width: var(--chart-stroke-edge);
 	}
 	.edge.back {
 		stroke-dasharray: 4 3;
@@ -133,7 +133,7 @@
 		font-size: 11px;
 		paint-order: stroke;
 		stroke: var(--glass-ground);
-		stroke-width: 3px;
+		stroke-width: var(--chart-stroke-halo);
 		stroke-linejoin: round;
 	}
 	.node {

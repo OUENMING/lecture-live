@@ -59,11 +59,11 @@ test('正在写 → writing；没有任务也没跳过 → waiting', async () =>
 	assert.equal((await noteLoader(fake([sess(null)]).api, ID)()).value.status, 'waiting');
 });
 
-test('写好了 → 取一次 HTML 就停；过期时间换成毫秒', async () => {
+test('写好了 → 取一次 HTML 就停；过期时间换成毫秒；实时总结也带上（伴学面板的章节要它）', async () => {
 	const { api, calls } = fake([sess({ state: 'done', expires_at: '2027-01-01T00:00:00Z' })], ['<p>笔记</p>']);
 	const r = await noteLoader(api, ID)();
-	assert.deepEqual(r, { value: { status: 'done', html: '<p>笔记</p>', expires: Date.parse('2027-01-01T00:00:00Z') }, done: true });
-	assert.deepEqual(calls, ['session', 'note']);
+	assert.deepEqual(r, { value: { status: 'done', html: '<p>笔记</p>', expires: Date.parse('2027-01-01T00:00:00Z'), summary: SUM }, done: true });
+	assert.deepEqual(calls, ['session', 'note', 'summary']);
 });
 
 test('账本说 done、HTML 还没到 → 当作还在写，下一轮再取', async () => {
@@ -73,7 +73,7 @@ test('账本说 done、HTML 还没到 → 当作还在写，下一轮再取', as
 	const r2 = await load();
 	assert.equal(r2.value.status, 'done');
 	assert.equal(r2.done, true);
-	assert.deepEqual(calls, ['session', 'note', 'session', 'note']);
+	assert.deepEqual(calls, ['session', 'note', 'session', 'note', 'summary']);
 });
 
 test('还没要笔记（P2a：下课都不排）→ skipped 并停，实时总结照样垫在生成卡下面', async () => {

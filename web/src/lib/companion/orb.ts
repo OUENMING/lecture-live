@@ -42,8 +42,6 @@ export const PEEK_INIT: PeekState = { lastShownAt: null, ignored: 0, told: false
 export interface PeekCtx {
 	now: number;
 	mode: PeekMode;
-	/** 侧栏开着：新章就在侧栏里（侧栏会跟到底），不冒也不记点 */
-	railOpen: boolean;
 	/** 正在打字 / 弹窗或面板开着：不打断，记成小点 */
 	busy: boolean;
 }
@@ -53,12 +51,12 @@ export type PeekVerdict = { act: 'show'; last: boolean } | { act: 'dot' } | { ac
 
 /**
  * 来了一件值得说的事（第 2 步只有「一章讲完」）→ 冒不冒。顺序就是优先级：
- * 安静 → 不出；侧栏开着 → 不出；只亮点 → 点；忙着 → 点；连着没理够了 → 说一次之后只亮点；
+ * 安静 → 不出；只亮点 → 点；忙着 → 点；连着没理够了 → 说一次之后只亮点；
  * 离上次冒泡太近 → 点；否则冒。
  */
 export function peekPolicy(s: PeekState, ctx: PeekCtx): { state: PeekState; verdict: PeekVerdict } {
 	const dot = (): { state: PeekState; verdict: PeekVerdict } => ({ state: { ...s, unread: s.unread + 1 }, verdict: { act: 'dot' } });
-	if (ctx.mode === 'quiet' || ctx.railOpen) return { state: s, verdict: { act: 'drop' } };
+	if (ctx.mode === 'quiet') return { state: s, verdict: { act: 'drop' } };
 	if (ctx.mode === 'dot' || ctx.busy) return dot();
 	if (s.ignored >= IGNORE_LIMIT) {
 		if (s.told) return dot();

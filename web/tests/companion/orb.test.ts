@@ -18,7 +18,7 @@ import {
 import type { SummaryChapter } from '../../src/lib/api/web-artifacts.ts';
 
 const T = 10 * 60_000;
-const ctx = (over: Partial<PeekCtx> = {}): PeekCtx => ({ now: T, mode: 'active', railOpen: false, busy: false, ...over });
+const ctx = (over: Partial<PeekCtx> = {}): PeekCtx => ({ now: T, mode: 'active', busy: false, ...over });
 const ch = (idx: number, closed: boolean): SummaryChapter => ({
 	idx, title: `T${idx}`, start_seq: 0, end_seq: 0, closed, summary: '', points: [], bullets: []
 });
@@ -34,12 +34,6 @@ test('安静：不冒也不记点', () => {
 	const r = peekPolicy(PEEK_INIT, ctx({ mode: 'quiet' }));
 	assert.deepEqual(r.verdict, { act: 'drop' });
 	assert.deepEqual(r.state, PEEK_INIT);
-});
-
-test('侧栏开着：新章在侧栏里，不冒也不记点（哪怕忙着）', () => {
-	const r = peekPolicy(PEEK_INIT, ctx({ railOpen: true, busy: true }));
-	assert.deepEqual(r.verdict, { act: 'drop' });
-	assert.equal(r.state.unread, 0);
 });
 
 test('只亮点 / 忙着（打字、弹窗、面板）：记成小点', () => {

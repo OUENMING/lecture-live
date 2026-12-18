@@ -23,8 +23,10 @@
 		size?: string;
 		/** 点了之后调用方还要做的事（上课小球：打开侧栏）；团子自己的反应照演 */
 		onpoke?: () => void;
+		/** 忙着（在找答案）：一直醒着、表情在动；平常没人理就歇 */
+		active?: boolean;
 	}
-	let { face, label, size = '56px', onpoke: after, ...rest }: Props = $props();
+	let { face, label, size = '56px', onpoke: after, active = false, ...rest }: Props = $props();
 
 	const WAKE_MS = { enter: 6000, leave: 1200, poke: 2000, nap: 3000 } as const;
 
@@ -37,7 +39,7 @@
 	let now = $state(0);
 	const shown = $derived(poke?.face ?? face);
 	const still = $derived(prefersReducedMotion.current);
-	const awake = $derived(!still && (hover || focused || poke !== null || now < wakeUntil));
+	const awake = $derived(!still && (active || hover || focused || poke !== null || now < wakeUntil));
 
 	// 挂一次引擎；离开页面时拆掉（只认挂载那一刻的脸，之后的换脸走下面的 update）
 	$effect(() => {

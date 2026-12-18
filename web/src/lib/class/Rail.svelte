@@ -3,15 +3,18 @@
 </script>
 
 <script lang="ts">
-	// 侧栏：这节课的「实时总结 / 没听懂」两页 + 快捷键。工具条隐去时它只变淡，不消失。
+	// 上课页的伴学面板（lib/companion/Panel.svelte 的上课版）：一条时间线 —— 上节回顾 → 这节的章节；
+	// 筛「我的标记」看没听懂的那几句。宽屏贴右边一列，窄屏是底部抽屉（点小球打开）。快捷键只在宽屏列。
 	// 实时总结的数据由上课页轮询好传进来；这里只管显示、新章进来时跟到底（往上翻着看就不拽）。
 	import ChapterList from '#lib/ui/ChapterList.svelte';
 	import type { SummaryChapter } from '#lib/api/index.ts';
 	import type { SessionRef } from '#lib/record/ref.ts';
 	import type { CapRow } from '#lib/demo/player.svelte.ts';
 	import RecapCard from './RecapCard.svelte';
-	import Segmented, { type SegItem } from '#lib/ui/Segmented.svelte';
+	import type { SegItem } from '#lib/ui/Segmented.svelte';
 	import type { Recap } from './recap.svelte.ts';
+	import Panel from '#lib/companion/Panel.svelte';
+	import type { MascotFace } from '#lib/companion/mascot.ts';
 
 	type Props = {
 		tab: RailTab;
@@ -40,6 +43,9 @@
 		/** 同步出岔子时的一句（正常 = 空，不占地方） */
 		syncTrouble: string;
 		pipSupported: boolean;
+		/** 标题里团子的脸（同小球，orb.ts orbFace） */
+		face: MascotFace;
+		onclose: () => void;
 	};
 	let {
 		tab = $bindable(),
@@ -59,13 +65,12 @@
 		locate,
 		onunmark,
 		syncTrouble,
-		pipSupported
+		pipSupported,
+		face,
+		onclose
 	}: Props = $props();
 
-	const tabItems: SegItem<RailTab>[] = [
-		{ value: 'sum', id: 'tab-sum', controls: 'rail-sum' },
-		{ value: 'marks', id: 'tab-marks', controls: 'rail-marks' }
-	];
+	const tabItems: SegItem<RailTab>[] = [{ value: 'sum' }, { value: 'marks' }];
 
 	// 新的一章进来：用户本来就停在底部就跟到底，往上翻着看就不拽他
 	let sumBox = $state<HTMLElement>();
@@ -80,84 +85,83 @@
 	});
 </script>
 
-<aside class="rail" aria-label="这节课">
-	<Segmented role="tablist" label="侧栏内容" items={tabItems} value={tab} onchange={(v) => (tab = v)}>
-		{#snippet item(it)}
-			{#if it.value === 'sum'}实时总结{#if chapters.length}<span class="n">{chapters.length}</span>{/if}
-			{:else}没听懂{#if marks.length}<span class="n">{marks.length}</span>{/if}{/if}
-		{/snippet}
-	</Segmented>
+{#snippet tabLabel(it: SegItem<RailTab>)}
+	{#if it.value === 'sum'}全部{#if chapters.length}<span class="n">{chapters.length}</span>{/if}
+	{:else}我的标记{#if marks.length}<span class="n">{marks.length}</span>{/if}{/if}
+{/snippet}
 
-	<div class="summary" id="rail-sum" role="tabpanel" aria-labelledby="tab-sum" hidden={tab !== 'sum'}>
-		{#if showRecap}
-			<details class="recap-mini">
-				<summary>上节回顾{#if recap.view?.date}<span class="d">{recap.view.date}</span>{/if}</summary>
-				<RecapCard {recap} big={false} />
-			</details>
-		{/if}
-		{#if !sumOn}
-			<p class="hint">示例回放没有实时总结。真上课时，这里每讲完一个话题就多一章：标题、这一章讲了什么、要点。</p>
-		{:else if chapters.length === 0}
-			<div class="sum-empty">
-				<p class="lead">{sumError && sumLoaded ? '总结暂时取不到' : '讲一会儿就有第一章'}</p>
-				<p class="hint">
-					{sumError && sumLoaded ? '字幕不受影响，稍后自动再试。' : '服务器每 20 秒读一次这节课的字幕，话题一收口就把这一章写出来：标题、讲了什么、要点。'}
+<Panel label="这节课" {face} filter={{ items: tabItems, value: tab, onchange: (v) => (tab = v), item: tabLabel }} {onclose} wideClose={false}>
+	{#snippet body()}
+		<div class="summary" hidden={tab !== 'sum'}>
+			{#if showRecap}
+				<details class="recap-mini">
+					<summary>上节回顾{#if recap.view?.date}<span class="d">{recap.view.date}</span>{/if}</summary>
+					<RecapCard {recap} big={false} />
+				</details>
+			{/if}
+			{#if !sumOn}
+				<p class="hint">示例回放没有实时总结。真上课时，这里每讲完一个话题就多一章：标题、这一章讲了什么、要点。</p>
+			{:else if chapters.length === 0}
+				<div class="sum-empty">
+					<p class="lead">{sumError && sumLoaded ? '总结暂时取不到' : '讲一会儿就有第一章'}</p>
+					<p class="hint">
+						{sumError && sumLoaded ? '字幕不受影响，稍后自动再试。' : '服务器每 20 秒读一次这节课的字幕，话题一收口就把这一章写出来：标题、讲了什么、要点。'}
+					</p>
+				</div>
+			{:else}
+				<div class="sum-scroll" bind:this={sumBox} onscroll={onSumScroll}>
+					<ChapterList
+						{chapters}
+						timeOf={(seq) => rowTime(toRow(seq))}
+						onjump={(seq) => onjump(toRow(seq))}
+						canJump={(seq) => canJump(toRow(seq))}
+						onref={(ref) => {
+							const id = locate(ref);
+							if (id !== null) onjump(id);
+						}}
+						refOk={(ref) => locate(ref) !== null}
+					/>
+				</div>
+				<p class="sum-foot" role="status">
+					{sumError ? '这会儿连不上服务器，显示的是上一版' : sumAge}
 				</p>
-			</div>
-		{:else}
-			<div class="sum-scroll" bind:this={sumBox} onscroll={onSumScroll}>
-				<ChapterList
-					{chapters}
-					timeOf={(seq) => rowTime(toRow(seq))}
-					onjump={(seq) => onjump(toRow(seq))}
-					canJump={(seq) => canJump(toRow(seq))}
-					onref={(ref) => {
-						const id = locate(ref);
-						if (id !== null) onjump(id);
-					}}
-					refOk={(ref) => locate(ref) !== null}
-				/>
-			</div>
-			<p class="sum-foot" role="status">
-				{sumError ? '这会儿连不上服务器，显示的是上一版' : sumAge}
-			</p>
+			{/if}
+		</div>
+		<div class="marks" hidden={tab !== 'marks'}>
+			{#if marks.length === 0}
+				<p class="hint">点一下哪句字幕，或按 <kbd>M</kbd> 标记最新一句。标记会列在这里，点它就跳回那句。</p>
+			{:else}
+				<ol>
+					{#each marks as m (m.id)}
+						<li>
+							<button type="button" class="mark" onclick={() => onjump(m.id)}>
+								<span class="t">{markTime(m.id)}</span>
+								<span class="txt">{m.zh || m.en}</span>
+							</button>
+							<button type="button" class="x" onclick={() => onunmark(m)} aria-label="取消这个标记">
+								<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+							</button>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+		</div>
+	{/snippet}
+	{#snippet foot()}
+		<!-- 同步正常就不占地方；只有出岔子（存不住 / 连不上 / 出错）才说，失败不许静默 -->
+		{#if syncTrouble}
+			<p class="saved" role="status">{syncTrouble}</p>
 		{/if}
-	</div>
-
-	<div class="marks" id="rail-marks" role="tabpanel" aria-labelledby="tab-marks" hidden={tab !== 'marks'}>
-		{#if marks.length === 0}
-			<p class="hint">点一下哪句字幕，或按 <kbd>M</kbd> 标记最新一句。标记会列在这里，点它就跳回那句。</p>
-		{:else}
-			<ol>
-				{#each marks as m (m.id)}
-					<li>
-						<button type="button" class="mark" onclick={() => onjump(m.id)}>
-							<span class="t">{markTime(m.id)}</span>
-							<span class="txt">{m.zh || m.en}</span>
-						</button>
-						<button type="button" class="x" onclick={() => onunmark(m)} aria-label="取消这个标记">
-							<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
-						</button>
-					</li>
-				{/each}
-			</ol>
-		{/if}
-	</div>
-
-	<!-- 同步正常就不占地方；只有出岔子（存不住 / 连不上 / 出错）才说，失败不许静默 -->
-	{#if syncTrouble}
-		<p class="saved" role="status">{syncTrouble}</p>
-	{/if}
-
-	<footer class="keys">
-		<span><kbd>M</kbd> 标记</span>
-		<span><kbd>F</kbd> 全屏</span>
-		<span><kbd>S</kbd> 侧栏</span>
-		{#if pipSupported}<span><kbd>P</kbd> 小窗</span>{/if}
-		<span><kbd>+</kbd><kbd>−</kbd> 字号</span>
-		<span>往上滚回看，<kbd>Esc</kbd> 回到最新</span>
-	</footer>
-</aside>
+		<footer class="keys">
+			<span><kbd>M</kbd> 标记</span>
+			<span><kbd>F</kbd> 全屏</span>
+			<span><kbd>S</kbd> 侧栏</span>
+			{#if pipSupported}<span><kbd>P</kbd> 小窗</span>{/if}
+			<span><kbd>+</kbd><kbd>−</kbd> 字号</span>
+			<span>往上滚回看，<kbd>Esc</kbd> 回到最新</span>
+		</footer>
+	{/snippet}
+</Panel>
 
 <style>
 	button {
@@ -173,47 +177,11 @@
 		stroke-linecap: round;
 		stroke-linejoin: round;
 	}
-	.rail {
-		--rail-bg: oklch(from var(--glass-ground) calc(l + 0.015) c h);
-		--cl-sum-ground: var(--rail-bg);
-		position: absolute;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		width: var(--rail-w);
-		box-sizing: border-box;
-		display: flex;
-		flex-direction: column;
-		gap: 28px;
-		padding: 32px 22px 22px;
-		border-left: 1px solid var(--glass-line);
-		background: var(--rail-bg);
-		font-size: var(--fs-s);
-		transition: opacity var(--move) var(--ease);
-		animation: rail-in var(--move) var(--ease) both;
-	}
 	@keyframes rail-in {
 		from {
 			opacity: 0;
 			transform: translateX(16px);
 		}
-	}
-	:global(.idle) .rail {
-		opacity: 0.8;
-	}
-	/* 上下两页：实时总结 / 没听懂，同工具条那种滑块分段（控件在 lib/ui/Segmented） */
-	.rail > :global(.seg) {
-		flex: none;
-		margin-bottom: -12px;
-		--seg-line: var(--glass-line);
-		--seg-thumb: var(--glass-hover);
-		--seg-fg: var(--on-glass-2);
-		--seg-fg-on: var(--on-glass);
-		--seg-h: 28px;
-		--seg-px: 10px;
-		--seg-fs: var(--fs-xs);
-		--seg-weight: 500;
-		--seg-lh: 1;
 	}
 	.n {
 		min-width: 16px;
@@ -351,7 +319,7 @@
 	}
 	.saved {
 		flex: none;
-		margin: -12px 0 0;
+		margin: 0 0 12px;
 		font-size: var(--fs-xs);
 		line-height: 1.6;
 		font-weight: 600;
@@ -377,8 +345,9 @@
 	.keys kbd + kbd {
 		margin-left: 3px;
 	}
+	/* 窄屏抽屉里不列快捷键（手机上没键盘） */
 	@media (max-width: 860px) {
-		.rail {
+		.keys {
 			display: none;
 		}
 	}

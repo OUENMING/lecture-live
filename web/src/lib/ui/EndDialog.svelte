@@ -4,6 +4,7 @@
 	// 自动下课（人不在 / 合盖）不弹这张卡。Esc / 点卡外 / 「继续上课」= 不下课。
 	// 外观同首页更新弹窗（WhatsNew.svelte）：毛玻璃深色卡，主题跟上课页。
 	import { untrack } from 'svelte';
+	import { trapTab } from './focus-trap.ts';
 	let {
 		classS,
 		theme = 'dark',
@@ -46,6 +47,7 @@
 	data-cap={theme}
 	aria-labelledby="ed-title"
 	aria-describedby="ed-desc"
+	onkeydown={(e) => dlg && trapTab(dlg, e)}
 	oncancel={(e) => {
 		e.preventDefault();
 		cancel();

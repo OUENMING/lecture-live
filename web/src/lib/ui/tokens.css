@@ -147,9 +147,46 @@
 	}
 }
 
-/* 旧开关：课后页曾单独切深色，现在全站都是深色，留着不报错 */
-[data-surface='dark'] {
-	color-scheme: dark;
+/* 亮色面：只给课后页的「换成亮色」（读笔记、打印时用）。全站默认仍是上面那套深色。
+   旧名（--paper / --ink / --glass…）在 :root 里是 var() 引用，子元素改新名它们不会跟着变 —— 所以这里新旧名都要写一遍。
+   配色沿用 12-08 之前的纸面（暖白底、暖近黑字；--t3 在 --bg-2 上过 4.5:1） */
+[data-surface='light'] {
+	color-scheme: light;
+	--bg: oklch(0.985 0.003 85);
+	--bg-2: oklch(0.962 0.005 80);
+	--bg-3: oklch(0.94 0.006 80);
+	--t1: oklch(0.2 0.01 60);
+	--t2: oklch(0.42 0.01 60);
+	--t3: oklch(0.5 0.008 60);
+	--t4: oklch(0.62 0.008 60);
+	--line: oklch(0.2 0.01 60 / 0.1);
+	--line-2: oklch(0.2 0.01 60 / 0.16);
+	--hover: oklch(0.2 0.01 60 / 0.05);
+	--raise: oklch(0.2 0.01 60 / 0.08);
+	--press: oklch(0.12 0.01 60);
+
+	--paper: var(--bg);
+	--paper-2: var(--bg-2);
+	--ink: var(--t1);
+	--ink-2: var(--t2);
+	--ink-3: var(--t3);
+	--ink-press: var(--press);
+	--rule: var(--line);
+	--field-line: var(--line-2);
+	--field-line-hover: oklch(0.2 0.01 60 / 0.3);
+	--focus-ring: oklch(0.2 0.01 60 / 0.1);
+
+	--glass-ground: var(--bg);
+	--glass: var(--bg-3);
+	--glass-line: var(--line);
+	--glass-shadow: 0 16px 40px oklch(0.2 0.02 60 / 0.14), 0 2px 6px oklch(0.2 0.02 60 / 0.06);
+	--on-glass: var(--t1);
+	--on-glass-2: var(--t2);
+	--on-glass-3: var(--t3);
+	--draft-en: var(--t3);
+	--draft-zh: var(--t3);
+	--glass-hover: var(--hover);
+	--glass-raise: var(--raise);
 }
 
 .num {

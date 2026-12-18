@@ -16,7 +16,11 @@ export type MascotFace =
 	| 'laughing'
 	| 'shy'
 	| 'surprised'
-	| 'confused';
+	| 'confused'
+	// 上课小球（orb.ts orbFace）
+	| 'listening'
+	| 'sleeping'
+	| 'drowsy';
 
 /** 颜色预设：只用 Aora 自带色（浅 / 深色页面引擎自动换墨色），不开自由取色（Owen 12-17）。第一个是默认。
  *  换色入口另定（Owen 12-17：不放首页点团子；大版本更新时团子出来介绍新功能那会儿再换，或放别处） */

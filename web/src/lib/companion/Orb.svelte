@@ -1,0 +1,200 @@
+<script lang="ts">
+	// 上课页小球：团子（Mascot）+ 冒出来的一行（Peek）。规格 docs/PLAN-ai-companion-20261217.md §2 §3。
+	// 第 2 步只接「章节讲完」：上课页每 20 s 读一次总结，这里比前后两次哪章刚闭合，按 peekPolicy 冒一行 / 亮小点。
+	// 规则全在 orb.ts（纯函数）；这里只管接线、计时和长相。位置由上课页定（字幕不挡）。
+	// - 点小球或那一行 = 「打开」：调用方打开侧栏（窄屏还没有侧栏，第 3 步补抽屉），清掉小点
+	// - 那一行停 PEEK_SHOW_MS 没人理 = 「没理」；悬停 / 聚焦时不计时
+	// - 引擎没到 / 加载失败：Mascot 只是一块空位，冒泡照样出，上课不受影响
+	import { untrack } from 'svelte';
+	import type { SummaryChapter } from '#lib/api/index.ts';
+	import Mascot from './Mascot.svelte';
+	import {
+		PEEK_INIT,
+		PEEK_SHOW_MS,
+		chapterLine,
+		closedChapters,
+		orbFace,
+		peekIgnored,
+		peekOpened,
+		peekPolicy,
+		type PeekMode,
+		type PeekState
+	} from './orb.ts';
+
+	type Props = {
+		/** 这节课的章节；总结还没读到过 = null（第一次读到时已经讲完的章不冒） */
+		chapters: readonly SummaryChapter[] | null;
+		mode: PeekMode;
+		railOpen: boolean;
+		/** 打字 / 弹窗 / 面板开着 */
+		busy: boolean;
+		/** 会话状态（LiveSession.status） */
+		status: string | undefined;
+		track: (type: string, data: Record<string, unknown>) => void;
+		onopen: () => void;
+	};
+	let { chapters, mode, railOpen, busy, status, track, onopen }: Props = $props();
+
+	let seen: Set<number> | null = null;
+	let ps: PeekState = PEEK_INIT;
+	let peek = $state<{ text: string; last: boolean; idx: number } | null>(null);
+	let unread = $state(0);
+	const look = $derived(orbFace({ status, peeking: peek !== null, unread: unread > 0 }));
+
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function arm(ms: number) {
+		clearTimeout(timer);
+		timer = setTimeout(() => {
+			if (!peek) return;
+			track('companion_peek_ignored', { kind: 'chapter', idx: peek.idx });
+			ps = peekIgnored(ps);
+			peek = null;
+		}, ms);
+	}
+
+	/** 一章讲完（dev 里 `__clOrb.chapter()` 也走这里，给截图 / 手测用） */
+	function arrive(c: Pick<SummaryChapter, 'idx' | 'title'>) {
+		const r = peekPolicy(ps, { now: Date.now(), mode, railOpen, busy: busy || document.hidden });
+		ps = r.state;
+		unread = ps.unread;
+		if (r.verdict.act !== 'show') return;
+		peek = { text: chapterLine(c), last: r.verdict.last, idx: c.idx };
+		track('companion_peek_shown', { kind: 'chapter', idx: c.idx, last: r.verdict.last });
+		arm(PEEK_SHOW_MS);
+	}
+
+	$effect(() => {
+		if (!chapters) return;
+		const r = closedChapters(seen, chapters);
+		seen = r.seen;
+		const latest = r.fresh.at(-1);
+		// 只跟着章节变：设置 / 侧栏 / 忙不忙在冒的那一刻现读，变了不重跑
+		if (latest) untrack(() => arrive(latest));
+	});
+
+	if (import.meta.env.DEV) {
+		(globalThis as unknown as { __clOrb?: unknown }).__clOrb = {
+			chapter: (title = '需求弹性和税负归宿', idx = 2) => arrive({ idx, title })
+		};
+	}
+
+	function open() {
+		if (peek) track('companion_peek_opened', { kind: 'chapter', idx: peek.idx, via: 'peek' });
+		else if (unread) track('companion_peek_opened', { kind: 'chapter', via: 'dot', n: unread });
+		ps = peekOpened(ps);
+		unread = 0;
+		peek = null;
+		clearTimeout(timer);
+		onopen();
+	}
+
+	$effect(() => () => clearTimeout(timer));
+</script>
+
+<div class={['orb', { gray: look.gray }]}>
+	{#if peek}
+		<button
+			type="button"
+			class="peek"
+			onclick={open}
+			onpointerenter={() => clearTimeout(timer)}
+			onpointerleave={() => arm(PEEK_SHOW_MS / 2)}
+			onfocus={() => clearTimeout(timer)}
+			onblur={() => arm(PEEK_SHOW_MS / 2)}
+		>
+			<span class="line">{peek.text}</span>
+			{#if peek.last}<small>没顾上看也没关系，之后只亮小点</small>{/if}
+		</button>
+	{/if}
+	<span class="me">
+		<Mascot face={look.face} label={unread ? `团子：${unread} 章讲完了，点开看` : '团子：点开看实时总结'} size="var(--orb-size)" onpoke={open} />
+		{#if unread && !peek}<span class="dot" aria-hidden="true"></span>{/if}
+	</span>
+	<!-- 读屏：冒出来的那行念一遍（礼貌地，不打断） -->
+	<span class="sr" aria-live="polite">{peek?.text ?? ''}</span>
+</div>
+
+<style>
+	.orb {
+		--orb-size: 44px;
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		transition: opacity var(--move) var(--ease);
+	}
+	.me {
+		position: relative;
+		display: grid;
+	}
+	/* 断网 / 出错：小球只灰掉（横幅负责说话） */
+	.gray .me {
+		filter: grayscale(1);
+		opacity: 0.55;
+	}
+	.dot {
+		position: absolute;
+		top: 2px;
+		right: 2px;
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--on-glass);
+		box-shadow: 0 0 0 2px var(--glass-ground);
+	}
+	/* 冒出来的一行：和控制条同一种玻璃胶囊；最多两行，长标题截断（全文在侧栏） */
+	.peek {
+		display: grid;
+		gap: 2px;
+		max-width: var(--peek-max, 320px);
+		padding: 8px 14px;
+		border: 1px solid var(--glass-line);
+		border-radius: 18px;
+		background: color-mix(in oklch, var(--glass-ground), var(--on-glass) 7%);
+		box-shadow: var(--dock-shadow);
+		color: var(--on-glass);
+		font: inherit;
+		font-size: var(--fs-s);
+		line-height: 1.4;
+		text-align: left;
+		cursor: pointer;
+		animation: peek-in var(--move) var(--ease) both;
+	}
+	.peek:hover {
+		background: color-mix(in oklch, var(--glass-ground), var(--on-glass) 11%);
+	}
+	.peek:focus-visible {
+		outline: 2px solid var(--on-glass-2);
+		outline-offset: 2px;
+	}
+	.line {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+	}
+	.peek small {
+		color: var(--on-glass-2);
+		font-size: var(--fs-xs);
+	}
+	@keyframes peek-in {
+		from {
+			opacity: 0;
+			transform: translateX(6px);
+		}
+	}
+	.sr {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.peek {
+			animation: none;
+		}
+	}
+</style>

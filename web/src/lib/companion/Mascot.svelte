@@ -21,8 +21,10 @@
 		label: string;
 		/** CSS 长度，宽高相同 */
 		size?: string;
+		/** 点了之后调用方还要做的事（上课小球：打开侧栏）；团子自己的反应照演 */
+		onpoke?: () => void;
 	}
-	let { face, label, size = '56px', ...rest }: Props = $props();
+	let { face, label, size = '56px', onpoke: after, ...rest }: Props = $props();
 
 	const WAKE_MS = { enter: 6000, leave: 1200, poke: 2000, nap: 3000 } as const;
 
@@ -133,6 +135,7 @@
 		}
 		clearTimeout(pokeTimer);
 		pokeTimer = setTimeout(() => (poke = null), p.ms);
+		after?.();
 	}
 	$effect(() => () => {
 		clearTimeout(pokeTimer);

@@ -4,7 +4,8 @@
 // 所以消息的先后就是处理的先后（不用 id 对齐）；boot 期间到的消息排在 init 后面。
 // 这里只做搬运：投影在 `project.ts`，装载面在 `pyodide-runtime.ts`。
 import type { WorkerIn, WorkerOut } from './protocol';
-import { browserCoreDeps, loadCore, type CoreLoad } from './pyodide-runtime';
+import { bootFiles } from './boot-files';
+import { browserCoreDeps, loadCore, originBase, type CoreLoad } from './pyodide-runtime';
 
 interface WorkerScope {
 	postMessage(msg: WorkerOut): void;
@@ -26,7 +27,9 @@ async function handle(msg: WorkerIn): Promise<void> {
 			ms_boot: c.ms_boot,
 			pyodide_version: c.pyodideVersion,
 			python_version: c.pythonVersion,
-			staged_bytes: c.stagedBytes
+			staged_bytes: c.stagedBytes,
+			// Pyodide 在这个 Worker 里 fetch：资源条目在这里，不在主线程
+			files: bootFiles(performance.getEntriesByType('resource') as PerformanceResourceTiming[], originBase())
 		});
 		return;
 	}

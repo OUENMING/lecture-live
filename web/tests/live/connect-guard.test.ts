@@ -31,7 +31,7 @@ const seen = {
 
 const fakeCore = {
 	onView() {},
-	ready: () => Promise.resolve(),
+	ready: () => Promise.resolve({ ms_boot: 0, files: { wasm: null, stdlib: null }, at: 0 }),
 	feed() {},
 	tick() {},
 	flush() {},

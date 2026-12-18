@@ -80,6 +80,19 @@ test('晚到的订阅者先拿到当前这版（置顶小窗挂得晚）', () =>
 	core.dispose();
 });
 
+test('ready 带回启动数据：ms_boot、files 原样，at 是主线程收到的时刻', async () => {
+	const f = fakeWorker();
+	const core = createCore({ makeWorker: () => f.worker });
+	const files = { wasm: { transfer: 0, encoded: 9, ms: 20, src: 'self' as const }, stdlib: null };
+	const before = performance.now();
+	f.reply({ type: 'ready', ms_boot: 1234, pyodide_version: 'x', python_version: 'y', staged_bytes: 0, files });
+	const b = await core.ready();
+	assert.equal(b.ms_boot, 1234);
+	assert.deepEqual(b.files, files);
+	assert.ok(b.at >= before && b.at <= performance.now());
+	core.dispose();
+});
+
 test('Worker 报错：行留着、notice 挂 status、ready 拒掉；后续还能用', async () => {
 	const f = fakeWorker();
 	const core = createCore({ makeWorker: () => f.worker });

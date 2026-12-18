@@ -3,7 +3,7 @@
 // 为什么投影放在主线程：Worker 只当「Python 的嘴」，界面状态留在主线程一处，
 // 于是 ViewState 的生成（rev、行 id、草稿→定稿）是纯 TS 纯函数，能单测、能换实现。
 import type { ViewState } from '../state/viewstate';
-import type { Core } from './index';
+import type { Core, CoreBoot } from './index';
 import { EMPTY_PROJ, noticeView, project, type ProjState } from './project';
 import type { WorkerIn, WorkerOut } from './protocol';
 
@@ -41,9 +41,9 @@ export function createCore(opts: PyodideCoreOptions = {}): Core {
 	let proj: ProjState = EMPTY_PROJ;
 	let last: ViewState | null = null;
 	let disposed = false;
-	let settle: { resolve: () => void; reject: (e: Error) => void } | null = null;
+	let settle: { resolve: (b: CoreBoot) => void; reject: (e: Error) => void } | null = null;
 
-	const ready = new Promise<void>((resolve, reject) => {
+	const ready = new Promise<CoreBoot>((resolve, reject) => {
 		settle = { resolve, reject };
 	});
 	// 调用方不一定 await ready（只靠 onView 看提示），别让它变成 unhandled rejection。
@@ -78,7 +78,7 @@ export function createCore(opts: PyodideCoreOptions = {}): Core {
 		if (disposed) return;
 		const msg = ev.data;
 		if (msg.type === 'ready') {
-			settle?.resolve();
+			settle?.resolve({ ms_boot: msg.ms_boot, files: msg.files, at: performance.now() });
 			settle = null;
 			return;
 		}

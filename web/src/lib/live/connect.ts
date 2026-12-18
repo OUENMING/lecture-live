@@ -84,6 +84,8 @@ const FALLBACK_WS = 'wss://stt-rt.soniox.com/transcribe-websocket';
  * 同步开课时发服务端要的非空占位 `'未命名'`，课后页 `renameCourse` 再改成真课名。
  */
 export async function connectLive(course: string, opts: { diarize?: boolean; sonioxZh?: boolean } = {}): Promise<LiveHandle> {
+	// 开课等待的起点：core_ready 的 ms_wait 从这里量（预热命中、核心早已 ready 时记 0）
+	const t0 = performance.now();
 	let diarize = opts.diarize === true;
 	const locks = (typeof navigator !== 'undefined' ? ((navigator as unknown as { locks?: LockApi }).locks ?? null) : null) as LockApi | null;
 	// 刷新 / 重开：同课名、心跳新鲜、没被别的标签页占着 → 接回同一节课（不开新会话）
@@ -220,6 +222,20 @@ export async function connectLive(course: string, opts: { diarize?: boolean; son
 		core = warm?.core ?? createCore({ course });
 		prompt = warm?.prompt ?? createPrompt();
 		ct.track('core_warm', warm ? { hit: true, age_s: Math.round(warm.age_ms / 1000) } : { hit: false });
+		// 核心 ready 时记一条：拆「下载慢（files）还是启动慢（ms_boot）」；预热的核心早就 ready 了，结果留在
+		// ready() 里，这里接手时补发。失败不记（session.start 那边会报 init 失败）
+		const age_s = warm ? Math.round(warm.age_ms / 1000) : null;
+		void core.ready().then(
+			(b) =>
+				ct.track('core_ready', {
+					ms_boot: b.ms_boot,
+					ms_wait: Math.max(0, Math.round(b.at - t0)),
+					warm: warm ? 'hit' : 'miss',
+					age_s,
+					files: b.files
+				}),
+			() => {}
+		);
 		mic = createMicSource();
 		session = new LiveSession({
 			audio: mic,

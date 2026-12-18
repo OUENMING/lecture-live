@@ -147,3 +147,33 @@ Owen 12-17 从 9 个候选里按审美选出两个：**Aora Bot**、**Livelings*
 
 **排期建议**：角色卡随第 5 步做（0.5 天）；个人记忆单独一刀，排在第 6 步之后，第一版只做偏好 + 「团子记得什么」页（约 2–3 天），学习事件第二版。
 **判据**：记忆注入后，问答正确率不降（沿用问答 golden）；前提纠正率不降；人工抽 20 条看有没有「不该提却提了」；用户手动删改率 > 30% 就停自动写、只留手动。
+
+### 8.1 管线怎么走 + 更聪明的做法（12-18 二轮调研）
+
+**现在的问答管线**：网页发问题 → Worker `/v1/ai/ask` → 从 R2 读这节课逐句 → 拼 `[system: ASK_SYSTEM + <transcript>] [历史] [user: 问题]` → OpenRouter `deepseek-v4.1-flash-1214`（Together 为主）流式回答 → 另一次小调用出图 spec（JSON）。
+
+**接上角色卡和记忆后**（模型不换，全用现有能力）：
+```
+[system]  角色卡（Owen 写，带版本号） + 问答规矩         ← 最稳定，最前，前缀缓存
+          <transcript> 这节课逐句 </transcript>          ← 一节课内不变，照样命中缓存
+[历史]    这节课里之前的问答
+[user]    <memory> 命中的 0–5 条记忆（≤300 token）</memory>
+          问题
+→ 回答（流式）
+→ 出图小调用（本来就是 JSON）顺带多回一个字段 remember: [候选 0–2 条]   ← 不新开调用
+→ 下课后 1 次「整理」调用：合并重复 / 过时挪历史 / 不新增事实
+```
+
+**借来的四个好做法**
+1. **记忆按关键词触发，不全塞**——学 Character Card V3 的 lorebook（SillyTavern / RisuAI 社区标准）：每条记忆带 `keys`、`insertion_order`、整体 `token_budget`；问题里出现关键词才放进去，超预算按优先级丢。好处：确定性、不用向量库、能单测、几乎零成本。课程术语表也能写成同样的条目（术语一出现就带上该课的定义）。
+2. **角色卡用 V3 的 JSON 格式存**（name / description / personality / system_prompt / post_history_instructions + lorebook）：以后用户自己换口吻、导入导出都现成；`post_history_instructions`（放在问题后面的一两句）适合放「错前提先纠正」这种最不能丢的规矩——越靠后模型越听。
+3. **记忆的读写分开跑**（Letta sleep-time agent / ChatGPT dreaming / Claude 后台整理）：回答时只读、不写，不拖慢；写和整理放后台。整理只合并、挪历史、不新增事实（照 Claude 的做法），改动有日志可撤回。
+4. **记忆文件是给人看的 Markdown + 一份只追加的事件日志**（Letta MemFS 是 git 管的记忆文件夹；Anthropic memory tool 是 `/memories` 目录）：「团子记得什么」页就是渲染这份文件，用户手改优先级最高。
+
+**看过但不建议现在用**
+- **让模型自己调工具读写记忆**（Anthropic memory tool 式）：Flash 能调工具，但每问多 1–2 个来回、慢 1–2 秒，课上不划算；记忆小到能直接放进去时没必要。
+- **OpenRouter presets 存角色卡**（`model: "@preset/xxx"`，网页上改、不用重新部署）：很方便，但和我们自己拼的 transcript 怎么排顺序、会不会打乱缓存都没实测；而且角色卡进了第三方后台，回滚和测试都绕开了仓库。先不用，等有人要频繁改口吻再试。
+- **注意**：OpenRouter 文档写明，请求里写了 `provider.order` 就**不走**它的「粘住同一家」缓存路由（我们问答写了）；目前靠 order 第一位 Together 稳定接单，缓存照样命中——加记忆后要盯 `cache_hit` 别掉。
+
+**花费**：角色卡 + 记忆每问多约 300–600 输入 token（≈$0.00005）；整理每人每天 1 次 ≈$0.0005。
+**改动面**：Worker `ai-ask.js` 拼提示词 + 出图调用多一个字段；网页加记忆存储（IndexedDB + 现有同步）和一页「团子记得什么」；纯函数「按关键词挑记忆」带单测。没有新服务、不换模型。

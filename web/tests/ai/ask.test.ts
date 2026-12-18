@@ -33,7 +33,7 @@ function fake(res: () => Response | Promise<Response>) {
 test('成功：段落、引文（带 status）、meta；请求体是 v1 单节形状', async () => {
 	const f = fake(() => new Response(OK, { status: 200, headers: { 'content-type': 'text/event-stream' } }));
 	const r = await askSession(
-		{ sessionId: SID, q: '  什么是弹性？ ', history: Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `h${i}` }) as const) },
+		{ sessionId: SID, surface: 'class', q: '  什么是弹性？ ', history: Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `h${i}` }) as const) },
 		{ fetch: f.fetch, code: CODE }
 	);
 	assert.ok(r.ok);
@@ -50,7 +50,7 @@ test('成功：段落、引文（带 status）、meta；请求体是 v1 单节�
 	assert.deepEqual(b.scope, { kind: 'session', session_id: SID });
 	assert.equal(b.q, '什么是弹性？');
 	assert.equal((b.history as unknown[]).length, ASK_HISTORY_MAX);
-	assert.equal(b.surface, 'after');
+	assert.equal(b.surface, 'class', '哪一页问就带哪一页');
 	const h = new Headers(f.calls[0].init.headers);
 	assert.equal(h.get('authorization'), `Bearer ${CODE}`);
 	assert.equal(h.get('x-classlive-call'), 'ask');
@@ -58,7 +58,7 @@ test('成功：段落、引文（带 status）、meta；请求体是 v1 单节�
 
 test('没讲过：found=false 照样是成功', async () => {
 	const body = sse([{ type: 'start', id: 'a' }, { type: 'text', text: '这节课没讲到。', verified: false }, { type: 'cite', refs: [] }, { type: 'data-meta', found: false }, { type: 'done' }]);
-	const r = await askSession({ sessionId: SID, q: 'x' }, { fetch: fake(() => new Response(body)).fetch, code: CODE });
+	const r = await askSession({ sessionId: SID, surface: 'after', q: 'x' }, { fetch: fake(() => new Response(body)).fetch, code: CODE });
 	assert.ok(r.ok && r.found === false);
 });
 
@@ -74,7 +74,7 @@ test('失败归一：HTTP 4xx 的 error、流里的 upstream、空回答、网�
 		[new TypeError('Failed to fetch'), 'network']
 	];
 	for (const [res, code] of cases) {
-		const r = await askSession({ sessionId: SID, q: 'x' }, {
+		const r = await askSession({ sessionId: SID, surface: 'after', q: 'x' }, {
 			fetch: async () => { if (res instanceof Error) throw res; return res; },
 			code: CODE
 		});
@@ -87,7 +87,7 @@ test('超时：到墙钟回 timeout（可重试），不挂住', async () => {
 	const never = async (_u: string, init: RequestInit) =>
 		new Promise<Response>((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
 	const t0 = Date.now();
-	const r = await askSession({ sessionId: SID, q: 'x' }, { fetch: never, code: CODE, timeoutMs: 50 });
+	const r = await askSession({ sessionId: SID, surface: 'after', q: 'x' }, { fetch: never, code: CODE, timeoutMs: 50 });
 	assert.ok(!r.ok);
 	if (!r.ok) assert.equal(r.code, 'timeout');
 	assert.ok(Date.now() - t0 < 2000);

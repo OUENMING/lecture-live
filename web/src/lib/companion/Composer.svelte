@@ -16,8 +16,10 @@
 		track: (type: string, data: Record<string, unknown>) => void;
 		/** 外面（示例问题）往框里放字 */
 		q?: string;
+		/** 上课时：服务器已收到的最后一句是几分几秒（「参考到 31:05」）—— 回答只看得到这之前的；课后不给 */
+		upTo?: string | null;
 	}
-	let { thread, canAsk, lines, onjump, track, q = $bindable('') }: Props = $props();
+	let { thread, canAsk, lines, onjump, track, q = $bindable(''), upTo = null }: Props = $props();
 
 	let input = $state<HTMLTextAreaElement>();
 	const hits = $derived(q.trim().length >= 2 && !thread.busy ? findLines(lines, q, { max: 5, fuzzy: true }) : []);
@@ -59,6 +61,7 @@
 			{/each}
 		</ul>
 	{/if}
+	{#if upTo && canAsk}<p class="upto" title="回答只根据已经传到服务器的字幕，最新几句要过一会儿才进去">参考到 <span class="num">{upTo}</span></p>{/if}
 	<div class="box">
 		<textarea
 			bind:this={input}
@@ -82,6 +85,15 @@
 	.composer {
 		display: grid;
 		gap: 8px;
+	}
+	.upto {
+		margin: 0 0 0 16px;
+		font-size: var(--fs-xs);
+		line-height: 1.4;
+		color: var(--ink-3);
+	}
+	.upto .num {
+		font-variant-numeric: tabular-nums;
 	}
 	.hits {
 		list-style: none;

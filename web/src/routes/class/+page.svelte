@@ -43,6 +43,11 @@
 	import { TimedNote } from '#lib/class/timed-note.svelte.ts';
 	import Orb from '#lib/companion/Orb.svelte';
 	import { orbFace } from '#lib/companion/orb.ts';
+	import Thread from '#lib/companion/Thread.svelte';
+	import Composer from '#lib/companion/Composer.svelte';
+	import { AskThread } from '#lib/companion/ask-thread.svelte.ts';
+	import { askEnabled } from '#lib/ai/flag.ts';
+	import type { SearchLine } from '#lib/ai/search.ts';
 	import { MediaQuery } from 'svelte/reactivity';
 
 	// 课名可以不填（Owen 2026-11-19）：空串照样开课，界面上显示「未命名的课」，下课在课后页起名
@@ -281,6 +286,37 @@
 		if (!wide.current) drawer = true;
 		else if (!prefs.rail) prefs.toggleRail();
 	}
+
+	// ---- 课上问（PLAN-ai-companion §4）：同课后页那套 AskThread，surface='class'。问答默认关（?ask=1 打开并记住，lib/ai/flag.ts）。
+	// 服务端只看得到已上传的句子（10 句一批）→ 输入框上方写「参考到 mm:ss」，不假装全知道
+	const askOn = $derived(askEnabled(page.url.searchParams));
+	const thread = new AskThread({ surface: 'class', track: (type, data) => live?.track(type, data) });
+	/** 面板第一次打开才读本机问答（IndexedDB）；之后跟着服务端会话号 */
+	let threadOn = $state(false);
+	$effect(() => {
+		if (!threadOn || !askOn) return;
+		void thread.use(serverId);
+	});
+	$effect(() => {
+		if (panelOpen && askOn && !threadOn) {
+			threadOn = true;
+			live?.track('hub_open', { surface: 'class' });
+		}
+	});
+	/** 问答里的句号是服务端序号；本页行号 = 它 − seq_base */
+	const askLines = $derived<SearchLine[]>(rows.map((r) => ({ seq: r.id + seqBase, en: r.en, zh: r.zh, t_s: arrived.get(r.id) })));
+	/** 服务器已收到的最后一句是开课后几分几秒。dev 的 `?demo=1&srv=` 截图模式把整段回放当成已上传 */
+	const askUpTo = $derived.by(() => {
+		const row = devSrv ? rows.at(-1)?.id : syncView?.acked ? toRow(syncView.acked) : undefined;
+		return row === undefined ? null : rowTime(row);
+	});
+	let askDraft = $state('');
+	let composer = $state<ReturnType<typeof Composer>>();
+	const askJump = (seq: number) => {
+		if (!wide.current) drawer = false;
+		jump(toRow(seq));
+	};
+
 	function closePanel() {
 		if (wide.current) {
 			if (prefs.rail) prefs.toggleRail();
@@ -599,7 +635,8 @@
 			// OCR C：end 抛了（断网 / 写盘失败）也要接着进课后页，别卡在「正在收尾…」
 			await h.end(reason).catch((e: unknown) => console.warn('下课收尾出错', e));
 			// 下课不再自动下载（Owen 12-09）：字幕都在服务器和这台电脑上，课后页随时能下
-			await goto(`/after?session=${encodeURIComponent(h.session_id)}`);
+			// from=class：课后页据此冒一次「下课了，要笔记就点生成笔记」（§3 第三个开口点）
+			await goto(`/after?session=${encodeURIComponent(h.session_id)}&from=class`);
 			return;
 		}
 		await goto('/');
@@ -873,12 +910,38 @@
 				onunmark={toggleMark}
 				syncTrouble={trouble}
 				{pipSupported}
-				face={orbFace({ status: sess?.status, peeking: false, unread: false }).face}
+				face={thread.busy ? 'searching' : orbFace({ status: sess?.status, peeking: false, unread: false }).face}
+				active={thread.busy}
+				ask={askOn ? askPart : undefined}
+				compose={askOn ? composePart : undefined}
 				onclose={closePanel}
 			/>
 		{/if}
 	{/if}
 </div>
+
+{#snippet askPart()}
+	<Thread
+		{thread}
+		blocked={serverId ? null : '这节还没传上服务器（刚开课或网络不通），传上去就能问。'}
+		lines={askLines}
+		onjump={askJump}
+		onexample={(q) => ((askDraft = q), composer?.focus())}
+		track={(type, data) => live?.track(type, data)}
+	/>
+{/snippet}
+{#snippet composePart()}
+	<Composer
+		bind:this={composer}
+		bind:q={askDraft}
+		{thread}
+		canAsk={!!serverId}
+		lines={askLines}
+		onjump={askJump}
+		track={(type, data) => live?.track(type, data)}
+		upTo={askUpTo}
+	/>
+{/snippet}
 
 <style>
 	.room {

@@ -138,8 +138,8 @@ function harness({ env: extra = {}, now = () => Date.UTC(2026, 11, 16, 10) } = {
   const open = async (code) => (await (await send(web("/v1/web/session", { code, body: { course: "ZZTEST" } }))).json()).session_id;
   const putLines = (code, sid, lines) => send(web(`/v1/web/session/${sid}/lines`, { code, method: "PUT", body: { lines } }));
   const end = (code, sid, n) => send(web(`/v1/web/session/${sid}/end`, { code, body: { ended_at: "2026-12-16T10:00:00Z", lines_total: n, level: "none" } }));
-  const ask = async (code, sid, q = "什么是弹性？", { history = [], headers = {} } = {}) => {
-    const r = await send(web("/v1/ai/ask", { code, headers, body: { v: 1, scope: { kind: "session", session_id: sid }, q, history, surface: "after" } }));
+  const ask = async (code, sid, q = "什么是弹性？", { history = [], headers = {}, surface = "after" } = {}) => {
+    const r = await send(web("/v1/ai/ask", { code, headers, body: { v: 1, scope: { kind: "session", session_id: sid }, q, history, surface } }));
     if (!(r.headers.get("content-type") || "").startsWith("text/event-stream")) return { status: r.status, json: await r.json() };
     const events = (await r.text()).split("\n\n").filter(Boolean).map((b) => JSON.parse(b.replace(/^data: /, "")));
     return { status: r.status, events, meta: events.find((e) => e.type === "data-meta") };
@@ -436,6 +436,13 @@ test("⑨ ask-gate：吊销 / 过期 / 没有 AI 钱包各拒一条；别人码�
     assert.equal(p.blobs[9], "ask");
     assert.match(p.blobs[14], /^[0-9a-f]{12}$/);
     assert.ok(!JSON.stringify(p).includes(INSTALL), "不写安装号原文");
+    assert.equal(p.blobs[16], "after", "blob17 = 从哪一页问");
+    // 上课页问 → class；老网页不带 / 乱填 → 空（不拒，只是不认）
+    t += 60_000;
+    assert.equal((await h.ask(a, sid, "上课问", { surface: "class" })).status, 200);
+    assert.equal(points.filter((x) => x.blobs[0] === "/v1/ai/ask").at(-1).blobs[16], "class");
+    assert.equal((await h.ask(a, sid, "乱填", { surface: "<script>" })).status, 200);
+    assert.equal(points.filter((x) => x.blobs[0] === "/v1/ai/ask").at(-1).blobs[16], "");
 
     // 没有 AI 钱包（单码 monthly_ai_fen = 0）→ 402 wallet_empty
     const c = await h.addCode("cat");
@@ -456,7 +463,7 @@ test("⑨ ask-gate：吊销 / 过期 / 没有 AI 钱包各拒一条；别人码�
     const r2 = await h.ask(b, sid);
     assert.equal(r2.status, 403);
     assert.equal(r2.json.error, "expired");
-    assert.equal(up.calls.length, 1, "被拒的问不打模型");
+    assert.equal(up.calls.length, 3, "被拒的问不打模型（3 = 上面答成的三问）");
   } finally { up.restore(); }
 });
 

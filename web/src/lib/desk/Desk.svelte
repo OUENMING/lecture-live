@@ -20,6 +20,8 @@
 	} from './desk.ts';
 	import { greet } from './greet.ts';
 	import Nick from './Nick.svelte';
+	import Mascot from '#lib/companion/Mascot.svelte';
+	import { deskFace } from '#lib/companion/mascot.ts';
 	import { courseKey } from '#lib/env.ts';
 	import { todayIso } from '#lib/time.ts';
 
@@ -101,9 +103,13 @@
 
 <div class="desk">
 	<section class="main" aria-label="开课">
-		<h1 class="hi">{g.hello}<Nick /></h1>
-		<!-- 一句有数据撑着的话；还没算出来时占住一行高度，到了再淡入，不推动下面的东西 -->
-		<p class="say">{#key g.line}<span in:rise={{ y: 0 }}>{g.line}</span>{/key}</p>
+		<!-- 问候三件套：团子在左、跨两行（大字问候 + 一句话），表情跟着那句话走（companion/mascot.ts）；点一下逗逗它 -->
+		<div class="intro">
+			<Mascot face={deskFace(g.why)} label="团子（点一下逗逗它）" size="var(--mascot)" />
+			<h1 class="hi">{g.hello}<Nick /></h1>
+			<!-- 一句有数据撑着的话；还没算出来时占住一行高度，到了再淡入，不推动下面的东西 -->
+			<p class="say">{#key g.line}<span in:rise={{ y: 0 }}>{g.line}</span>{/key}</p>
+		</div>
 		<div class="go">{@render children()}</div>
 	</section>
 
@@ -202,7 +208,24 @@
 	}
 	/* 问候（12-14）：左栏只放一件事 —— 问候 + 一句话 + 开课胶囊（像 Claude 首页：问好在上、输入在下）。
 	   上节回顾和自测挪到右栏最下（Owen 12-14：左栏挤）；一屏一个焦点，其余退到右栏当次要内容 */
+	/* 团子 + 问候（Owen 12-17：团子当这一屏的视觉焦点，可以大一点，但别突兀）。
+	   团子的高 = 右边两行字（大字问候 + 一句话）叠起来的高：上沿齐问候、下沿齐那句话，像头像和名字的组合，
+	   大小由字号推出来，不另拍数；桌面约 100px，落在社区说的界面插画常用 80–150px 里。
+	   引擎画布四周给特效留了空（身体约占画布 3/4），所以列间距给小一点，身体到字的实际距离约 16px */
+	.intro {
+		--gap: 14px;
+		--mascot: calc(var(--fs-display) * var(--lh-tight) + var(--gap) + var(--fs-m) * 1.6);
+		display: grid;
+		grid-template-columns: var(--mascot) minmax(0, 1fr);
+		column-gap: 0;
+		align-items: center;
+	}
+	.intro > :global(.mascot) {
+		grid-row: 1 / 3;
+		margin-left: calc(var(--mascot) * -0.1); /* 身体左沿对齐整列左沿（画布左边那圈空吃掉） */
+	}
 	.hi {
+		align-self: end;
 		margin: 0;
 		font-size: var(--fs-display);
 		font-weight: 700;
@@ -211,16 +234,17 @@
 		text-wrap: balance;
 	}
 	.say {
-		min-height: calc(var(--fs-l) * 1.5); /* 话还没算出来时先占住，到了不推动下面 */
-		margin: 12px 0 0;
-		max-width: 32em;
-		font-size: var(--fs-l);
-		line-height: 1.5;
+		align-self: start;
+		min-height: calc(var(--fs-m) * 1.6); /* 话还没算出来时先占住，到了不推动下面 */
+		margin: var(--gap) 0 0;
+		max-width: 36em;
+		font-size: var(--fs-m);
+		line-height: 1.6;
 		color: var(--t2);
 		text-wrap: pretty;
 	}
 	.go {
-		margin-top: 48px;
+		margin-top: 40px;
 		max-width: 640px;
 	}
 
@@ -401,15 +425,11 @@
 	   骨架、开课胶囊、右栏两个小标题一组一组从下面略糊处浮上来（间隔 30–60ms、越往后越短，整组 ≈ 450ms 内落定），
 	   数据到了再由 rise()（脚本里）接着浮上来，前后是同一种动作。
 	   站内换页进来时（layout 打了 data-nav）整页已经有换页过渡，这里不再放 */
-	.hi,
-	.say,
+	.intro,
 	.go,
 	.side > h2,
 	.side > .sk {
 		animation: enter 360ms var(--ease) both;
-	}
-	.say {
-		animation-delay: 40ms;
 	}
 	.go {
 		animation-delay: 90ms;
@@ -422,7 +442,7 @@
 	.side > .h-notes + .sk {
 		animation-delay: 110ms;
 	}
-	:global(:root[data-nav]) :is(.hi, .say, .go, .side > h2, .side > .sk) {
+	:global(:root[data-nav]) :is(.intro, .go, .side > h2, .side > .sk) {
 		animation: none;
 	}
 	@keyframes enter {
@@ -459,8 +479,7 @@
 	@media (prefers-reduced-motion: reduce) {
 		.sk i,
 		.ex,
-		.hi,
-		.say,
+		.intro,
 		.go,
 		.side > h2,
 		.side > .sk {

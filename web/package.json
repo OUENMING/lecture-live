@@ -33,6 +33,7 @@
 		"test:ai": "node --import tsx --test tests/ai/*.test.ts",
 		"test:misc": "node --import tsx --test tests/misc/*.test.ts",
 		"test:desk": "node --import tsx --test tests/desk/*.test.ts",
+		"test:companion": "node --import tsx --test tests/companion/*.test.ts",
 		"test:library": "node --import tsx --test tests/library/*.test.ts",
 		"test:duties": "node --import tsx --test tests/duties/*.test.ts",
 		"test:class": "node --import tsx --test tests/class/*.test.ts",
@@ -53,6 +54,7 @@
 		"vite": "^8.3.8"
 	},
 	"dependencies": {
+		"@aora-bot/engine": "0.3.0",
 		"@fontsource-variable/noto-sans-sc": "^5.3.2"
 	}
 }

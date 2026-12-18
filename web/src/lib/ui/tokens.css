@@ -81,6 +81,12 @@
 	--chart-stroke-edge: 1.4; /* 流程图连线 */
 	--chart-stroke-curve: 2; /* 主曲线、图例样线、点的描边 */
 	--chart-stroke-halo: 3px; /* 文字底下的描边衬底，防压线 */
+	/* 图内数据色（S9，待 Owen 定；只在图里、只在 [data-chart='color'] 下生效，界面本身照旧无彩色）。
+	   Okabe–Ito 色盲安全组，深色底提亮。默认单色：四个槽都等于正文色，靠线型区分 */
+	--chart-1: oklch(0.78 0.11 235); /* 天蓝 */
+	--chart-2: oklch(0.8 0.14 75); /* 橙 */
+	--chart-3: oklch(0.76 0.12 165); /* 蓝绿 */
+	--chart-4: oklch(0.74 0.12 345); /* 紫红 */
 
 	/* 动效：一条曲线三档时长。按压 / 颜色 120、浮层 / 选中块 200、换页 / 面板 350 */
 	--ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -117,6 +123,10 @@
 /* 字幕可切亮色（用户设置）：同一套结构，换成浅底深字 */
 [data-cap='light'] {
 	color-scheme: light;
+	--chart-1: oklch(0.5 0.13 245);
+	--chart-2: oklch(0.55 0.15 55);
+	--chart-3: oklch(0.52 0.11 165);
+	--chart-4: oklch(0.52 0.15 345);
 	--glass-ground: oklch(0.975 0.004 85);
 	--glass: oklch(0.99 0.003 85 / 0.92);
 	--glass-line: oklch(0.2 0.01 60 / 0.1);

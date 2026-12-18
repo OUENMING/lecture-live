@@ -163,3 +163,31 @@ test('显示：转成数学写法（上标、π、× ÷ −、√），计算不
 		if (res.ok) assert.ok(segText(res.pretty).length > 0, `seed ${seed}`);
 	}
 });
+
+test('MathML：排版树和代入行（代入的数只来自 env，代入后乘号一律写 ×）', async () => {
+	const { mathml, mathText } = await import('../../src/lib/visual/expr.ts');
+	const r = parseExpr('P(1+r)^n', ['P', 'r', 'n']);
+	assert.ok(r.ok);
+	assert.equal(mathText(mathml(r.ast)), 'P(1+r)^(n)');
+	assert.equal(mathText(mathml(r.ast, { env: { P: 1000, r: 0.05, n: 10 } })), '1000×(1+0.05)^(10)');
+	const t = mathml(r.ast, { color: { P: 1, r: 2 } });
+	const tags = JSON.stringify(t);
+	assert.ok(tags.includes('"cls":"c1"') && tags.includes('"cls":"c2"'), '变量带数据色槽');
+	const q = parseExpr('a - x', ['a', 'x']);
+	assert.ok(q.ok);
+	assert.equal(mathText(mathml(q.ast, { rename: { x: 'Q' } })), 'a−Q', 'x 换成轴名记号');
+	assert.equal(mathText(mathml(q.ast, { env: { a: -3 }, rename: { x: 'Q' } })), '(−3)−Q', '负数代入加括号');
+	const f = parseExpr('(100-20)/4', []);
+	assert.ok(f.ok && mathml(f.ast).tag === 'mfrac', '除法排成分数');
+	// 标签只会是那 7 种（组件按 tag 建元素）
+	const ok = new Set(['mrow', 'mi', 'mn', 'mo', 'msup', 'mfrac', 'msqrt']);
+	for (let seed = 1; seed <= RUNS; seed++) {
+		const res = parseExpr(show(gen(rng(seed * 53), 4, ['x', 'a'])), ['x', 'a']);
+		if (!res.ok) continue;
+		const walk = (n: { tag: string; kids?: unknown[] }): void => {
+			assert.ok(ok.has(n.tag), n.tag);
+			(n.kids as { tag: string }[] | undefined)?.forEach(walk);
+		};
+		walk(mathml(res.ast, { env: { x: 1.5, a: -2 } }));
+	}
+});

@@ -23,7 +23,9 @@ const envelope = <K extends string>(kind: K) => ({
 	title_en: str({ max: 60 }),
 	/** 一行图注：这张图画的是什么、依据哪句（总筹 12-17：图挂在答案下面，可能和答案各说各的） */
 	caption: str({ max: 80 }),
-	refs: arr(seq, { max: 4 })
+	refs: arr(seq, { max: 4 }),
+	/** 追问按钮（S5）：学生看完图可能接着问的短问句，点了当问题发出去 */
+	next: arr(str({ max: 30 }), { max: 2 })
 });
 
 // ---------- 各 kind 的形状 ----------
@@ -252,7 +254,7 @@ interface KindDef {
 	example: object;
 }
 
-const ENV_SIG = 'v:1, kind, title(中文≤40), title_en(≤60), caption(一行图注≤80：画的是什么、依据哪句), refs(句号 seq ≤4，必须来自上下文里的 [#seq])';
+const ENV_SIG = 'v:1, kind, title(中文≤40), title_en(≤60), caption(一行图注≤80：画的是什么、依据哪句), refs(句号 seq ≤4，必须来自上下文里的 [#seq]), next(≤2 个追问短句，每句≤30字)';
 
 export const KINDS = {
 	plot: {
@@ -262,7 +264,7 @@ export const KINDS = {
 		when: '函数关系 / 曲线形状 / 参数变化怎么影响图像 / 切线、面积、交点（数学、经济、物理、工程）',
 		sig: `x{min,max,label}, y{min,max,label}|null(自动), params[{name,label,min,max,value}]≤3(滑块，name 用于表达式), curves[{expr,label}]1–3(expr 的自变量一律写 x，横轴叫什么写在 x.label), marks[{type:tangent|area|point|vline|hline, curve(曲线序号), at(表达式，可含 params), to(area 的右端)|null, label|null}]≤4`,
 		example: {
-			v: 1, kind: 'plot', title: '边际成本与平均成本', title_en: 'MC and AC', caption: '老师给的 C(Q) = Q³ − 12Q² + 60Q，MC 在 AC 最低点穿过 AC', refs: [155],
+			v: 1, kind: 'plot', title: '边际成本与平均成本', title_en: 'MC and AC', caption: '老师给的 C(Q) = Q³ − 12Q² + 60Q，MC 在 AC 最低点穿过 AC', refs: [155], next: ['为什么 MC 一定穿过 AC 的最低点？'],
 			x: { min: 0, max: 12, label: 'Q' }, y: null, params: [],
 			curves: [{ expr: '3x^2 - 24x + 60', label: 'MC' }, { expr: 'x^2 - 12x + 60', label: 'AC' }],
 			marks: [{ type: 'point', curve: 1, at: '6', to: null, label: 'AC 最低' }]
@@ -275,7 +277,7 @@ export const KINDS = {
 		when: '一条公式里各变量怎么影响结果，要能拖动输入看结果（理化、金融、统计）',
 		sig: 'expr(结果的表达式，只用 vars 的 name), vars[{name,label,unit|null,min,max,value}]1–4, result{label,unit|null,digits}',
 		example: {
-			v: 1, kind: 'formula', title: '复利终值', title_en: 'Future value', caption: '课上例子：本金 1000、年利率 5%、10 年', refs: [88],
+			v: 1, kind: 'formula', title: '复利终值', title_en: 'Future value', caption: '课上例子：本金 1000、年利率 5%、10 年', refs: [88], next: ['利率翻倍，终值也翻倍吗？'],
 			expr: 'P(1+r)^n', vars: [{ name: 'P', label: '本金', unit: '€', min: 0, max: 10000, value: 1000 }, { name: 'r', label: '年利率', unit: null, min: 0, max: 0.2, value: 0.05 }, { name: 'n', label: '年数', unit: '年', min: 0, max: 50, value: 10 }],
 			result: { label: '终值', unit: '€', digits: 2 }
 		}
@@ -287,7 +289,7 @@ export const KINDS = {
 		when: '过程、因果链、程序步骤、分支决策（法律程序、生物过程、算法、历史因果）',
 		sig: 'direction(down|right), nodes[{id,label(≤24),detail|null}]2–12, edges[{from,to,label|null}]1–16',
 		example: {
-			v: 1, kind: 'flow', title: '货币政策传导', title_en: 'Monetary transmission', caption: '老师讲的降息到产出的链条', refs: [301, 305], direction: 'right',
+			v: 1, kind: 'flow', title: '货币政策传导', title_en: 'Monetary transmission', caption: '老师讲的降息到产出的链条', refs: [301, 305], next: ['降息为什么有时刺激不了投资？'], direction: 'right',
 			nodes: [{ id: 'r', label: '央行降息', detail: null }, { id: 'i', label: '投资增加', detail: null }, { id: 'y', label: '总需求与产出上升', detail: null }],
 			edges: [{ from: 'r', to: 'i', label: '借贷成本降' }, { from: 'i', to: 'y', label: null }]
 		}
@@ -299,7 +301,7 @@ export const KINDS = {
 		when: '两到四样东西逐项对比（概念辨析、方法比较、正反两面）',
 		sig: 'columns[被比较的东西]2–4, rows[{label(比哪一项), cells(每列一格，格数 = columns 数)}]1–8',
 		example: {
-			v: 1, kind: 'compare', title: '完全竞争 vs 垄断', title_en: 'Perfect competition vs monopoly', caption: '对照老师第 4 周讲的三点', refs: [412],
+			v: 1, kind: 'compare', title: '完全竞争 vs 垄断', title_en: 'Perfect competition vs monopoly', caption: '对照老师第 4 周讲的三点', refs: [412], next: ['寡头更像哪一边？'],
 			columns: ['完全竞争', '垄断'], rows: [{ label: '价格', cells: ['P = MC', 'P > MC'] }, { label: '长期利润', cells: ['零', '可以为正'] }]
 		}
 	},
@@ -310,7 +312,7 @@ export const KINDS = {
 		when: '逐步推导、例题解法、计算过程（每步一句；有数值的步骤给 calc 让代码核）',
 		sig: 'steps[{title(≤30), body(≤160), calc{expr(只含数字的算式), value(你算出的数), unit|null}|null}]2–8',
 		example: {
-			v: 1, kind: 'steps', title: '求垄断产量', title_en: 'Monopoly output', caption: '课上 Q = 180 − 2P 的例子', refs: [456],
+			v: 1, kind: 'steps', title: '求垄断产量', title_en: 'Monopoly output', caption: '课上 Q = 180 − 2P 的例子', refs: [456], next: ['如果 MC 变成 20 呢？'],
 			steps: [{ title: '写出 MR', body: 'P = 90 − Q/2，所以 MR = 90 − Q', calc: null }, { title: '令 MR = MC = 10', body: '90 − Q = 10', calc: { expr: '90 - 10', value: 80, unit: null } }]
 		}
 	},
@@ -321,7 +323,7 @@ export const KINDS = {
 		when: '学生想自测、或这个点有常见误解（先猜再看）；错项的 why 写清是哪种误解',
 		sig: 'question(≤120), options[{text(≤60), correct(正好一个 true), why(≤100：对的说为什么对，错的说是哪种误解)}]2–4',
 		example: {
-			v: 1, kind: 'quiz', title: '需求增加之后', title_en: 'After demand rises', caption: '检查价格和数量的方向', refs: [91],
+			v: 1, kind: 'quiz', title: '需求增加之后', title_en: 'After demand rises', caption: '检查价格和数量的方向', refs: [91], next: [],
 			question: '需求曲线右移、供给不变，均衡数量怎么变？',
 			options: [{ text: '上升', correct: true, why: '沿着供给曲线往上走，价格和数量都升' }, { text: '下降', correct: false, why: '把价格上升误当成需求量减少（沿曲线移动和曲线移动混了）' }]
 		}
@@ -376,7 +378,8 @@ const RULES = `你给大学课堂问答配一张图。只能从下面列出的�
 4. 不要自己算点坐标、交点、导数、面积：给表达式，程序会算。steps 里的数值写成 calc，程序会核。
 5. 表达式只用 + - * / ^ ( )、数字、变量名、pi、e 和这些函数：${FUNCTIONS.join(' ')}。乘号可省（2x、3(x+1)），其他都要写全。
 6. 文字用中文，术语第一次出现可在括号里给英文。图注一句话说清这张图画的是什么。
-7. 每个字段都要写；没有的写 null 或空数组。`;
+7. next：学生看完这张图最可能接着问的 0–2 句，短、具体、能用这节课的内容回答；想不出好的就给空数组。
+8. 每个字段都要写；没有的写 null 或空数组。`;
 
 /** 系统提示：固定规则在前（前缀缓存），后面只带选中的 kind */
 export function promptFor(kinds: readonly Kind[]): string {

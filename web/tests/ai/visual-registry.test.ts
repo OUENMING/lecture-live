@@ -145,3 +145,13 @@ test('图廊示例每一份都过校验、每个 kind 至少 2 份', async () =>
 	}
 	for (const k of KIND_NAMES) assert.ok((n[k] ?? 0) >= 2, `${k} 只有 ${n[k] ?? 0} 份`);
 });
+
+test('next（追问）：≤2 句、每句 ≤30 字；示例都带这个字段', () => {
+	const q = ex('quiz') as { next: string[] };
+	q.next = ['一', '二', '三'];
+	assert.ok(issuesOf(q).some((s) => s.includes('最多 2')));
+	const q2 = ex('quiz') as { next: string[] };
+	q2.next = ['问'.repeat(31)];
+	assert.ok(issuesOf(q2).some((s) => s.includes('超过 30')));
+	assert.ok(promptFor(['plot']).includes('next'));
+});

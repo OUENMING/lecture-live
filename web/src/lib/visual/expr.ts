@@ -44,9 +44,12 @@ type Node =
 	| { t: 'op'; op: '+' | '-' | '*' | '/' | '^'; a: Node; b: Node }
 	| { t: 'call'; f: string; args: Node[] };
 
+/** 解析好的表达式（不透明；只给 mathml 用） */
+export type Expr = { readonly __expr: unique symbol };
+
 type Tok = { k: 'num'; v: number } | { k: 'id'; v: string } | { k: 'sym'; v: string };
 
-export type ParseResult = { ok: true; fn: (env: Record<string, number>) => number; used: string[]; pretty: Seg[] } | { ok: false; error: string };
+export type ParseResult = { ok: true; fn: (env: Record<string, number>) => number; used: string[]; pretty: Seg[]; ast: Expr } | { ok: false; error: string };
 
 class ExprError extends Error {}
 const fail = (msg: string): never => {
@@ -249,7 +252,7 @@ export function parseExpr(src: unknown, vars: readonly string[]): ParseResult {
 			const y = raw(env);
 			return Number.isFinite(y) ? y : NaN;
 		};
-		return { ok: true, fn, used: [...usedVars(root, new Set())], pretty: merge(show(root, false)) };
+		return { ok: true, fn, used: [...usedVars(root, new Set())], pretty: merge(show(root, false)), ast: root as unknown as Expr };
 	} catch (e) {
 		if (e instanceof ExprError) return { ok: false, error: e.message };
 		// 深递归爆栈等：同样只报不抛
@@ -322,4 +325,93 @@ function merge(segs: Seg[]): Seg[] {
 /** 纯文本版（无障碍 / 测试用）：上标写成 ^(…) */
 export function segText(segs: Seg[]): string {
 	return segs.map((g) => (g.sup ? (/^[\w.π]+$/.test(g.s) ? `^${g.s}` : `^(${g.s})`) : g.s)).join('');
+}
+
+// ---------- MathML：浏览器原生排版（不引 KaTeX）。只由 AST 生成，名字都过了白名单，没有注入面 ----------
+
+export interface MathOpts {
+	/** 给了就把变量换成当前值（代入那一行） */
+	env?: Record<string, number>;
+	/** 变量 → 显示名（x → Q） */
+	rename?: Record<string, string>;
+	/** 变量 → 数据色序号 1–4（S4：滑块、曲线、公式里同一个变量同一个标记） */
+	color?: Record<string, number>;
+	/** 代入时数字的有效位数 */
+	digits?: number;
+}
+
+/** MathML 节点树（不拼 HTML 字符串：组件按树逐个建元素，没有 {@html}） */
+export interface MNode {
+	tag: 'mrow' | 'mi' | 'mn' | 'mo' | 'msup' | 'mfrac' | 'msqrt';
+	cls?: string;
+	text?: string;
+	kids?: MNode[];
+}
+const FN_NAME: Record<string, string> = { ln: 'ln', log: 'log' };
+
+/** 表达式 → MathML 节点（外层 <math> 由组件给） */
+export function mathml(ast: Expr, o: MathOpts = {}): MNode {
+	const root = ast as unknown as Node;
+	const digits = o.digits ?? 4;
+	const mo = (x: string): MNode => ({ tag: 'mo', text: x });
+	const row = (...kids: MNode[]): MNode => ({ tag: 'mrow', kids });
+	const paren = (inner: MNode) => row(mo('('), inner, mo(')'));
+	const cls = (name: string) => (o.color?.[name] ? `c${o.color[name]}` : undefined);
+	// 渲染时的优先级：分数排成 mfrac，算原子
+	const prec = (n: Node, inSup: boolean): number => (n.t === 'op' && n.op === '/' && !inSup ? 5 : n.t === 'n' && o.env === undefined ? 5 : n.t === 'n' && n.v < 0 ? 3 : PREC(n));
+	const isNum = (n: Node) => n.t === 'n' && n.c === undefined;
+	const sub = (n: Node) => o.env !== undefined && n.t === 'v' && n.name in o.env;
+	const go = (n: Node, inSup: boolean): MNode => {
+		const wrap = (c: Node, need: boolean) => (need ? paren(go(c, inSup)) : go(c, inSup));
+		switch (n.t) {
+			case 'n':
+				return n.c ? { tag: 'mi', text: n.c === 'e' ? 'e' : 'π' } : { tag: 'mn', text: num(n.v) };
+			case 'v': {
+				if (sub(n)) {
+					const v = o.env![n.name];
+					const t: MNode = { tag: 'mn', cls: cls(n.name), text: Number.isFinite(v) ? String(+v.toPrecision(digits)).replace('-', '−') : '?' };
+					return v < 0 ? paren(t) : t;
+				}
+				return { tag: 'mi', cls: cls(n.name), text: o.rename?.[n.name] ?? n.name };
+			}
+			case 'neg':
+				return row(mo('−'), wrap(n.a, prec(n.a, inSup) < 3));
+			case 'call': {
+				if (n.f === 'sqrt') return { tag: 'msqrt', kids: [go(n.args[0], inSup)] };
+				if (n.f === 'abs') return row(mo('|'), go(n.args[0], inSup), mo('|'));
+				if (n.f === 'exp' && !inSup) return { tag: 'msup', kids: [{ tag: 'mi', text: 'e' }, row(go(n.args[0], true))] };
+				const args = n.args.flatMap((a, i) => (i ? [mo(','), go(a, inSup)] : [go(a, inSup)]));
+				return row({ tag: 'mi', text: FN_NAME[n.f] ?? n.f }, mo('\u2061'), paren(row(...args)));
+			}
+			case 'op': {
+				if (n.op === '^') {
+					const bp = prec(n.a, inSup);
+					return { tag: 'msup', kids: [wrap(n.a, bp <= 4 && n.a.t !== 'call'), row(go(n.b, true))] };
+				}
+				if (n.op === '/' && !inSup) return { tag: 'mfrac', kids: [row(go(n.a, inSup)), row(go(n.b, inSup))] };
+				const p = PREC(n);
+				const left = wrap(n.a, prec(n.a, inSup) < p);
+				const rp = prec(n.b, inSup);
+				const right = wrap(n.b, rp < p || (rp === p && (n.op === '-' || n.op === '/')));
+				if (n.op === '*') {
+					// 代入后两边有数：必须写 ×；否则沿用显示版的省乘号规则
+					const subbed = o.env !== undefined && (isNum(n.b) || sub(n.b) || isNum(n.a) || sub(n.a));
+					const rightParen = rp < p || (n.b.t === 'op' && n.b.op === '^' && prec(n.b.a, inSup) <= 4);
+					if (!subbed && !isNum(n.b) && (isAtomLike(n.b) || rightParen)) return row(left, mo('\u2062'), right);
+					return row(left, mo('×'), right);
+				}
+				return row(left, mo(n.op === '+' ? '+' : n.op === '-' ? '−' : '/'), right);
+			}
+		}
+	};
+	return go(root, false);
+}
+
+/** 节点树 → 纯文本（测试、无障碍兜底） */
+export function mathText(n: MNode): string {
+	if (n.tag === 'msup') return `${mathText(n.kids![0])}^(${mathText(n.kids![1])})`;
+	if (n.tag === 'mfrac') return `(${mathText(n.kids![0])})/(${mathText(n.kids![1])})`;
+	if (n.tag === 'msqrt') return `√(${mathText(n.kids![0])})`;
+	if (n.text !== undefined) return n.text === '\u2061' || n.text === '\u2062' ? '' : n.text;
+	return (n.kids ?? []).map(mathText).join('');
 }

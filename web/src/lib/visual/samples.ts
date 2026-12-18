@@ -6,7 +6,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '经济',
 		spec: {
-			v: 1, kind: 'plot', title: '供给与需求', title_en: 'Supply and demand', caption: '拖动需求截距，看均衡价格怎么变', refs: [212],
+			v: 1, kind: 'plot', title: '供给与需求', title_en: 'Supply and demand', caption: '拖动需求截距，看均衡价格怎么变', refs: [212], next: ['供给曲线移动会怎样？', '什么情况下价格不变？'],
 			x: { min: 0, max: 100, label: '数量 Q' }, y: { min: 0, max: 120, label: '价格 P' },
 			params: [{ name: 'a', label: '需求截距', min: 60, max: 120, value: 100 }],
 			curves: [{ expr: 'a - x', label: '需求 D' }, { expr: '20 + 0.6x', label: '供给 S' }],
@@ -16,7 +16,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '数学',
 		spec: {
-			v: 1, kind: 'plot', title: '切线与导数', title_en: 'Tangent line', caption: '切点跟着滑块走，斜率就是 f′(a)', refs: [38],
+			v: 1, kind: 'plot', title: '切线与导数', title_en: 'Tangent line', caption: '切点跟着滑块走，斜率就是 f′(a)', refs: [38], next: ['斜率为 0 的点意味着什么？'],
 			x: { min: -3, max: 3, label: 'x' }, y: null,
 			params: [{ name: 'a', label: '切点', min: -2.5, max: 2.5, value: 1 }],
 			curves: [{ expr: 'x^3 - 3x', label: 'f(x)' }],
@@ -26,7 +26,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '统计',
 		spec: {
-			v: 1, kind: 'plot', title: '正态分布下的面积', title_en: 'Area under the normal curve', caption: '−1 到 1 之间约 68%', refs: [501],
+			v: 1, kind: 'plot', title: '正态分布下的面积', title_en: 'Area under the normal curve', caption: '−1 到 1 之间约 68%', refs: [501], next: ['±2 个标准差内是多少？'],
 			x: { min: -4, max: 4, label: 'z' }, y: null, params: [],
 			curves: [{ expr: 'exp(-x^2/2)/sqrt(2pi)', label: 'φ(z)' }],
 			marks: [{ type: 'area', curve: 0, at: '-1', to: '1', label: null }]
@@ -35,7 +35,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '金融',
 		spec: {
-			v: 1, kind: 'formula', title: '复利终值', title_en: 'Future value', caption: '本金、利率、年数怎么影响终值', refs: [88],
+			v: 1, kind: 'formula', title: '复利终值', title_en: 'Future value', caption: '本金、利率、年数怎么影响终值', refs: [88], next: ['72 法则怎么来的？'],
 			expr: 'P(1+r)^n',
 			vars: [
 				{ name: 'P', label: '本金', unit: '€', min: 0, max: 10000, value: 1000 },
@@ -48,7 +48,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '物理',
 		spec: {
-			v: 1, kind: 'formula', title: '平抛射程', title_en: 'Projectile range', caption: '忽略空气阻力，R = v² sin2θ / g', refs: [140],
+			v: 1, kind: 'formula', title: '平抛射程', title_en: 'Projectile range', caption: '忽略空气阻力，R = v² sin2θ / g', refs: [140], next: ['为什么 45° 射得最远？'],
 			expr: 'v^2 sin(2t pi/180)/9.81',
 			vars: [
 				{ name: 'v', label: '初速度', unit: 'm/s', min: 0, max: 50, value: 20 },
@@ -60,7 +60,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '法律',
 		spec: {
-			v: 1, kind: 'flow', title: '爱尔兰立法流程', title_en: 'How a bill becomes law', caption: '两院通过后总统签署', refs: [77, 81], direction: 'right',
+			v: 1, kind: 'flow', title: '爱尔兰立法流程', title_en: 'How a bill becomes law', caption: '两院通过后总统签署', refs: [77, 81], next: ['参议院能否决法案吗？'], direction: 'right',
 			nodes: [
 				{ id: 'b', label: '提出法案', detail: '多数由政府部长在众议院提出' },
 				{ id: 'd', label: '众议院五读', detail: null },
@@ -80,7 +80,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '生物',
 		spec: {
-			v: 1, kind: 'flow', title: '血糖的负反馈', title_en: 'Blood glucose feedback', caption: '胰岛素把血糖拉回正常', refs: [320], direction: 'down',
+			v: 1, kind: 'flow', title: '血糖的负反馈', title_en: 'Blood glucose feedback', caption: '胰岛素把血糖拉回正常', refs: [320], next: ['血糖太低时靠什么调回？'], direction: 'down',
 			nodes: [
 				{ id: 'up', label: '血糖升高', detail: null },
 				{ id: 'b', label: 'β 细胞', detail: '胰岛里分泌胰岛素的细胞' },
@@ -100,7 +100,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '计算机',
 		spec: {
-			v: 1, kind: 'compare', title: '栈与队列', title_en: 'Stack vs queue', caption: '取出顺序决定用途', refs: [12],
+			v: 1, kind: 'compare', title: '栈与队列', title_en: 'Stack vs queue', caption: '取出顺序决定用途', refs: [12], next: ['浏览器后退用的是哪个？'],
 			columns: ['栈 Stack', '队列 Queue'],
 			rows: [
 				{ label: '取出顺序', cells: ['后进先出 LIFO', '先进先出 FIFO'] },
@@ -112,7 +112,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '历史',
 		spec: {
-			v: 1, kind: 'compare', title: '两次工业革命', title_en: 'First vs second industrial revolution', caption: '动力、产业、地区三方面', refs: [604, 610],
+			v: 1, kind: 'compare', title: '两次工业革命', title_en: 'First vs second industrial revolution', caption: '动力、产业、地区三方面', refs: [604, 610], next: [],
 			columns: ['第一次', '第二次'],
 			rows: [
 				{ label: '时间', cells: ['约 1760–1840', '约 1870–1914'] },
@@ -125,7 +125,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '经济',
 		spec: {
-			v: 1, kind: 'steps', title: '求垄断利润最大化产量', title_en: 'Monopoly output', caption: '需求 P = 100 − 2Q，MC = 20', refs: [455, 456],
+			v: 1, kind: 'steps', title: '求垄断利润最大化产量', title_en: 'Monopoly output', caption: '需求 P = 100 − 2Q，MC = 20', refs: [455, 456], next: ['垄断比竞争少产多少？'],
 			steps: [
 				{ title: '写出总收益', body: 'TR = P·Q = 100Q − 2Q²', calc: null },
 				{ title: '求边际收益', body: 'MR = dTR/dQ = 100 − 4Q', calc: null },
@@ -137,7 +137,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '统计',
 		spec: {
-			v: 1, kind: 'steps', title: '算样本标准差', title_en: 'Sample standard deviation', caption: '数据 2, 4, 4, 5', refs: [530],
+			v: 1, kind: 'steps', title: '算样本标准差', title_en: 'Sample standard deviation', caption: '数据 2, 4, 4, 5', refs: [530], next: ['为什么除 n − 1 不除 n？'],
 			steps: [
 				{ title: '求均值', body: '(2 + 4 + 4 + 5) / 4', calc: { expr: '(2+4+4+5)/4', value: 3.75, unit: null } },
 				{ title: '离差平方和', body: '各数减均值再平方，加起来', calc: { expr: '(2-3.75)^2+(4-3.75)^2*2+(5-3.75)^2', value: 4.75, unit: null } },
@@ -148,7 +148,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '经济',
 		spec: {
-			v: 1, kind: 'quiz', title: '需求增加之后', title_en: 'After demand rises', caption: '先猜再看', refs: [91],
+			v: 1, kind: 'quiz', title: '需求增加之后', title_en: 'After demand rises', caption: '先猜再看', refs: [91], next: [],
 			question: '需求曲线右移、供给不变，均衡数量怎么变？',
 			options: [
 				{ text: '上升', correct: true, why: '沿着供给曲线往右上走，价格和数量都升' },
@@ -160,7 +160,7 @@ export const SAMPLES: { subject: string; spec: object }[] = [
 	{
 		subject: '物理',
 		spec: {
-			v: 1, kind: 'quiz', title: '自由落体', title_en: 'Free fall', caption: '忽略空气阻力', refs: [150],
+			v: 1, kind: 'quiz', title: '自由落体', title_en: 'Free fall', caption: '忽略空气阻力', refs: [150], next: ['有空气时为什么不同？'],
 			question: '真空中同一高度同时放下铁球和羽毛，哪个先落地？',
 			options: [
 				{ text: '铁球', correct: false, why: '亚里士多德式直觉：重的落得快。没有空气阻力时加速度都是 g' },

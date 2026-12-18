@@ -6,6 +6,11 @@
 	import { KIND_NAMES } from '#lib/visual/registry.ts';
 
 	let light = $state(page.url.searchParams.get('theme') === 'light');
+	// S9 数据色（待 Owen 定）：默认单色；?chart=color 或按钮切换
+	let color = $state(page.url.searchParams.get('chart') === 'color');
+	// 示例没有真课：句号按 1 句 ≈ 1 秒造个时间，只为显示时间小标
+	const timeOf = (seq: number) => seq * 1.03;
+	let asked = $state('');
 	let kind = $state<string>('all');
 	const shown = $derived(kind === 'all' ? SAMPLES : SAMPLES.filter((s) => (s.spec as { kind: string }).kind === kind));
 	const legacy = { v: 0, kind: 'sankey', title: '能量流向', caption: '旧版本存档里的图，现在认不得，退成文字' };
@@ -16,17 +21,20 @@
 	<meta name="robots" content="noindex" />
 </svelte:head>
 
-<div class="lab" data-cap={light ? 'light' : undefined}>
+<div class="lab" data-cap={light ? 'light' : undefined} data-chart={color ? 'color' : undefined}>
 	<header>
 		<h1>问答出图 · 图廊</h1>
-		<p>手写示例，不调模型。数都由程序算：模型只给表达式。</p>
+		<p>手写示例，不调模型。数都由程序算：模型只给表达式。{#if asked}<span class="asked">　会发出：“{asked}”</span>{/if}</p>
 		<div class="bar" role="toolbar" aria-label="筛选与主题">
 			<div class="kinds">
 				{#each ['all', ...KIND_NAMES] as k (k)}
 					<button type="button" aria-pressed={kind === k} onclick={() => (kind = k)}>{k === 'all' ? '全部' : k}</button>
 				{/each}
 			</div>
-			<button type="button" aria-pressed={light} onclick={() => (light = !light)}>{light ? '亮色' : '深色'}</button>
+			<div class="kinds">
+				<button type="button" aria-pressed={color} onclick={() => (color = !color)}>{color ? '数据色' : '单色'}</button>
+				<button type="button" aria-pressed={light} onclick={() => (light = !light)}>{light ? '亮色' : '深色'}</button>
+			</div>
 		</div>
 	</header>
 
@@ -34,7 +42,7 @@
 		{#each shown as s, i (i)}
 			<section>
 				<p class="tag">{s.subject} · {(s.spec as { kind: string }).kind}</p>
-				<Visual spec={s.spec} />
+				<Visual spec={s.spec} {timeOf} onref={() => {}} onask={(q) => (asked = q)} />
 			</section>
 		{/each}
 		{#if kind === 'all'}
@@ -112,6 +120,9 @@
 		display: grid;
 		gap: 8px;
 		min-width: 0;
+	}
+	.asked {
+		color: var(--on-glass);
 	}
 	.tag {
 		margin: 0;

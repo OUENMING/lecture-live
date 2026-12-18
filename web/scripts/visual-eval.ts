@@ -77,7 +77,7 @@ function rocAuc(pos: number[], neg: number[]) {
 	return w / (pos.length * neg.length);
 }
 
-function table(title: string, rows: { it: Item; chosen: string; pass: boolean }[]) {
+function table(title: string, rows: { it: Item; chosen: string; pass: boolean }[], spec = true) {
 	const fitItems = rows.filter((r) => r.it.label.fit);
 	const noItems = rows.filter((r) => !r.it.label.fit);
 	const prem = noItems.filter((r) => r.it.label.premise);
@@ -94,8 +94,10 @@ function table(title: string, rows: { it: Item; chosen: string; pass: boolean }[
 	console.log(`| 漏出率（该出没出） | ${pct(miss.length, fitItems.length)} |`);
 	console.log(`| 误出率（不该出却出） | ${pct(wrong.length, noItems.length)} |`);
 	console.log(`| 其中前提错的题出了图 | ${pct(prem.filter((r) => r.chosen !== NONE).length, prem.length)} |`);
-	console.log(`| spec 通过率（出了图的里面） | ${pct(drawn.filter((r) => r.pass).length, drawn.length)} |`);
-	console.log(`| 端到端可用（选对且 spec 过） | ${pct(usable.length, fitItems.length)} |`);
+	if (spec) {
+		console.log(`| spec 通过率（出了图的里面） | ${pct(drawn.filter((r) => r.pass).length, drawn.length)} |`);
+		console.log(`| 端到端可用（选对且 spec 过） | ${pct(usable.length, fitItems.length)} |`);
+	}
 	const errs = rows.filter((r) => r.chosen === 'error' || r.chosen === 'decode');
 	if (errs.length) console.log(`| 调用失败 / 解码失败 | ${errs.length} |`);
 }
@@ -154,7 +156,7 @@ function score(goldenPath: string, runPaths: string[], tau: number) {
 			const chosen = r.status !== 200 || fitP === null ? 'error' : fitP >= tau ? kinds[0][0] : NONE;
 			return { it, r, chosen, pass: true, fitP, top: kinds[0][0] as Kind };
 		});
-		table(`① Jev 每 kind 一问取最高（FIT ≥ ${tau} 才出）`, rows);
+		table(`① Jev 每 kind 一问取最高（FIT ≥ ${tau} 才出）`, rows, false);
 		const pos = rows.filter((x) => x.it.label.fit && x.fitP !== null).map((x) => x.fitP!);
 		const neg = rows.filter((x) => !x.it.label.fit && x.fitP !== null).map((x) => x.fitP!);
 		console.log(`| FIT 概率 AUC（该出 vs 不该出） | ${rocAuc(pos, neg).toFixed(3)} |`);

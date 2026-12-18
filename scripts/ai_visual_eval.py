@@ -252,8 +252,8 @@ def cmd_run(args) -> int:
         with out.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         print(f"[{i}/{len(todo)}] {it['id']} {rec['status']} {rec.get('up', '')} {rec.get('provider', '')} {rec['ms']} ms")
-        if "deepseek" in (rec.get("up") or "").lower():
-            print("上游出现 DeepSeek 官方，按规矩停跑")
+        if "deepseek" in (rec.get("up") or "").lower() or "deepseek" in (rec.get("provider") or "").lower():
+            print("上游 / 接单供应商出现 DeepSeek 官方，按规矩停跑")
             return 3
     print(f"完成；本机累计花费约 ${spent(args.data):.4f}")
     return 0

@@ -3,9 +3,9 @@
 	// - 引擎懒加载（./engine.ts）：首屏先占住位置、不等它；到了淡入
 	// - 点一下有互动（Owen 12-17：首页点团子是逗它，不是换色）：按下先缩一点表示收到，松开换脸 + 蹦 / 转，
 	//   单戳轮着来、连戳越来越兴奋、戳狠了转晕（规则是纯函数 mascot.ts pokeReaction）
-	// - 眼睛跟鼠标（followTarget）、悬停眼睛放大（emphasis）、发呆偶尔自己蹦一下（antics）
+	// - 悬停时眼睛跟鼠标（followTarget）、眼睛放大（emphasis）；发呆偶尔自己蹦一下（antics）
 	// - 省电：引擎每帧重画 SVG，一直动着实测 Edge 整机多吃三四成单核 CPU（12-17，120 Hz 屏）；所以没人理它时歇着（停在当前帧），
-	//   鼠标在它附近动 / 悬停 / 聚焦 / 刚戳过 / 刚进页面时醒着，另外每 20–40 秒自己醒 3 秒（眨眼、喘气、偶尔蹦），看着还是活的
+	//   悬停 / 聚焦 / 刚戳过 / 刚进页面时醒着，另外每 20–40 秒自己醒 3 秒（眨眼、喘气、偶尔蹦），看着还是活的
 	// - 页面隐藏 / 滚出视口引擎自己停（autoPause）；系统「减少动态效果」时只画一帧，换表情也只重画一帧
 	// - 同屏只放一只会动的（调用方负责）
 	import { untrack } from 'svelte';
@@ -24,7 +24,7 @@
 	}
 	let { face, label, size = '56px', ...rest }: Props = $props();
 
-	const WAKE_MS = { enter: 6000, move: 2500, poke: 2000, nap: 3000 } as const;
+	const WAKE_MS = { enter: 6000, leave: 1200, poke: 2000, nap: 3000 } as const;
 
 	let host = $state<HTMLElement>();
 	let ch = $state<CharacterController | null>(null);
@@ -93,31 +93,26 @@
 		return () => clearTimeout(t);
 	});
 
-	// 眼睛跟鼠标：鼠标在团子附近（中心 NEAR 倍身高以内）动才醒、才跟；在右栏 / 顶栏动不理它（醒着一直重画最费电），
-	// 一帧最多处理一次
-	const NEAR = 3.5;
-	$effect(() => {
-		const c = ch;
-		const el = host;
-		if (!c || !el || still) return;
-		let raf = 0;
-		let at = { x: 0, y: 0 };
-		const move = (e: PointerEvent) => {
-			at = { x: e.clientX, y: e.clientY };
-			raf ||= requestAnimationFrame(() => {
-				raf = 0;
-				const r = el.getBoundingClientRect();
-				if (Math.hypot(at.x - (r.left + r.width / 2), at.y - (r.top + r.height / 2)) > NEAR * r.height) return;
-				wake(WAKE_MS.move);
-				c.update({ followTarget: at });
-			});
-		};
-		addEventListener('pointermove', move, { passive: true });
-		return () => {
-			removeEventListener('pointermove', move);
-			cancelAnimationFrame(raf);
-		};
-	});
+	// 眼睛跟鼠标：只在悬停团子时跟（Owen 12-18：鼠标在附近动就醒，实测 Edge 多吃约 31 点单核 CPU，不值）。
+	// 移出去眼睛回正、再醒 1.2 秒让视线落回来，之后照常歇；一帧最多处理一次
+	let raf = 0;
+	let at = { x: 0, y: 0 };
+	function onmove(e: PointerEvent) {
+		if (still || !ch) return;
+		at = { x: e.clientX, y: e.clientY };
+		raf ||= requestAnimationFrame(() => {
+			raf = 0;
+			if (hover) ch?.update({ followTarget: at });
+		});
+	}
+	function onleave() {
+		hover = false;
+		cancelAnimationFrame(raf);
+		raf = 0;
+		if (!ch || still) return;
+		ch.update({ followTarget: null });
+		wake(WAKE_MS.leave);
+	}
 
 	let total = 0;
 	let streak = 0;
@@ -142,6 +137,7 @@
 	$effect(() => () => {
 		clearTimeout(pokeTimer);
 		clearTimeout(wakeTimer);
+		cancelAnimationFrame(raf);
 	});
 </script>
 
@@ -154,7 +150,8 @@
 	title={label}
 	onclick={onpoke}
 	onpointerenter={() => (hover = true)}
-	onpointerleave={() => (hover = false)}
+	onpointermove={onmove}
+	onpointerleave={onleave}
 	onfocus={() => (focused = true)}
 	onblur={() => (focused = false)}
 >

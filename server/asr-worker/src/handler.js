@@ -221,6 +221,8 @@ const DS_RESCUE_STATUS = new Set([401, 402, 403, 429]);
 const cmdState = { down: 0, bad: 0 };
 const ocState = { down: 0, bad: 0 };
 const orChatState = { down: 0, bad: 0 };   // cc 的兜底 OpenRouter（非流式长调用；实时翻译那条另记 fastLlmDownUntil）
+//: 测试码能点名的上游（`X-ClassLive-Route`）= 路由表的三家 + openrouter（12-18，只给测试码，见 chat()）
+const FORCE_UPSTREAMS = new Set([...UPSTREAMS, "openrouter"]);
 export function _resetCmdChat() { cmdState.down = 0; cmdState.bad = 0; orChatState.down = 0; orChatState.bad = 0; }
 export function _resetOpenCode() { ocState.down = 0; ocState.bad = 0; }
 
@@ -520,6 +522,8 @@ export function orChatBody(env, body, callClass = "", probe = {}) {
   out.provider = {
     order: String(env.FAST_LLM_ORDER || FAST_LLM_ORDER_DEFAULT).split(",").map((x) => x.trim()).filter(Boolean),
     allow_fallbacks: true,
+    // 测试码 body 里带 provider.require_parameters: true（见 chat()）才合并：只让支持请求里全部参数（如 json_schema）的供应商接单
+    ...(probe.requireParams ? { require_parameters: true } : {}),
   };
   return out;
 }
@@ -640,8 +644,8 @@ const cmdChatAttempt = (env, body, callClass = "", probe = {}) =>
   attemptLongChat({ body, prefix: "cmd", state: (probe.forced || probe.effort || probe.headerMs || probe.stream) ? { down: 0, bad: 0 } : cmdState,
     send: () => fetchCmdChat(env, body, callClass, probe) });
 
-const orChatAttempt = (env, body, callClass = "", probe = {}) =>
-  attemptLongChat({ body, prefix: "openrouter", state: orChatState, send: () => fetchOrChat(env, body, callClass, probe) });
+const orChatAttempt = (env, body, callClass = "", probe = {}, state = orChatState) =>
+  attemptLongChat({ body, prefix: "openrouter", state, send: () => fetchOrChat(env, body, callClass, probe) });
 //: 课后问答（ai-ask.js）的上游**传输**：两家各打一次的原语；先后顺序 / 截断重试 / 预算切分在 ai-ask.askUpstream（同一份
 //    代码也给本机 scripts/ask-local.mjs 用）。**只有 cc 和 OpenRouter，没有 DeepSeek 直连**（Owen 12-16 定）。
 //    自己一份冷却状态：问答失败不连累笔记 / 实时总结的 cc（cmdState）；但 cmdState 冷却中也不打 cc（尊重全局判断）。
@@ -1067,9 +1071,14 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
   //    A/B 三家时不用动全局表，正在上课的别人不受影响。三道闸（流式 / key / 冷却）照样过。
   const override = String(request.headers.get("x-classlive-route") || "").trim().toLowerCase();
   // 测试码点名上游 = A/B 要的就是**那一家**：不换备用通道（主通道不可用就照旧退 DeepSeek）。
-  const forced = !!(override && UPSTREAMS.includes(override) && routeOverrideAllowed(env, ev.name));
+  // ⭐ 2026-12-18（问答出图 V0，总筹定）：测试码也能点名 openrouter —— 非流式直接打 orChatAttempt（cc 的同款兜底），
+  //    失败不退 DeepSeek（下面 forced 那段回 4xx/5xx/503）；用一份用完即扔的冷却状态，测试失败不让真用户的 cc 兜底进冷却。
+  //    流式点名 openrouter 与点名 cc 一样不算数（target = deepseek，后面走原来的快速通道判据）。
+  const forced = !!(override && FORCE_UPSTREAMS.has(override) && routeOverrideAllowed(env, ev.name));
   const probe = testProbe(env, ev.name, (k) => request.headers.get(k));
   if (forced) probe.forced = true;   // 只点名上游的测试请求也算 A/B：失败不进共享冷却（见 cmdChatAttempt）
+  // 测试码 body 带 provider.require_parameters: true → 合并进 orChatBody 拼的 provider（顺序 / allow_fallbacks 照旧）
+  if (routeOverrideAllowed(env, ev.name) && body.provider?.require_parameters === true) probe.requireParams = true;
   // ⭐ 2026-12-16 测试码专用：流式请求点名 cc → 原样发给 CC（stream:true）、原样流回，不对冲、不退、不记用量。
   //    生产里流式永远不走 cc（`chatUpstream` 第一道闸），这条只为量 CC 流式首字；真用户带这个头也不认。
   if (probe.stream && forced && override === "cc" && body.stream && ccReady(env)) {
@@ -1083,9 +1092,9 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
     return new Response(r.body, { status: r.status, headers: {
       "content-type": r.headers.get("content-type") || "text/event-stream", "x-classlive-up": ev.up } });
   }
-  const target = forced
-    ? chatUpstream(env, { "*": override }, body, callClass, rawMaxTok, { backup: false })
-    : await pickChatUpstream(env, body, callClass, rawMaxTok);
+  const target = !forced ? await pickChatUpstream(env, body, callClass, rawMaxTok)
+    : override === "openrouter" ? (!body.stream && env.OPENROUTER_KEY ? "openrouter" : "deepseek")
+    : chatUpstream(env, { "*": override }, body, callClass, rawMaxTok, { backup: false });
   let up = null, fast = "", cmd = "", oc = "";
   let noDirect = false;   // cc 那类已经退过 OpenRouter：再失败也不退 DeepSeek 直连，错误原样回（客户端自己重试）
   const chain = [];   // cc / opencode 按实际尝试顺序记 tag（主通道 → 备用），进 ev.up
@@ -1105,7 +1114,8 @@ async function chat(request, env, ctx, code, ev, ok = Promise.resolve(true), web
     return a.r;
   };
   const tryOr = async () => {
-    const a = await orChatAttempt(env, body, callClass, probe);
+    const a = await orChatAttempt(env, body, callClass, probe,
+      forced && override === "openrouter" ? { down: 0, bad: 0 } : orChatState);
     chain.push(a.tag);
     if (a.provider) ev.or_prov = a.provider;
     noDirect = true;

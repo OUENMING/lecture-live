@@ -156,8 +156,25 @@ node --import tsx web/scripts/visual-eval.ts review <golden> <run.jsonl> <out.md
 
 ### 3.4 已知偏差（跑之前就知道的）
 
-- **`require_parameters` 发不出去**：Worker 的 `orChatBody` 会把整个 `provider` 换成自己的顺序（inference-net → crusoe → together，`allow_fallbacks: true`），客户端带的 `require_parameters` 被丢掉。12-18 查过，这三家都标了 `structured_outputs`；但 OpenRouter 改派时，有可能派到 31 家里没标这一项的 2 家。所以每条回包都记下实际接单的供应商；遇到不支持的，由 spec 校验兜住。要补齐这一项，得改 Worker，不在本线范围。
+- **`require_parameters` 发不出去**（12-18 已在 Worker 补齐、待部署，见 §4.2）：Worker 的 `orChatBody` 会把整个 `provider` 换成自己的顺序（inference-net → crusoe → together，`allow_fallbacks: true`），客户端带的 `require_parameters` 被丢掉。12-18 查过，这三家都标了 `structured_outputs`；但 OpenRouter 改派时，有可能派到 31 家里没标这一项的 2 家。所以每条回包都记下实际接单的供应商；遇到不支持的，由 spec 校验兜住。要补齐这一项，得改 Worker，不在本线范围。
 - **没有首字延迟**：forced openrouter 这条路走非流式，表里的首字延迟就是总耗时。
 - 题目是我自己出、自己标的，同 12-15 那轮的教训：要另找一批题复核。
 
-## 4. V0 结果（待跑）
+## 4. V0 结果
+
+### 4.1 ① Jev（12-18 跑完：80/80 成功，约 $0.016，中位 186 ms / p90 218 ms）
+
+每题调 1 次 `/v1/jev`，问 7 个问题：要不要出图，加上 6 种图各问一句「这种图最合适吗」。
+
+| 阈值（FIT ≥ τ 才出图） | 选对率 | 选中最合适 | 漏出 | 误出 | 前提错的题出了图 |
+|---|---|---|---|---|---|
+| 0.5 | 33/55（60%） | 28/55（51%） | 16/55（29%） | 5/25（20%） | 3/9 |
+| 0.3 | 46/55（84%） | 40/55（73%） | 1/55（2%） | 14/25（56%） | 8/9 |
+
+- FIT 概率的 AUC 为 **0.849**（该出图 vs 不该出图）。在本集上挑出的最佳阈值是 0.25，出 / 不出判对 66/80；这是在同一批题上挑的，偏乐观。
+- 不管 FIT、只看 6 种图里得分最高的那种：47/55（85%）落在可接受集合里。
+- **结论：Jev 选 kind 还算可以，但判不出前提错，不能单独拿来决定出不出图。** 阈值放松到漏出很少时，9 条前提错有 8 条出了图；阈值收紧，又漏掉近三成该出图的题。Jev 只能当辅助信号，出不出图要由 Flash 自己判（规则 2）。
+
+### 4.2 Flash 与 C 档：等 Worker 补齐「测试码点名 openrouter」后再跑
+
+12-18 冒烟时发现 `/v1/chat/completions` 的点名只认 deepseek / cc / opencode，`X-ClassLive-Route: openrouter` 被忽略，那 1 次落到了 DeepSeek 官方。停跑闸当场触发，后面没再发。用的是 test key，6392 入 / 1525 出。总筹定方案 B：在 Worker 里给测试码加上点名 openrouter，并把 `require_parameters` 合并进去（真用户路径逐字不变）；部署后照 §3 原方案跑。不改走 CC，因为 CC 不保证支持 json_schema，量出来的不是 V2 要走的路。

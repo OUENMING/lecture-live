@@ -230,6 +230,8 @@ def cmd_run(args) -> int:
                                          {"role": "user", "content": user_for(it["ctx"], it["q"])}],
                             "response_format": {"type": "json_schema",
                                                 "json_schema": {"name": "visual_answer", "strict": True, "schema": bundle["schema"]}},
+                            # 测试码才认：Worker 合并进它拼的 provider（顺序 / allow_fallbacks 照旧），只让支持 json_schema 的供应商接单
+                            "provider": {"require_parameters": True},
                             "usage": {"include": True}}
                 else:
                     body = {"model": MODEL, "max_tokens": HTML_MAX_TOKENS, "temperature": 0,

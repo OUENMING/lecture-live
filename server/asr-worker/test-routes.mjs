@@ -557,6 +557,89 @@ test("11e opencode：客户端没写 thinking -> 补 disabled（Go 默认开推�
   } finally { h.restore(); }
 });
 
+test("11f test1 点名 openrouter（非流式）-> 只打 OpenRouter 一次、回 openrouter:200；require_parameters 合并进 Worker 的 provider", async () => {
+  const h = harness({ env: { OPENROUTER_KEY: "or-key", CMD_CHAT_KEY: "cc-key" } });
+  try {
+    const want = { ...BODY({ response_format: { type: "json_schema", json_schema: { name: "x", strict: true, schema: {} } } }),
+      provider: { require_parameters: true, order: ["somebody-else"] } };
+    const r = await h.call(want, { cls: "visual", code: TEST1, route: "openrouter", extra: { "x-classlive-effort": "off" } });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("x-classlive-up"), "openrouter:200");
+    await r.text();
+    const r2 = await h.call(BODY(), { cls: "visual", code: TEST1, route: "openrouter" });
+    assert.equal(r2.status, 200);
+    await h.settle();
+    assert.equal(h.calls.or.length, 2);
+    assert.equal(h.calls.cc.length, 0);
+    assert.equal(h.calls.deepseek.length, 0, "点名 openrouter 不碰 DeepSeek 直连");
+    const [a, b] = h.calls.or.map((c) => c.body);
+    assert.deepEqual(a.provider.order, ["inference-net/fp8", "crusoe/fp8", "together"], "顺序照 Worker 的，客户端的 order 不认");
+    assert.equal(a.provider.allow_fallbacks, true);
+    assert.equal(a.provider.require_parameters, true, "测试码带的 require_parameters 合并进来");
+    assert.deepEqual(a.response_format.type, "json_schema", "response_format 原样过");
+    assert.deepEqual(a.reasoning, { enabled: false }, "X-ClassLive-Effort: off 照认");
+    assert.equal("require_parameters" in b.provider, false, "body 没带就不加");
+  } finally { h.restore(); }
+});
+
+test("11g test1 点名 openrouter：OR 挂 -> 原状态回、不退直连；没配 key -> 503；测试失败不让真用户的 cc 兜底进冷却", async () => {
+  let h = harness({ env: { OPENROUTER_KEY: "or-key", CMD_CHAT_KEY: "cc-key" }, cc: () => J(500, {}),
+    openrouter: (_b, n) => (n <= 3 ? J(500, {}) : completion("or")) });
+  try {
+    for (const route of ["openrouter", "openrouter", "openrouter"]) {
+      const r = await h.call(BODY(), { cls: "visual", code: TEST1, route });
+      assert.equal(r.status, 500);
+      assert.equal(r.headers.get("x-classlive-up"), "openrouter:500");
+      await r.text();
+    }
+    assert.equal(h.calls.deepseek.length, 0, "点名 openrouter 失败不退 DeepSeek");
+    // 真用户 note：cc 500 → 兜底 OpenRouter 照打（没被上面三次测试失败关进冷却）
+    const u = await h.call(BODY(), { cls: "note" });
+    assert.equal(u.status, 200);
+    assert.equal(u.headers.get("x-classlive-up"), "cmd:500>openrouter:200");
+    await h.settle();
+    assert.equal(h.calls.or.length, 4);
+    assert.equal(h.calls.deepseek.length, 0);
+  } finally { h.restore(); }
+
+  h = harness({ env: { CMD_CHAT_KEY: "cc-key" } });
+  try {
+    const r = await h.call(BODY(), { cls: "visual", code: TEST1, route: "openrouter" });
+    assert.equal(r.status, 503);
+    assert.equal(r.headers.get("x-classlive-up"), "openrouter:unavailable");
+    await r.text();
+    await h.settle();
+    assert.equal(h.calls.deepseek.length + h.calls.cc.length + h.calls.or.length, 0, "一家都不打");
+  } finally { h.restore(); }
+});
+
+test("11h 真用户带 X-ClassLive-Route: openrouter + provider.require_parameters -> 都不认：照表走，兜底 OR 的 provider 不变", async () => {
+  const h = harness({ env: { OPENROUTER_KEY: "or-key", CMD_CHAT_KEY: "cc-key" }, cc: () => J(500, {}) });
+  try {
+    const body = () => ({ ...BODY(), provider: { require_parameters: true } });
+    const r1 = await h.call(body(), { cls: "chapter", route: "openrouter" });
+    assert.equal(r1.status, 200);
+    assert.equal(h.calls.or.length, 0, "chapter 默认 deepseek：真用户点名无效");
+    assert.equal(h.calls.deepseek.length, 1);
+    const r2 = await h.call(body(), { cls: "note", route: "openrouter" });
+    assert.equal(r2.headers.get("x-classlive-up"), "cmd:500>openrouter:200", "note 照表 cc → 兜底 OR");
+    await h.settle();
+    assert.deepEqual(h.calls.or[0].body.provider, { order: ["inference-net/fp8", "crusoe/fp8", "together"], allow_fallbacks: true },
+      "真用户的 provider 与改前逐字相同");
+  } finally { h.restore(); }
+});
+
+test("11i test1 + 流式 + 点名 openrouter -> 不算点名（同 cc），照旧走快速通道判据，不回 503", async () => {
+  const h = harness({ env: { OPENROUTER_KEY: "or-key" } });
+  try {
+    const res = await h.call(BODY({ stream: true, max_tokens: 220 }), { cls: "translate", code: TEST1, route: "openrouter", country: "CN" });
+    assert.equal(res.status, 200);
+    await res.text();
+    await h.settle();
+    assert.equal(h.calls.deepseek.length, 1, "CN 流式照旧 DeepSeek 直连（与改前一致）");
+  } finally { h.restore(); }
+});
+
 test("12 admin routes/get：DO 读失败 -> 502，绝不装成空表（cl_admin 读改写会抹掉整张表）", async () => {
   const h = harness({ routesFail: true });
   try {
